@@ -1,0 +1,42 @@
+name: Partnership enquiry
+description: Contact the project about publishing, funding, co-development or production support.
+title: "[Partnership] "
+labels: ["partnership"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your interest in Chư Giới Cyber World. Please do not post confidential commercial terms, contracts or sensitive personal information in a public issue. We can use this form to start a conversation and arrange a private follow-up.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Collaboration area
+      options:
+        - Publishing / distribution
+        - Funding / co-development
+        - Unreal engineering / technical art
+        - Character / environment / animation
+        - Audio / sound design
+        - QA / playtesting
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: introduction
+    attributes:
+      label: Introduction
+      description: Organization, role and a short introduction.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Potential collaboration
+      description: What would you like to explore together?
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Preferred contact (optional)
+      description: Avoid adding confidential or sensitive information here.

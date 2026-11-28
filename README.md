@@ -1,0 +1,57 @@
+# Chư Giới Cyber World — Public Project Showcase
+
+**Chư Giới Cyber World** is a PC-first open-world action RPG in development. This repository is the public-facing project presentation for players, publishers, production partners and prospective supporters.
+
+The page is designed as a compact project pitch, not as a mirror of the private Unreal Engine source repository.
+
+## Explore
+
+- Interactive Three.js 3D mission diorama with sculpted terrain, curved shrine portals, 11 physical class-door silhouettes, anatomy-based character figures, the Rốn Thủ creature, four arena pillars and the mist-courtyard NPC scene.
+- Nine authored mission beats, with FULL (~35 min) and QUICK (~19 min) routes.
+- Internationalized public UI with English as the default and selectable Vietnamese, Simplified Chinese, Japanese and Korean locales. Locale selection is saved locally and missing catalog entries fall back to English.
+- Eleven physical class doors, the Rốn Thủ boss arena, the Giáo Quan choice and the six-tier gate wall.
+- A small interaction experiment for accepting or ignoring the first offer and selecting one one-time reward.
+- A public summary of the game vision, design pillars, MVP boundary, production snapshot and partner opportunities.
+
+## Run locally
+
+The showcase is a static site. Serve this directory with any static web server:
+
+```bash
+python -m http.server 4173
+```
+
+Open http://localhost:4173. The 3D map loads Three.js 0.180.0 from a pinned jsDelivr URL. A network connection and WebGL are required for the 3D preview; the project brief and mission information remain readable without it. The language menu starts in English; users can switch locale at any time.
+
+## GitHub Pages
+
+One-time repository setup by an administrator: open **Settings → Pages → Build and deployment**, choose **GitHub Actions** as the source, then run the **Deploy public showcase** workflow from the Actions tab. The workflow validates the HTML, assembles a clean `_site/` artifact and deploys that folder.
+
+## Project snapshot
+
+| Area | Public summary |
+|---|---|
+| Genre | Open-world action RPG |
+| Primary platform | PC-first |
+| Engine baseline | Unreal Engine 5.4 |
+| Runtime approach | C++ and Blueprint |
+| MVP target | Warrior class, one area, combat, NPC quests, one boss, save/load |
+| Initial network scope | Solo offline |
+
+The MVP is a **production target**, not a claim that the game is complete or released. The public 3D diorama is a cinematic design reconstruction of the authored Entry Mission layout. Its web geometry is presentation art, not the playable Unreal build, final character/creature assets or a claim that the in-engine implementation is complete.
+
+## Production transparency
+
+Game vision and Entry Mission design are documented. The Unreal project foundation and art/automation pipelines are in production. Playable validation, combat tuning, performance work and external playtesting remain gates before claiming a completed vertical slice.
+
+No funding target, valuation, release date, revenue forecast or investment-return promise is published. Those topics should be discussed with a shared production plan and validated assumptions.
+
+## Partnership
+
+The project welcomes serious enquiries about publishing, distribution, co-development, funding, Unreal engineering, technical art, environment/character production, animation, audio and QA.
+
+[Open a partnership enquiry](https://github.com/MaxxAlan/CyberWorld/issues/new?template=partnership.yml). Please do not post confidential commercial terms or sensitive personal information in a public issue.
+
+## Intellectual property
+
+This repository is public for project presentation and review. No license is granted to reuse the game's name, lore, characters, artwork or other project IP. Contact the project owner before reusing any material.

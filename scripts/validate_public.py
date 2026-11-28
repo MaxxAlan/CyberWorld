@@ -1,0 +1,68 @@
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import shutil
+
+ROOT = Path(__file__).resolve().parents[1]
+HTML = ROOT / "index.html"
+OUTPUT = ROOT / "_site"
+source = HTML.read_text(encoding="utf-8")
+
+class IdCollector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+
+    def handle_starttag(self, tag, attrs):
+        value = dict(attrs).get("id")
+        if value:
+            self.ids.append(value)
+
+parser = IdCollector()
+parser.feed(source)
+duplicates = sorted({value for value in parser.ids if parser.ids.count(value) > 1})
+assert not duplicates, f"Duplicate HTML ids: {duplicates}"
+
+required = [
+    "Entry Mission", "M-00", "M-08", "Rốn Thủ", "Giáo Quan",
+    "Chấp nhận", "Phớt lờ", "Obsidian", "35", "19",
+    "Unreal Engine 5.4", "PARTNERS"
+]
+missing = [token for token in required if token.casefold() not in source.casefold()]
+
+assert not missing, f"Public showcase contract missing: {missing}"
+
+# Internationalization contract: English is the deterministic default; every visible
+# locale key must exist in the English catalog so missing translations never leak.
+assert '<html lang="en">' in source, "Public default locale must be English"
+assert 'id="languageSelect"' in source, "Missing language selector"
+assert 'let currentLocale="en"' in source, "English must remain the deterministic runtime default"
+assert "function applyLocale()" in source, "Missing locale application function"
+assert "if(typeof updateFlow===\"function\")updateFlow()" in source, "Mission timeline must refresh on locale change"
+assert "if(activeScene && $(\"modal\").classList.contains(\"open\"))openScene(activeScene)" in source, "Open mission modal must refresh on locale change"
+assert "function renderNpcDecision()" in source and "npcChoice!==null" in source, "NPC decision must persist and become one-time"
+assert "localStorage.setItem" in source and "localStorage.getItem" in source, "Locale preference must persist locally"
+for locale in ("en:{", "vi:{", '"zh-CN":{', "ja:{", "ko:{"):
+    assert locale in source, f"Missing locale catalog: {locale}"
+locale_keys = set(re.findall(r'data-i18n(?:-aria)?="([^"]+)"', source))
+missing_locale_keys = [
+    key for key in sorted(locale_keys)
+    if not re.search(r'["\']' + re.escape(key) + r'["\']\s*:', source)
+]
+assert not missing_locale_keys, f"Missing English translations for UI keys: {missing_locale_keys}"
+assert len(locale_keys) >= 50, f"Expected broad UI localization coverage, found {len(locale_keys)} keys"
+
+modules = re.findall(r'<script type="module">(.*?)</script>', source, flags=re.S)
+assert len(modules) == 1, f"Expected one inline module, found {len(modules)}"
+Path("/tmp/cyberworld-public-inline.mjs").write_text(modules[0], encoding="utf-8")
+
+if OUTPUT.exists():
+    shutil.rmtree(OUTPUT)
+OUTPUT.mkdir(parents=True)
+shutil.copy2(HTML, OUTPUT / "index.html")
+(OUTPUT / ".nojekyll").touch()
+
+print(
+    f"Validated {len(parser.ids)} unique IDs, {len(required)} public contract markers, "
+    f"one inline ES module; assembled {OUTPUT}."
+)
