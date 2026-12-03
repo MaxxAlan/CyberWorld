@@ -572,6 +572,7 @@ try{
  raycaster=new THREE.Raycaster();mouse=new THREE.Vector2();
  const mat=(c,r=.82,metal=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:metal});
  const stone=mat(0x4e584c,.96),stone2=mat(0x6a7060,.92),darkStone=mat(0x26332e,.92),basalt=mat(0x343f3b,.88),jade=mat(0x226f60,.42,.2),jadeGlow=new THREE.MeshStandardMaterial({color:0x58dfb1,emissive:0x1a9c71,emissiveIntensity:2.2,roughness:.28}),gold=mat(0xc89b51,.32,.72),bronze=mat(0x76502c,.48,.55),wood=mat(0x63452c,.82),woodLight=mat(0x90704b,.78),cloth=mat(0x273f3a,.92),clothLight=mat(0x42615a,.88),red=mat(0x71382d,.9),skin=mat(0xb47d5b,.6),hair=mat(0x171d1b,.45),iron=mat(0x343b38,.45,.62),bone=mat(0x9b957d,.85),moss=mat(0x455d43,.98),mistMat=mat(0xa4b9aa,.98);
+ const sand=mat(0x8d7c57,.98);
  const warmGlow=new THREE.MeshStandardMaterial({color:0xffbd70,emissive:0xd46c22,emissiveIntensity:2.2});
  const redGlow=new THREE.MeshStandardMaterial({color:0xc64b3d,emissive:0xa32117,emissiveIntensity:1.2});
  const v=(x,y,z)=>new THREE.Vector3(x,y,z);
@@ -723,7 +724,7 @@ try{
    limb(name+" | elder walking staff",[x+.48*s,.35*s,z-.1*s],[x+.55*s,2.45*s,z-.1*s],.045*s,wood,.9);
    ellipsoid(name+" | staff jade setting",x+.55*s,2.43*s,z-.1*s,.11*s,.15*s,.11*s,jadeGlow);
    // A deliberate beard silhouette gives the seated elder an age cue.
-   cone(name+" | long beard",x,2.30*s,z-.10*s,.16*s,.018*s,.48*s,skin,9);
+   cyl(name+" | long beard",x,2.30*s,z-.10*s,.16*s,.018*s,.48*s,skin,9);
   }
   return {name};
  }
