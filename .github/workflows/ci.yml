@@ -30,3 +30,5 @@ jobs:
           test -f _site/assets/hero.webp
           node --test scripts/mission.test.mjs
           python scripts/validate_wardrobe.py
+          python scripts/validate_character_rig.py
+          python -m unittest discover -s scripts -p test_character_rig.py

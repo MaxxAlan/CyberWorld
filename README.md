@@ -75,3 +75,14 @@ The original Warrior rig faces +Z; the adapter no longer rotates the model 180°
 ### Jade Warrior visual slice
 
 `assets/jade-warrior-wardrobe.glb` is an original Blender wardrobe and curved ceremonial blade, not a renamed stock model. Jade, bronze, iron, woven cloak and enamel are separate treatments. Fourteen mounts bind to the existing CC0 animation skeleton and the blade becomes visible after the chest. Rebuild with `blender -b --python scripts/build_jade_warrior.py -- assets/jade-warrior-wardrobe.glb`; validate with `python scripts/validate_wardrobe.py`. The Awakening courtyard also has new pavers, lantern wings, roof tiles and ground cover. The original CC0 mesh remains underneath as the animation body; other NPCs and the boss do not receive a new wardrobe in this slice.
+
+### Character production skills
+Project skills live in `.agents/skills/`: [Look development](.agents/skills/cyber-character-lookdev/SKILL.md), [Rig and deformation](.agents/skills/cyber-character-rig/SKILL.md), and [Runtime acceptance](.agents/skills/cyber-character-runtime/SKILL.md). They cover separate proof stages and do not ship on GitHub Pages.
+
+```sh
+python scripts/validate_character_rig.py
+python -m unittest discover -s scripts -p test_character_rig.py
+python scripts/validate_character_rig.py path/to/hero.glb --hero-materials
+```
+
+The current public preview uses a CC0 deform skeleton plus the original mounted Jade wardrobe. It passes the preview rig check but intentionally does not meet the mapped hero-material gate. The flags don't grade artwork, skin deformation quality or Unreal import.
