@@ -23,6 +23,8 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  let prior={step:0,hp:100,phase:null,boss:null,open:false},walkDistance=0;
  const words=UI[locale==='zh-CN'?'zh':locale]??UI.en;
  const target=new THREE.Vector3(), look=new THREE.Vector3();
+ const cameraRay=new THREE.Ray(), cutHit=new THREE.Vector3(),cutTarget=new THREE.Vector3(),cutDirection=new THREE.Vector3();
+ const cutProps=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest|Chest rivet)/.test(o.name)).map(o=>({o,bounds:new THREE.Box3().setFromObject(o).expandByScalar(.19)}));
  const shadowDisc=new THREE.Mesh(new THREE.CircleGeometry(.34,28),new THREE.MeshBasicMaterial({color:0x101710,transparent:true,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
  shadowDisc.rotation.x=-Math.PI/2; scene.add(avatar.root,shadowDisc);
  const qa=new URLSearchParams(location.search).has('qa');let orient=0,snap=true;
@@ -152,10 +154,20 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   target.set(run.x-Math.sin(view)*back,ground+2.47,run.z-Math.cos(view)*back);
   if(snap||!last)camera.position.copy(target);else camera.position.lerp(target,1-Math.exp(-dt*16));snap=false;
   look.set(run.x+Math.sin(view)*2,ground+1.37,run.z+Math.cos(view)*2);camera.lookAt(look);signs.update(camera,run);
+  cutTarget.set(run.x,ground+.94,run.z);
+  cutDirection.subVectors(cutTarget,camera.position);
+  const cutRange=cutDirection.length();
+  cameraRay.set(camera.position,cutDirection.normalize());
+  let concealed=0;
+  for(const p of cutProps){
+   const hit=cameraRay.intersectBox(p.bounds,cutHit);
+   p.o.visible=!(p.bounds.containsPoint(camera.position)||hit&&hit.distanceTo(camera.position)<cutRange-.2);
+   if(!p.o.visible)concealed++;
+  }
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,avatar:avatar.skinned,mounts:avatar.mounts,weapon:avatar.weapon.visible,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,avatar:avatar.skinned,mounts:avatar.mounts,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
