@@ -55,3 +55,11 @@ The project welcomes serious enquiries about publishing, distribution, co-develo
 ## Intellectual property
 
 This repository is public for project presentation and review. No license is granted to reuse the game's name, lore, characters, artwork or other project IP. Contact the project owner before reusing any material.
+
+## Entry Mission web prototype
+
+The rebuilt title page provides a direct **Play → play.html** route. It has no signup, checkout, or download step. It opens a standalone first-person Three.js interpretation of the public nine-beat route; Warrior is the one playable vocation. The optional Instructor reward and practice room can be skipped without locking the exit. The atlas preserves the original public design presentation.
+
+Run `python scripts/validate_public.py`, `node --test scripts/mission.test.mjs`, then `python -m http.server 4173 --directory _site`. Move with WASD or arrows, interact with E, strike with J, dodge with Space; K guards in optional practice. Touch controls are provided. The current build is session-only; replay starts at Awakening.
+
+Art provenance: the landing key art is original generated concept art for this rebuild and is labeled as such on the page. Three.js gameplay uses the existing public scene and new original procedural meshes/textures. No private Unreal content, HoYoverse assets, or third-party game likenesses were used. This is a web vertical slice, not an AAA production deliverable, and is not the complete Unreal game. Character animation, authored audio and handheld hardware performance remain separate gates.

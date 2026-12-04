@@ -1,0 +1,109 @@
+import {makeRun,near,route,interact,action,tick,move,choose} from './rules.mjs';
+export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title,story}){
+ const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
+ const UI={
+ en:{walk:'Follow the jade light',use:'Interact · E',attack:'Strike · J',dodge:'Dodge · Space',guard:'Guard · K',ready:'Read the attack',warn:'Incoming! Dodge now',open:'Core exposed. Strike now.',survive:'Survived the sweep. Keep moving.',fight:'Rốn Thủ',retry:'You fell. Return to the light to retry.',offer:'The Instructor offers you one reward.',accept:'Accept',ignore:'Continue without reward',reward:'Choose one reward',gold:'120 gold',plan:'Old blueprint',memory:'Memory fragment',skip:'Skip practice',complete:'The White Gate is open',closed:'Walk through the gate',replay:'Replay mission',exit:'Back to title',train:'Strike and dodge to finish training.',practice:'Try strike, dodge and guard or skip.',voc:'Warrior is the playable vocation in this web chapter.',back:'Esc · Exit',movement:'WASD / arrow keys',hp:'Vitality'},
+ vi:{walk:'Đi theo ánh ngọc',use:'Tương tác · E',attack:'Đánh · J',dodge:'Né · Space',guard:'Đỡ · K',ready:'Quan sát đòn đánh',warn:'Đòn sắp tới! Né ngay',open:'Lõi đã lộ. Đánh ngay.',survive:'Đã né qua đợt quét. Tiếp tục di chuyển.',fight:'Rốn Thủ',retry:'Bạn đã gục. Trở lại điểm sáng để thử lại.',offer:'Giáo Quan dành cho bạn một phần thưởng.',accept:'Chấp nhận',ignore:'Đi tiếp, không nhận',reward:'Chọn một phần thưởng',gold:'120 vàng',plan:'Bản thiết kế cũ',memory:'Mảnh ký ức',skip:'Bỏ qua luyện tập',complete:'Cổng Trắng đã mở',closed:'Đi qua cổng',replay:'Chơi lại nhiệm vụ',exit:'Về trang chính',train:'Đánh và né để hoàn thành luyện tập.',practice:'Thử đánh, né và đỡ hoặc bỏ qua.',voc:'Chiến Binh là nghề chơi được trong chương web này.',back:'Esc · Thoát',movement:'WASD / phím mũi tên',hp:'Sinh lực'},
+ zh:{walk:'跟随玉光',use:'互动 · E',attack:'攻击 · J',dodge:'闪避 · 空格',guard:'格挡 · K',ready:'观察动作',warn:'攻击将至！闪避',open:'核心暴露！攻击',survive:'躲过扫击，继续移动。',fight:'Rốn Thủ',retry:'返回光标重试。',offer:'教官给你一件奖励。',accept:'接受',ignore:'不领奖励',reward:'选择一项奖励',gold:'120 金币',plan:'旧蓝图',memory:'记忆碎片',skip:'跳过训练',complete:'白门已开启',closed:'穿过大门',replay:'重新开始',exit:'返回主页',train:'攻击并闪避完成训练。',practice:'尝试攻击、闪避、格挡，或跳过。',voc:'网页试玩仅开放战士。',back:'Esc · 退出',movement:'WASD / 方向键',hp:'生命'},
+ ja:{walk:'翡翠の光をたどる',use:'調べる · E',attack:'攻撃 · J',dodge:'回避 · Space',guard:'防御 · K',ready:'攻撃の予兆を読む',warn:'攻撃が来る！回避',open:'コアが露出した！攻撃',survive:'攻撃をしのいだ。進もう。',fight:'Rốn Thủ',retry:'光に戻って再挑戦。',offer:'教官が報酬を提示した。',accept:'受け取る',ignore:'受け取らず進む',reward:'報酬を一つ選ぶ',gold:'120 ゴールド',plan:'古い設計図',memory:'記憶の欠片',skip:'訓練をスキップ',complete:'白の門が開いた',closed:'門を通り抜ける',replay:'もう一度遊ぶ',exit:'トップへ',train:'攻撃と回避を練習。',practice:'攻撃・回避・防御、またはスキップ。',voc:'ウェブ版で遊べる職業は戦士です。',back:'Esc · 終了',movement:'WASD / 矢印キー',hp:'体力'},
+ ko:{walk:'비취 빛을 따라가세요',use:'상호 작용 · E',attack:'공격 · J',dodge:'회피 · Space',guard:'방어 · K',ready:'공격 예고를 확인하세요',warn:'공격이 옵니다! 회피',open:'핵이 드러났습니다! 공격',survive:'공격을 피했습니다. 계속 이동하세요.',fight:'Rốn Thủ',retry:'빛으로 돌아가 다시 시도하세요.',offer:'교관이 보상을 제안합니다.',accept:'받기',ignore:'받지 않고 진행',reward:'보상 하나 선택',gold:'120 골드',plan:'낡은 설계도',memory:'기억의 조각',skip:'훈련 건너뛰기',complete:'백색 관문이 열렸습니다',closed:'관문을 통과하세요',replay:'다시 시작',exit:'홈으로',train:'공격과 회피를 연습하세요.',practice:'공격, 회피, 방어를 연습하거나 건너뛰세요.',voc:'이 웹 챕터에서는 전사로 플레이합니다.',back:'Esc · 나가기',movement:'WASD / 방향키',hp:'생명력'}
+ };
+ const words=UI[locale==='zh-CN'?'zh':locale]??UI.en;
+ let run=makeRun(),last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
+ const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
+ const floor=new THREE.Mesh(new THREE.RingGeometry(.61,.75,48),new THREE.MeshBasicMaterial({color:0x85ffc2,side:THREE.DoubleSide,transparent:true,opacity:.9}));
+ floor.rotation.x=-Math.PI/2;scene.add(floor);
+ const beam=new THREE.Mesh(new THREE.CylinderGeometry(.04,.18,3.5,16,1,true),new THREE.MeshBasicMaterial({color:0x7fffca,opacity:.35,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
+ scene.add(beam);
+ const danger=new THREE.Mesh(new THREE.RingGeometry(.9,4.6,64),new THREE.MeshBasicMaterial({color:0xfe6748,side:THREE.DoubleSide,transparent:true,opacity:.24,depthWrite:false}));
+ danger.rotation.x=-Math.PI/2;scene.add(danger);
+ const shade=new THREE.Group();const hot=new THREE.MeshBasicMaterial({color:0xff8a65,transparent:true,opacity:.8});
+ const shadow=new THREE.Mesh(new THREE.IcosahedronGeometry(1,1),new THREE.MeshStandardMaterial({color:0x201b1a,roughness:.94,emissive:0x8d231b,emissiveIntensity:.55,flatShading:true}));shadow.scale.set(.8,1.5,.65);shade.add(shadow);
+ for(let side of [-1,1]){const arm=new THREE.Mesh(new THREE.TorusGeometry(.78,.125,8,22,2.35),hot);arm.rotation.z=side*1.1;arm.position.x=side*.9;shade.add(arm);}
+ shade.position.set(0,1.7,36.5);scene.add(shade);
+ const closedWarrior=scene.children.find(o=>o.name.startsWith('Vocation portal 6')&&o.name.endsWith('shadowed inner depth'));
+ const bossCore=scene.children.find(o=>o.name==='Rốn Thủ | exposed jade core');
+ const chestLid=scene.children.find(o=>o.name==='Armour chest | curved lid');
+ const gateParts=scene.children.filter(o=>o.name.startsWith('Entry to first region'));
+ const wall=gateParts.find(o=>o.name.endsWith('shadowed inner depth'));
+ const glow=new THREE.Mesh(new THREE.TorusGeometry(1.7,.04,10,68),new THREE.MeshBasicMaterial({color:0xffd99a}));glow.position.set(0,2.25,145);scene.add(glow);
+ const go=()=>{stage.focus({preventScroll:true});};
+ const update=()=>{
+  const f=run.fight,state=[run.step,run.hp,run.open,run.complete,run.choice,run.notes,run.reward,JSON.stringify(run.lesson),f?.phase,f?.hp,near(run)].join(':');
+  if(signature===state)return;signature=state;
+  hud.dataset.phase=f?.phase??'';
+  el('cwCount').textContent=String(run.step+1).padStart(2,'0')+' / 09';
+  el('cwTitle').textContent=run.complete?words.complete:title(run.step);
+  el('cwStory').textContent=run.complete?'':story(run.step);
+  el('cwHP').value=run.hp;el('cwHP').setAttribute('aria-label',words.hp);
+  el('cwBoss').hidden=f?.kind!=='boss';el('cwBoss').value=f?.hp??0;el('cwBoss').setAttribute('aria-label',words.fight);
+  el('cwHint').textContent=run.complete?'':run.open?words.closed:run.choice?words[run.choice]:f?words[f.phase==='open'&&f.kind==='wraith'?'survive':f.phase==='rest'?'ready':f.phase]:run.lesson?words[run.step===3?'train':'practice']:run.notes?words.retry:near(run)?(run.step===0?words.voc:words.use):words.walk;
+  el('cwUse').disabled=!near(run)||!!f||!!run.lesson||!!run.choice||run.complete||run.open;
+  el('cwStrike').disabled=!run.blade||!!run.choice||run.complete;
+  el('cwDodge').disabled=!!run.choice||run.complete;
+  el('cwGuard').hidden=run.step!==7||!run.lesson;
+  el('cwSkip').hidden=run.step!==7||!!run.choice;
+  const options=el('cwOptions');const mode=run.complete?'done':run.choice??'';
+  if(options.dataset.mode!==mode){
+   options.dataset.mode=mode;options.replaceChildren();
+   const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['replay','replay'],['leave','exit']]:[];
+   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();view=0;}else if(id==='leave'){exit();return;}else choose(run,id);update();go();};options.append(b);}
+   if(choices.length)options.firstElementChild?.focus({preventScroll:true});
+  }
+  if(wall)wall.visible=!run.open;
+  if(closedWarrior)closedWarrior.visible=!run.vocation;
+  if(chestLid){chestLid.rotation.x=run.blade?-.85:0;chestLid.position.y=run.blade?1.8:1.46;}
+  if(bossCore)bossCore.visible=run.step<4||run.fight?.phase==='open';
+  glow.visible=run.open&&!run.complete;
+  shade.visible=run.step===1;
+  setBeat(run.step);
+ };
+ function key(e){
+  if(!started||e.ctrlKey||e.metaKey||e.altKey||!stage.contains(document.activeElement))return;
+  const k=e.key.toLowerCase();
+  if(k==='escape'){e.preventDefault();exit();return;}
+  if(keys[k]){if(!run.choice){e.preventDefault();held.add(k);}return;}
+  if(!e.repeat&&['e','j','k',' '].includes(k)&&!(e.target.tagName==='BUTTON'&&k===' ')){
+   e.preventDefault();if(k==='e')interact(run);else action(run,k==='j'?'attack':k==='k'?'guard':'dodge');update();
+  }
+ }
+ const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();};
+ function start(){
+  if(started)return;started=true;hud.hidden=false;
+  addEventListener('keydown',key);addEventListener('keyup',up);addEventListener('blur',clear);
+  stage.addEventListener('focusout',e=>{if(!stage.contains(e.relatedTarget))clear();});
+  for(const b of document.querySelectorAll('[data-cw-dir]')){
+   b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.cwDir);};
+   for(const name of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(name,e=>touch.delete(e.pointerId));
+  }
+  stage.addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS')drag={id:e.pointerId,x:e.clientX};});
+  stage.addEventListener('pointermove',e=>{if(drag?.id===e.pointerId){view=Math.max(-.55,Math.min(.55,view-(e.clientX-drag.x)*.006));drag.x=e.clientX;}});
+  for(const name of ['pointerup','pointercancel','pointerleave'])stage.addEventListener(name,()=>{drag=null;});
+  for(const [id,text,fn] of [['cwUse','use',()=>interact(run)],['cwStrike','attack',()=>action(run,'attack')],['cwDodge','dodge',()=>action(run,'dodge')],['cwGuard','guard',()=>action(run,'guard')],['cwSkip','skip',()=>choose(run,'skip')],['cwExit','exit',exit]]){
+   const b=el(id);b.textContent=words[text];b.onclick=()=>{fn();update();if(!run.choice&&!run.complete)go();};
+  }
+  el('cwMove').textContent=words.movement;
+  go();update();frameId=requestAnimationFrame(frame);
+ }
+ function frame(time){
+  if(suspended)return;
+  frameId=requestAnimationFrame(frame);
+  const dt=Math.min((time-last)/1000||0,.1);last=time;
+  if(document.hidden)return;
+  const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()]));
+  const dx=Number(directions.has('right'))-Number(directions.has('left')),dz=Number(directions.has('up'))-Number(directions.has('down'));
+  move(run,dx,dz,dt);tick(run,dt);update();
+  const p=route[run.step],phase=run.fight?.phase;
+  floor.visible=!run.open&&!run.fight&&!run.choice;
+  floor.position.set(p.x,.26,p.z);beam.visible=floor.visible;beam.position.set(p.x,1.9,p.z);
+  beam.material.opacity=.21+.1*Math.sin(time*.003);
+  danger.visible=phase==='warn';danger.position.set(run.fight?.kind==='wraith'?0:run.x,.29,run.fight?.kind==='wraith'?33.5:run.z);
+  shade.rotation.y=Math.sin(time*.002)*.4;shade.position.y=1.6+.2*Math.sin(time*.004);
+  const lean=run.dodge>.35?.17:0,walk=(dx||dz)?Math.sin(time*.011)*.035:0;
+  camera.position.set(run.x,1.82+walk-lean,run.z);
+  camera.lookAt(run.x+Math.sin(view)*18,1.67,run.z+Math.cos(view)*18);
+  hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
+  render(camera);
+ }
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){suspended=true;cancelAnimationFrame(frameId);clear();}};
+}

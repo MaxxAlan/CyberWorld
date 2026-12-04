@@ -1,0 +1,86 @@
+// Original, reusable meshes for the public prototype. No private Unreal assets.
+export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
+ const seed=(()=>{let s=92821;return()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);})();
+ const root=new T.Group();root.position.set(0,.1,145);root.name='The White Gate | web art';scene.add(root);
+ const make=(g,m,x,y,z)=>{const a=new T.Mesh(g,m);a.position.set(x,y,z);a.castShadow=true;a.receiveShadow=true;root.add(a);return a;};
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+ const c=canvas.getContext('2d'),p=c.createImageData(128,128);
+ for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+  const k=(y*128+x)*4,n=151+Math.round(seed()*41)+Math.round(Math.cos((x+y*.77)*.11)*10);
+  p.data.set([n,Math.min(255,n+4),n,255],k);
+ }
+ c.putImageData(p,0,0);
+ const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.wrapS=texture.wrapT=T.RepeatWrapping;
+ const tile=document.createElement('canvas');tile.width=tile.height=384;
+ const pen=tile.getContext('2d'), grains=pen.createImageData(384,384);
+ for(let y=0;y<384;y++)for(let x=0;x<384;x++){
+  const i=(y*384+x)*4, broad=Math.sin(x*.031+y*.042)*12+Math.sin(x*.065-y*.071)*7;
+  const rock=153+broad+seed()*36, moss=Math.max(0,Math.sin(x*.038)*Math.sin(y*.032)-.34)*32;
+  grains.data.set([rock-moss*.4,rock+moss*.23,rock-moss,255],i);
+ }
+ pen.putImageData(grains,0,0);
+ for(let i=0;i<40;i++){
+  const x=seed()*384,y=seed()*384,len=13+seed()*57;
+  pen.beginPath();pen.moveTo(x,y);pen.lineTo(x+len*.35,y+len*.14);
+  pen.lineTo(x+len*.54,y+len*.32);pen.lineTo(x+len,y+len*.47);
+  pen.strokeStyle=i%4?'rgba(56,63,50,.24)':'rgba(213,216,173,.28)';pen.lineWidth=.5+seed()*1.2;pen.stroke();
+ }
+ const stoneTex=new T.CanvasTexture(tile);
+ stoneTex.colorSpace=T.SRGBColorSpace;stoneTex.wrapS=stoneTex.wrapT=T.RepeatWrapping;stoneTex.anisotropy=4;
+ for(const m of [stone,stone2,basalt]){m.map=stoneTex;m.bumpMap=stoneTex;m.bumpScale=.05;m.needsUpdate=true;}
+ scene.traverse(o=>{
+  if(!o.isMesh||!o.geometry?.attributes.position||!(/terrain|Awakening stair|overhead lintel|wall pier/i.test(o.name)))return;
+  const g=o.geometry,attr=g.attributes.position,n=g.attributes.normal,uv=[];
+  for(let i=0;i<attr.count;i++){
+   const x=attr.getX(i),y=attr.getY(i),z=attr.getZ(i),dx=Math.abs(n.getX(i)),dy=Math.abs(n.getY(i)),dz=Math.abs(n.getZ(i));
+   uv.push((dx>dy&&dx>dz?z:x)*.48,(dy>dx&&dy>dz?z:y)*.48);
+  }
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+ });
+ const carved=stone2.clone();carved.color.setHex(0x8d9e8a);carved.map=texture;carved.bumpMap=texture;carved.bumpScale=.018;
+ const inset=basalt.clone();inset.color.setHex(0x4d625b);
+ const arch=new T.Shape();
+ // Outer arch traces the open floor as part of the same polygon (no filled backdrop).
+ arch.moveTo(-3.72,0);arch.lineTo(-3.72,3.2);arch.absarc(0,3.2,3.72,Math.PI,0,true);
+ arch.lineTo(3.72,0);arch.lineTo(3.05,0);arch.lineTo(3.05,3.2);
+ arch.absarc(0,3.2,3.05,0,Math.PI,false);arch.lineTo(-3.05,0);arch.closePath();
+ const cut=new T.ExtrudeGeometry(arch,{depth:1.14,bevelEnabled:true,bevelThickness:.08,bevelSize:.065,bevelSegments:2,curveSegments:40});
+ make(cut,carved,0,0,-.57);
+ for(const side of [-1,1]){
+  for(let i=0;i<4;i++)make(new T.BoxGeometry(.87-i*.075,.23,1.51-i*.07),i===2?gold:inset,side*3.38,.33+i*.24,-.17);
+  const spine=make(new T.CylinderGeometry(.075,.15,3.1,10),gold,side*3.4,2.33,-.68);
+  spine.rotation.z=side*.025;
+  for(let i=0;i<4;i++)make(new T.OctahedronGeometry(.15),jadeGlow,side*3.4,1.35+i*.62,-.73).scale.y=1.6;
+ }
+ for(let i=0;i<=12;i++){
+  const theta=i*Math.PI/12, x=3.39*Math.cos(theta),y=3.2+3.39*Math.sin(theta);
+  const panel=make(new T.BoxGeometry(.19,.35,.075),i%3===0?gold:inset,x,y,-.69);
+  panel.rotation.z=theta-Math.PI/2;
+  if(i%2===0)make(new T.OctahedronGeometry(.07),jadeGlow,x,y,-.75);
+ }
+ make(new T.OctahedronGeometry(.39),gold,0,7.05,-.68).scale.y=1.65;
+ make(new T.OctahedronGeometry(.18),jadeGlow,0,7.1,-.94);
+ // Painted shale variation along the route, batched into one draw call.
+ const shards=new T.InstancedMesh(new T.IcosahedronGeometry(1,1),stone,160);
+ const obj=new T.Object3D(),color=new T.Color();shards.receiveShadow=true;
+ for(let i=0;i<160;i++){
+  const side=i%2===0?1:-1, size=.3+seed()*.85;
+  obj.position.set(side*(7+seed()*9),.05+seed()*.18,14+seed()*139);
+  obj.scale.set(size*(1+seed()),size*.42,size);obj.rotation.set(seed(),seed()*6.3,seed()*.2);
+  obj.updateMatrix();shards.setMatrixAt(i,obj.matrix);color.setHSL(.32,.10+seed()*.12,.33+seed()*.35);shards.setColorAt(i,color);
+ }
+ scene.add(shards);
+ // Layered karst skyline: elongated fractured shapes, outside the traversable spaces.
+ const mountains=new T.InstancedMesh(new T.IcosahedronGeometry(1,2),basalt,38);
+ for(let i=0;i<38;i++){
+  const side=i%2===0?1:-1;
+  obj.position.set(side*(28+seed()*29),1.5,8+seed()*172);
+  obj.scale.set(3.5+seed()*6,5+seed()*16,4+seed()*6);
+  obj.rotation.set(seed()*.15,seed()*6.3,seed()*.28);
+  obj.updateMatrix();mountains.setMatrixAt(i,obj.matrix);color.setHSL(.42,.10+seed()*.22,.23+seed()*.25);mountains.setColorAt(i,color);
+ }
+ scene.add(mountains);
+ // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
+ for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
+
+}

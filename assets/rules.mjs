@@ -1,0 +1,77 @@
+// Entry Mission: renderer-independent rules, shared by keyboard and touch.
+export const route=[
+ {x:0,z:19,limit:23}, {x:0,z:32,limit:36}, {x:0,z:43,limit:47},
+ {x:0,z:57,limit:64}, {x:0,z:82,limit:86}, {x:2,z:116.8,limit:119},
+ {x:2,z:116.8,limit:119}, {x:0,z:129,limit:134}, {x:0,z:141,limit:143}
+];
+export const makeRun=()=>({x:0,z:6,step:0,hp:100,vocation:null,blade:false,seal:false,offer:null,reward:null,open:false,complete:false,choice:null,fight:null,lesson:null,notes:null,dodge:0,attack:0});
+export const near=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<(r.step===4?3.2:4);
+function advance(r){r.step=Math.min(8,r.step+1);r.fight=null;r.lesson=null;r.choice=null;r.notes=null;}
+export function interact(r){
+ if(!near(r)||r.complete||r.open||r.choice||r.fight||r.lesson)return false;
+ switch(r.step){
+ case 0:r.vocation='warrior';advance(r);break;
+ case 1:r.fight={kind:'wraith',hp:null,phase:'rest',timer:.7,round:0,hit:false};break;
+ case 2:r.blade=true;advance(r);break;
+ case 3:r.lesson={attack:false,dodge:false};break;
+ case 4:if(!r.blade)return false;r.fight={kind:'boss',hp:100,phase:'rest',timer:.7,round:0,hit:false};break;
+ case 5:r.choice='offer';break;
+ case 7:r.lesson={attack:false,dodge:false,guard:false};break;
+ case 8:if(!r.seal)return false;r.open=true;break;
+ default:return false;
+ }
+ return true;
+}
+export function choose(r,pick){
+ if(r.step===5&&r.choice==='offer'&&['accept','ignore'].includes(pick)){
+  r.offer=pick;advance(r);
+  if(pick==='ignore')advance(r);else r.choice='reward';
+  return true;
+ }
+ if(r.step===6&&r.choice==='reward'&&!r.reward&&['gold','plan','memory'].includes(pick)){r.reward=pick;advance(r);return true;}
+ if(r.step===7&&pick==='skip'){advance(r);return true;}
+ return false;
+}
+export function action(r,kind){
+ if(r.complete||r.choice)return false;
+ if(kind==='dodge'){r.dodge=.55;}
+ else if(kind==='attack'&&r.blade){r.attack=.28;}
+ else if(kind!=='guard')return false;
+ if(r.lesson&&Object.hasOwn(r.lesson,kind)){
+  r.lesson[kind]=true;if(Object.values(r.lesson).every(Boolean))advance(r);
+  return true;
+ }
+ const f=r.fight;
+ if(!f)return kind!=='guard';
+ if(kind==='dodge'&&f.phase==='warn'){f.evade=true;return true;}
+ if(kind==='attack'&&f.kind==='boss'&&f.phase==='open'&&!f.hit&&Math.abs(r.z-82)<6){
+  f.hit=true;f.hp=Math.max(0,f.hp-25);
+  if(!f.hp){r.seal=true;advance(r);}
+  return true;
+ }
+ return false;
+}
+export function tick(r,dt){
+ r.dodge=Math.max(0,r.dodge-dt);r.attack=Math.max(0,r.attack-dt);
+ const f=r.fight;if(!f||r.complete)return;
+ f.timer-=dt;if(f.timer>0)return;
+ if(f.phase==='rest'){
+  Object.assign(f,{phase:'warn',timer:1.35,evade:false,hit:false});
+ }else if(f.phase==='warn'){
+  if(!f.evade&&r.dodge<=0){r.hp=Math.max(0,r.hp-34);if(!r.hp){r.hp=100;r.fight=null;r.x=route[r.step].x;r.z=route[r.step].z-3;r.notes='retry';return;}}
+  Object.assign(f,{phase:'open',timer:1.6});f.round++;
+ }else if(f.kind==='wraith'&&f.round>=2){advance(r);}
+ else{Object.assign(f,{phase:'rest',timer:.8});}
+}
+export function move(r,dx,dz,dt){
+ if(r.complete||r.choice)return;
+ const speed=12*dt/(dx&&dz?Math.SQRT2:1),limit=r.open?153:route[r.step].limit;
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const blocked=(x,z)=>Math.abs(z-145)<.94&&Math.abs(x)>2.7&&Math.abs(x)<4.1;
+ const z=clamp(r.z+dz*speed,4,limit);
+ if(!blocked(r.x,z))r.z=z;
+ const lane=r.open?3.3:r.z<30?3.1:r.z<108?3.8:6;
+ const x=clamp(r.x+dx*speed,-lane,lane);
+ if(!blocked(x,r.z))r.x=x;
+ if(r.open&&r.z>148)r.complete=true;
+}
