@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src blob:; style-src 'self'">
+<title>CyberWorld | Kiểm model GLB</title>
+<link rel="stylesheet" href="review.css">
+</head>
+<body>
+<main>
+<h1>Kiểm model GLB</h1>
+<p>So hai bản ở cùng góc, ánh sáng và khung hình. File chỉ mở trên máy này. Nếu không chọn clip, video chỉ xoay mẫu ở tư thế tĩnh.</p>
+<section>
+<div><label for="before">Bản trước</label><input id="before" type="file" accept=".glb"><label for="beforeClip">Động tác</label><select id="beforeClip"><option value="">Tư thế tĩnh</option></select></div>
+<div><label for="after">Bản sau</label><input id="after" type="file" accept=".glb"><label for="afterClip">Động tác</label><select id="afterClip"><option value="">Tư thế tĩnh</option></select></div>
+</section>
+<p><button type="button" id="start" disabled>Quay 1 vòng · 8 giây</button> <a id="download" hidden>Tải WebM</a></p>
+<p id="status" role="status">Chọn một hoặc hai file GLB.</p>
+<div id="frame"></div>
+</main>
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js"}}</script>
+<script type="module" src="review.mjs"></script>
+</body></html>

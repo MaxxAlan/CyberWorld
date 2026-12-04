@@ -88,3 +88,5 @@ python scripts/validate_character_rig.py path/to/hero.glb --hero-materials
 The current public preview uses a CC0 deform skeleton plus the original mounted Jade wardrobe. It passes the preview rig check but intentionally does not meet the mapped hero-material gate. The flags don't grade artwork, skin deformation quality or Unreal import.
 
 Optional tooling: [OhMyGame bridge](.agents/skills/cyber-ohmygame-bridge/SKILL.md) pins the upstream studio workflow for candidate generation, retargeting and playtest capture. The public web build does not depend on the desktop app, a provider or cloud generation.
+
+[Tripo candidate and local video review](.agents/skills/cyber-tripo-asset-review/SKILL.md) separates provider generation/rigging from [local WebM capture](tools/character-review/README.md). It does not use the referenced third-party proxy or ship to GitHub Pages.
