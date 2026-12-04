@@ -119,6 +119,55 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
   }
  }
  shrine.add(details);
+ // Awakening courtyard: separate weathered pavers, covered wings, bronze lamps
+ // and low planting. Instancing keeps the environment additions under eight calls.
+ for(const o of scene.children)if(o.name.startsWith('Awakening stair'))o.visible=false;
+ const stoneSlab=new T.InstancedMesh(new T.BoxGeometry(1,.083,1),arcadeMat,80);
+ for(let i=0;i<80;i++){
+  const col=i%5,row=Math.floor(i/5);
+  const xx=(col-2)*1.08+(row%2?.12:-.08),zz=3.3+row*1.04;
+  const hh=.10*Math.sin(zz*.17+xx*.11)+.09*Math.cos(xx*.4+zz*.08)+.025;
+  obj.position.set(xx,hh,zz);obj.rotation.set(0,(seed()-.5)*.035,0);obj.scale.set(.99,.8+seed()*.24,.96);
+  obj.updateMatrix();stoneSlab.setMatrixAt(i,obj.matrix);stoneSlab.setColorAt(i,color.setHSL(.42,.10,.56+seed()*.36));
+ }
+ stoneSlab.receiveShadow=true;scene.add(stoneSlab);
+ const wings=new T.Group();wings.name='Awakening / covered lantern wings';scene.add(wings);
+ const timber=new T.MeshStandardMaterial({color:0x522e24,roughness:.83,metalness:.02});
+ const roofMaterial=new T.MeshStandardMaterial({color:0x274741,roughness:.72,metalness:.12,side:T.DoubleSide});
+ const columns=new T.InstancedMesh(new T.CylinderGeometry(.13,.18,3.25,12),timber,12);
+ const lamps=new T.InstancedMesh(new T.OctahedronGeometry(.17,0),jadeGlow,12);
+ const footings=new T.InstancedMesh(new T.CylinderGeometry(.24,.27,.19,12),arcadeMat,12);
+ for(let i=0;i<12;i++){
+  const side=i<6?-1:1,x=side*(i%2===0?3.4:5.9),z=4.3+Math.floor(i%6/2)*5.1;
+  obj.position.set(x,1.65,z);obj.scale.set(1,1,1);obj.rotation.set(0,0,0);obj.updateMatrix();columns.setMatrixAt(i,obj.matrix);
+  obj.position.set(x,.135,z);obj.updateMatrix();footings.setMatrixAt(i,obj.matrix);
+  obj.position.set(x+(i%2===0?side*.37:-side*.34),2.57,z);obj.scale.set(1,1.35,1);obj.updateMatrix();lamps.setMatrixAt(i,obj.matrix);
+ }
+ for(const a of [columns,footings,lamps]){a.castShadow=true;a.receiveShadow=true;wings.add(a);}
+ const rv=[],rt=[],uvs=[];const longs=19,spans=9;
+ for(let j=0;j<=longs;j++)for(let i=0;i<=spans;i++){
+  const u=2*i/spans-1,v=2*j/longs-1;
+  rv.push(u*1.92,3.27+.68*(1-Math.abs(u))+.33*Math.pow(Math.abs(v),4)*Math.abs(u),v*6.27);
+  uvs.push(i/spans,j/longs);
+ }
+ for(let j=0;j<longs;j++)for(let i=0;i<spans;i++){const a=j*(spans+1)+i;rt.push(a,a+1,a+spans+1,a+1,a+spans+2,a+spans+1);}
+ const roofGeo=new T.BufferGeometry();roofGeo.setAttribute('position',new T.Float32BufferAttribute(rv,3));roofGeo.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));roofGeo.setIndex(rt);roofGeo.computeVertexNormals();
+ const roofCanvas=document.createElement('canvas');roofCanvas.width=256;roofCanvas.height=128;
+ const rc=roofCanvas.getContext('2d');rc.fillStyle='#596b5d';rc.fillRect(0,0,256,128);
+ for(let i=0;i<17;i++){const xx=15*i;const sh=rc.createLinearGradient(xx,0,xx+15,0);sh.addColorStop(0,'#243833');sh.addColorStop(.45,'#91a38c');sh.addColorStop(1,'#475f55');rc.fillStyle=sh;rc.fillRect(xx,0,15,128);}
+ for(let j=12;j<128;j+=13){rc.fillStyle='#21383291';rc.fillRect(0,j,256,1);}
+ const tiles=new T.CanvasTexture(roofCanvas);tiles.colorSpace=T.SRGBColorSpace;roofMaterial.map=tiles;roofMaterial.color.setHex(0xa1b6a7);
+ for(const side of [-1,1]){
+  const roof=new T.Mesh(roofGeo,roofMaterial);roof.position.set(side*4.65,0,9.4);roof.castShadow=true;roof.receiveShadow=true;wings.add(roof);
+  const ridge=new T.Mesh(new T.CylinderGeometry(.075,.075,12.6,9),gold);ridge.rotation.x=Math.PI/2;ridge.position.set(side*4.65,3.995,9.4);wings.add(ridge);
+ }
+ const reeds=new T.InstancedMesh(new T.ConeGeometry(.14,1,4),new T.MeshStandardMaterial({color:0x416648,roughness:.9}),140);
+ for(let i=0;i<140;i++){
+  const x=(i%2?1:-1)*(5.5+seed()*7),z=1+seed()*29;
+  obj.position.set(x,.18,z);obj.scale.set(.5+seed()*.58,.28+seed()*.49,.43+seed()*.42);obj.rotation.set((seed()-.5)*.8,seed()*6.28,(seed()-.5)*.65);
+  obj.updateMatrix();reeds.setMatrixAt(i,obj.matrix);reeds.setColorAt(i,color.setHSL(.28+seed()*.14,.15+seed()*.20,.36+seed()*.28));
+ }
+ scene.add(reeds);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
 

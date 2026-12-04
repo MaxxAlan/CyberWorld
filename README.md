@@ -71,3 +71,7 @@ The preview now uses a third-person follow camera. WASD and touch inputs are pro
 ### Presentation and interaction pass
 
 The original Warrior rig faces +Z; the adapter no longer rotates the model 180° against movement. Eleven numbered vestibule doors and the six progression tiers have localized in-world signs; only Door 06 (Warrior) is playable. The contextual **E** button is also clickable/tappable and only shows on a valid target. Sound starts after the first movement or click; **Sound** mutes it and remembers the setting. Original Web Audio cues and modest reduced-motion-aware particles are generated on device. Placeholder character/BGM remain distinct from production art and sound.
+
+### Jade Warrior visual slice
+
+`assets/jade-warrior-wardrobe.glb` is an original Blender wardrobe and curved ceremonial blade, not a renamed stock model. Jade, bronze, iron, woven cloak and enamel are separate treatments. Fourteen mounts bind to the existing CC0 animation skeleton and the blade becomes visible after the chest. Rebuild with `blender -b --python scripts/build_jade_warrior.py -- assets/jade-warrior-wardrobe.glb`; validate with `python scripts/validate_wardrobe.py`. The Awakening courtyard also has new pavers, lantern wings, roof tiles and ground cover. The original CC0 mesh remains underneath as the animation body; other NPCs and the boss do not receive a new wardrobe in this slice.
