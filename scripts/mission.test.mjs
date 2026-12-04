@@ -34,3 +34,18 @@ test('optional practice can be skipped; no crossing without seal or through gate
  r.x=3.2;r.z=143;for(let i=0;i<14;i++)move(r,0,1,.1);assert.ok(r.z<144.2);
  r.x=0;for(let i=0;i<14;i++)move(r,0,1,.1);assert.equal(r.complete,true);
 });
+import * as rules from '../assets/rules.mjs';
+test('WASD camera space: looking north, W goes forward and D appears right',()=>{
+ const w=rules.cameraVector(0,1,0),d=rules.cameraVector(1,0,0);
+ assert.ok(Math.abs(w.x)<1e-9 && w.z>0);
+ assert.ok(d.x<0 && Math.abs(d.z)<1e-9);
+ const yaw=.5,diag=rules.cameraVector(1,1,yaw);
+ assert.ok(Math.abs(Math.hypot(diag.x,diag.z)-1)<1e-9);
+ const turned=rules.cameraVector(0,1,yaw);
+ assert.ok(turned.x>0 && turned.z>0);
+});
+test('recovery relocates before the active beat and keeps earned progress',()=>{
+ const r=makeRun();at(r,7);r.blade=true;r.seal=true;r.reward='plan';
+ rules.recover(r);assert.equal(r.step,7);assert.ok(nearby(r));assert.equal(r.seal,true);assert.equal(r.reward,'plan');
+});
+const nearby=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<4;

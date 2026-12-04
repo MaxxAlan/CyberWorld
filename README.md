@@ -63,3 +63,7 @@ The rebuilt title page provides a direct **Play → play.html** route. It has no
 Run `python scripts/validate_public.py`, `node --test scripts/mission.test.mjs`, then `python -m http.server 4173 --directory _site`. Move with WASD or arrows, interact with E, strike with J, dodge with Space; K guards in optional practice. Touch controls are provided. The current build is session-only; replay starts at Awakening.
 
 Art provenance: the landing key art is original generated concept art for this rebuild and is labeled as such on the page. Three.js gameplay uses the existing public scene and new original procedural meshes/textures. No private Unreal content, HoYoverse assets, or third-party game likenesses were used. This is a web vertical slice, not an AAA production deliverable, and is not the complete Unreal game. Character animation, authored audio and handheld hardware performance remain separate gates.
+
+### Avatar and traversal follow-up
+
+The preview now uses a third-person follow camera. WASD and touch inputs are projected onto the camera's horizontal axes; **R** returns to the current objective and resets the camera without removing the weapon, seal or chosen reward. The bundled Warrior is a temporary rigged 3D test asset, not the final Chư Giới character. Original [Animated Knight Pack by Quaternius (CC0)](https://quaternius.com/packs/knightcharacter.html), [source GLB conversion](https://github.com/ilrein/warptracker/blob/main/public/models/knight.glb); unused clips removed, armor recolored and an original cape added at runtime.

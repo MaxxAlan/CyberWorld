@@ -63,9 +63,21 @@ export function tick(r,dt){
  }else if(f.kind==='wraith'&&f.round>=2){advance(r);}
  else{Object.assign(f,{phase:'rest',timer:.8});}
 }
+// With a Y-up view looking toward +Z, screen right points toward -X.
+export function cameraVector(side,forward,yaw){
+ const unit=Math.hypot(side,forward)||1, c=Math.cos(yaw),s=Math.sin(yaw);
+ return {x:(forward*s-side*c)/unit,z:(forward*c+side*s)/unit};
+}
+export function recover(r){
+ if(r.complete)return;
+ const p=route[r.step];
+ r.x=p.x;r.z=Math.max(4,p.z-3);r.hp=100;r.fight=null;r.lesson=null;r.notes=null;
+ r.attack=0;r.dodge=0;
+ // Preserve the current modal if its only valid action is a choice.
+}
 export function move(r,dx,dz,dt){
  if(r.complete||r.choice)return;
- const speed=12*dt/(dx&&dz?Math.SQRT2:1),limit=r.open?153:route[r.step].limit;
+ const speed=12*dt/Math.max(1,Math.hypot(dx,dz)),limit=r.open?153:route[r.step].limit;
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const blocked=(x,z)=>Math.abs(z-145)<.94&&Math.abs(x)>2.7&&Math.abs(x)<4.1;
  const z=clamp(r.z+dz*speed,4,limit);

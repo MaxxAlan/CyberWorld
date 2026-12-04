@@ -30,3 +30,8 @@
 #cwBoss{height:10px;accent-color:#f28066;width:210px}
 #cwPad{display:none}
 @media (pointer:coarse),(max-width:760px){#cwPad{display:grid;grid-template-columns:repeat(3,44px);gap:4px}#cwPad button:first-child{grid-column:2}#cwPad button:nth-child(2){grid-column:1}.cw-hud{padding:12px}.cw-bottom{gap:6px}.cw-vitals small{display:none}.cw-hud button{padding:.3rem .5rem}.cw-actions{max-width:170px}.cw-top{gap:6px}.cw-objective p{font-size:.75rem}.cw-bottom progress{width:42px}}
+.cw-menu{display:flex;gap:.45rem;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end}
+#cwRecover{font-size:.72rem}
+/* Keep the objective prompt above the player silhouette rather than on top of it. */
+.cw-center{transform:translateY(-12vh)}
+@media(max-width:760px){.cw-center{transform:translateY(-9vh)}}

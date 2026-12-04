@@ -1,5 +1,5 @@
-import {makeRun,near,route,interact,action,tick,move,choose} from './rules.mjs';
-export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title,story}){
+import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover} from './rules.mjs';
+export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
  const UI={
  en:{walk:'Follow the jade light',use:'Interact · E',attack:'Strike · J',dodge:'Dodge · Space',guard:'Guard · K',ready:'Read the attack',warn:'Incoming! Dodge now',open:'Core exposed. Strike now.',survive:'Survived the sweep. Keep moving.',fight:'Rốn Thủ',retry:'You fell. Return to the light to retry.',offer:'The Instructor offers you one reward.',accept:'Accept',ignore:'Continue without reward',reward:'Choose one reward',gold:'120 gold',plan:'Old blueprint',memory:'Memory fragment',skip:'Skip practice',complete:'The White Gate is open',closed:'Walk through the gate',replay:'Replay mission',exit:'Back to title',train:'Strike and dodge to finish training.',practice:'Try strike, dodge and guard or skip.',voc:'Warrior is the playable vocation in this web chapter.',back:'Esc · Exit',movement:'WASD / arrow keys',hp:'Vitality'},
@@ -8,7 +8,12 @@ export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title
  ja:{walk:'翡翠の光をたどる',use:'調べる · E',attack:'攻撃 · J',dodge:'回避 · Space',guard:'防御 · K',ready:'攻撃の予兆を読む',warn:'攻撃が来る！回避',open:'コアが露出した！攻撃',survive:'攻撃をしのいだ。進もう。',fight:'Rốn Thủ',retry:'光に戻って再挑戦。',offer:'教官が報酬を提示した。',accept:'受け取る',ignore:'受け取らず進む',reward:'報酬を一つ選ぶ',gold:'120 ゴールド',plan:'古い設計図',memory:'記憶の欠片',skip:'訓練をスキップ',complete:'白の門が開いた',closed:'門を通り抜ける',replay:'もう一度遊ぶ',exit:'トップへ',train:'攻撃と回避を練習。',practice:'攻撃・回避・防御、またはスキップ。',voc:'ウェブ版で遊べる職業は戦士です。',back:'Esc · 終了',movement:'WASD / 矢印キー',hp:'体力'},
  ko:{walk:'비취 빛을 따라가세요',use:'상호 작용 · E',attack:'공격 · J',dodge:'회피 · Space',guard:'방어 · K',ready:'공격 예고를 확인하세요',warn:'공격이 옵니다! 회피',open:'핵이 드러났습니다! 공격',survive:'공격을 피했습니다. 계속 이동하세요.',fight:'Rốn Thủ',retry:'빛으로 돌아가 다시 시도하세요.',offer:'교관이 보상을 제안합니다.',accept:'받기',ignore:'받지 않고 진행',reward:'보상 하나 선택',gold:'120 골드',plan:'낡은 설계도',memory:'기억의 조각',skip:'훈련 건너뛰기',complete:'백색 관문이 열렸습니다',closed:'관문을 통과하세요',replay:'다시 시작',exit:'홈으로',train:'공격과 회피를 연습하세요.',practice:'공격, 회피, 방어를 연습하거나 건너뛰세요.',voc:'이 웹 챕터에서는 전사로 플레이합니다.',back:'Esc · 나가기',movement:'WASD / 방향키',hp:'생명력'}
  };
+ const recoverText={en:"Checkpoint · R",vi:"Về điểm nhiệm vụ · R",zh:"返回检查点 · R",ja:"チェックポイント · R",ko:"체크포인트 · R"};
  const words=UI[locale==='zh-CN'?'zh':locale]??UI.en;
+ const target=new THREE.Vector3(), look=new THREE.Vector3();
+ const shadowDisc=new THREE.Mesh(new THREE.CircleGeometry(.34,28),new THREE.MeshBasicMaterial({color:0x101710,transparent:true,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
+ shadowDisc.rotation.x=-Math.PI/2; scene.add(avatar.root,shadowDisc);
+ const qa=new URLSearchParams(location.search).has('qa');let orient=0,snap=true;
  let run=makeRun(),last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
  const floor=new THREE.Mesh(new THREE.RingGeometry(.61,.75,48),new THREE.MeshBasicMaterial({color:0x85ffc2,side:THREE.DoubleSide,transparent:true,opacity:.9}));
@@ -47,7 +52,7 @@ export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title
   if(options.dataset.mode!==mode){
    options.dataset.mode=mode;options.replaceChildren();
    const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['replay','replay'],['leave','exit']]:[];
-   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();view=0;}else if(id==='leave'){exit();return;}else choose(run,id);update();go();};options.append(b);}
+   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();view=orient=0;snap=true;}else if(id==='leave'){exit();return;}else choose(run,id);update();go();};options.append(b);}
    if(choices.length)options.firstElementChild?.focus({preventScroll:true});
   }
   if(wall)wall.visible=!run.open;
@@ -62,11 +67,13 @@ export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title
   if(!started||e.ctrlKey||e.metaKey||e.altKey||!stage.contains(document.activeElement))return;
   const k=e.key.toLowerCase();
   if(k==='escape'){e.preventDefault();exit();return;}
+  if(k==='r'&&!e.repeat){e.preventDefault();recoverHere();return;}
   if(keys[k]){if(!run.choice){e.preventDefault();held.add(k);}return;}
   if(!e.repeat&&['e','j','k',' '].includes(k)&&!(e.target.tagName==='BUTTON'&&k===' ')){
    e.preventDefault();if(k==='e')interact(run);else action(run,k==='j'?'attack':k==='k'?'guard':'dodge');update();
   }
  }
+ function recoverHere(){recover(run);view=orient=0;snap=true;clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();};
  function start(){
   if(started)return;started=true;hud.hidden=false;
@@ -83,6 +90,7 @@ export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title
    const b=el(id);b.textContent=words[text];b.onclick=()=>{fn();update();if(!run.choice&&!run.complete)go();};
   }
   el('cwMove').textContent=words.movement;
+  const reset=el('cwRecover');reset.textContent=recoverText[locale==='zh-CN'?'zh':locale]??recoverText.en;reset.onclick=recoverHere;
   go();update();frameId=requestAnimationFrame(frame);
  }
  function frame(time){
@@ -92,16 +100,31 @@ export function enterMission({THREE,scene,stage,render,exit,setBeat,locale,title
   if(document.hidden)return;
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()]));
   const dx=Number(directions.has('right'))-Number(directions.has('left')),dz=Number(directions.has('up'))-Number(directions.has('down'));
-  move(run,dx,dz,dt);tick(run,dt);update();
+  const input=cameraVector(dx,dz,view),oldX=run.x,oldZ=run.z;
+  move(run,input.x,input.z,dt);tick(run,dt);update();
+  const moving=Math.hypot(run.x-oldX,run.z-oldZ)>.001;
+  const desired=moving?Math.atan2(input.x,input.z):orient;
+  orient+=Math.atan2(Math.sin(desired-orient),Math.cos(desired-orient))*Math.min(1,dt*15);
   const p=route[run.step],phase=run.fight?.phase;
   floor.visible=!run.open&&!run.fight&&!run.choice;
   floor.position.set(p.x,.26,p.z);beam.visible=floor.visible;beam.position.set(p.x,1.9,p.z);
   beam.material.opacity=.21+.1*Math.sin(time*.003);
   danger.visible=phase==='warn';danger.position.set(run.fight?.kind==='wraith'?0:run.x,.29,run.fight?.kind==='wraith'?33.5:run.z);
   shade.rotation.y=Math.sin(time*.002)*.4;shade.position.y=1.6+.2*Math.sin(time*.004);
-  const lean=run.dodge>.35?.17:0,walk=(dx||dz)?Math.sin(time*.011)*.035:0;
-  camera.position.set(run.x,1.82+walk-lean,run.z);
-  camera.lookAt(run.x+Math.sin(view)*18,1.67,run.z+Math.cos(view)*18);
+  const ground=.10*Math.sin(run.z*.17+run.x*.11)+.09*Math.cos(run.x*.4+run.z*.08)+.02;
+  avatar.root.position.set(run.x,ground,run.z);avatar.root.rotation.y=orient;
+  avatar.step(time/1000,dt,moving,run);
+  shadowDisc.position.set(run.x,ground+.004,run.z);
+  // Keep the follow camera on the same side of the active threshold as the player.
+  const back=run.z>145.35&&run.z<149.3?Math.min(4.1,Math.max(1.25,run.z-145.28)):4.1;
+  target.set(run.x-Math.sin(view)*back,ground+2.47,run.z-Math.cos(view)*back);
+  if(snap||!last)camera.position.copy(target);else camera.position.lerp(target,1-Math.exp(-dt*16));snap=false;
+  look.set(run.x+Math.sin(view)*2,ground+1.37,run.z+Math.cos(view)*2);camera.lookAt(look);
+  if(qa){
+   camera.updateMatrixWorld(true);
+   const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
+   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,avatar:avatar.skinned,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+  }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
  }

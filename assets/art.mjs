@@ -80,6 +80,26 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
   obj.updateMatrix();mountains.setMatrixAt(i,obj.matrix);color.setHSL(.42,.10+seed()*.22,.23+seed()*.25);mountains.setColorAt(i,color);
  }
  scene.add(mountains);
+ // The playable shrine uses a sandstone arcade instead of the atlas's display boxes.
+ const originals=scene.children.filter(o=>o.name.startsWith("Vocation portal ")||o.name.startsWith("Eleven vocation doors"));
+ for(const o of originals)o.visible=o.name.startsWith("Vocation portal 6 | shadowed inner depth");
+ const shrine=new T.Group();shrine.name="Awakening | carved arcade";scene.add(shrine);
+ const arcadeMat=carved.clone();arcadeMat.color.setHex(0x799184);arcadeMat.map=stoneTex;
+ const doorShape=new T.Shape();
+ doorShape.moveTo(-1.2,0);doorShape.lineTo(-1.2,2.1);doorShape.absarc(0,2.1,1.2,Math.PI,0,true);
+ doorShape.lineTo(1.2,0);doorShape.lineTo(.87,0);doorShape.lineTo(.87,2.1);doorShape.absarc(0,2.1,.87,0,Math.PI,false);
+ doorShape.lineTo(-.87,0);doorShape.closePath();
+ const geom=new T.ExtrudeGeometry(doorShape,{depth:.55,bevelEnabled:true,bevelSegments:2,bevelSize:.06,bevelThickness:.06,curveSegments:18});
+ const details=new T.InstancedMesh(new T.BoxGeometry(.24,.17,.77),gold,44);const mounts=new T.Object3D();let k=0;
+ for(let i=0;i<11;i++){
+  const x=(i-5)*3.04;
+  const archMesh=new T.Mesh(geom,arcadeMat);archMesh.position.set(x,.13,21.8);archMesh.castShadow=true;archMesh.receiveShadow=true;shrine.add(archMesh);
+  const colored=new T.Mesh(new T.TorusGeometry(.46,.026,7,28),i===5?jadeGlow:gold);colored.position.set(x,2.32,21.69);shrine.add(colored);
+  for(const side of [-1,1])for(const y of [.27,1.7]){
+   mounts.position.set(x+side*1.05,y,22);mounts.updateMatrix();details.setMatrixAt(k++,mounts.matrix);
+  }
+ }
+ shrine.add(details);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
 

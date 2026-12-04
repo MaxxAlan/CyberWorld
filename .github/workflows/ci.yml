@@ -25,7 +25,7 @@ jobs:
         run: |
           test -f _site/index.html
           test -f _site/.nojekyll
-          test "$(find _site -type f | wc -l)" -eq 12
+          test "$(find _site -type f | wc -l)" -eq 14
           test -f _site/play.html
           test -f _site/assets/hero.webp
           node --test scripts/mission.test.mjs
