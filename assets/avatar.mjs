@@ -3,7 +3,7 @@ export async function loadAvatar(T,GLTFLoader){
  const model=glb.scene, root=new T.Group();root.name='Warrior / animated preview';
  const bounds=new T.Box3().setFromObject(model),height=bounds.getSize(new T.Vector3()).y;
  if(!glb.animations.length||height<=0)throw new Error('Invalid Warrior asset');
- model.scale.setScalar(1.77/height);model.rotation.y=0; // The authored mesh and gait face positive Z.root.add(model);
+ model.scale.setScalar(1.77/height);model.rotation.y=0; root.add(model); // Authored rig faces +Z.
  let skinned=0;
  model.traverse(o=>{
   if(!o.isMesh)return;
@@ -16,7 +16,7 @@ export async function loadAvatar(T,GLTFLoader){
   if(o.material.name==='Armor'){o.material.color.setHex(0x477368);o.material.metalness=.49;o.material.roughness=.52;}
   if(o.material.name==='Boots'){o.material.color.setHex(0x3d2c24);o.material.roughness=.79;}
  });
- if(!skinned)throw new Error('Missing Warrior skin');
+ if(!skinned||model.parent!==root)throw new Error('Missing attached Warrior skin');
  const cloak=new T.Mesh(new T.PlaneGeometry(1,1,12,16),new T.MeshStandardMaterial({color:0x24473d,roughness:.94,side:T.DoubleSide}));
  const trim=new T.Mesh(new T.PlaneGeometry(1,1,12,16),new T.MeshStandardMaterial({color:0x7c3830,roughness:.92,side:T.DoubleSide}));
  const shoulder=new T.Mesh(new T.TorusGeometry(.204,.027,12,24,Math.PI*1.24),new T.MeshStandardMaterial({color:0xb78f56,roughness:.52,metalness:.6}));
