@@ -55,3 +55,50 @@ The project welcomes serious enquiries about publishing, distribution, co-develo
 ## Intellectual property
 
 This repository is public for project presentation and review. No license is granted to reuse the game's name, lore, characters, artwork or other project IP. Contact the project owner before reusing any material.
+
+## Entry Mission web prototype
+
+The rebuilt title page provides a direct **Play → play.html** route. It has no signup, checkout, or download step. It opens a standalone first-person Three.js interpretation of the public nine-beat route; Warrior is the one playable vocation. The optional Instructor reward and practice room can be skipped without locking the exit. The atlas preserves the original public design presentation.
+
+Run `python scripts/validate_public.py`, `node --test scripts/mission.test.mjs`, then `python -m http.server 4173 --directory _site`. Move with WASD or arrows, interact with E, strike with J, dodge with Space; K guards in optional practice. Touch controls are provided. The browser saves completed milestones and choices locally. Reload resumes from the current checkpoint and resets partial combat/training. Replay starts at Awakening.
+
+Art provenance: the landing key art is original generated concept art for this rebuild and is labeled as such on the page. Three.js gameplay uses the existing public scene and new original procedural meshes/textures. No private Unreal content, HoYoverse assets, or third-party game likenesses were used. This is a web vertical slice, not an AAA production deliverable, and is not the complete Unreal game. Character animation, authored audio and handheld hardware performance remain separate gates.
+
+### Avatar and traversal follow-up
+
+The preview now uses a third-person follow camera. WASD and touch inputs are projected onto the camera's horizontal axes; **R** returns to the current objective and resets the camera without removing the weapon, seal or chosen reward. The bundled Warrior is a temporary rigged 3D test asset, not the final Chư Giới character. Original [Animated Knight Pack by Quaternius (CC0)](https://quaternius.com/packs/knightcharacter.html), [source GLB conversion](https://github.com/ilrein/warptracker/blob/main/public/models/knight.glb); unused clips removed, armor recolored and an original cape added at runtime.
+
+### Presentation and interaction pass
+
+The original Warrior rig faces +Z; the adapter no longer rotates the model 180° against movement. Eleven numbered vestibule doors and the six progression tiers have localized in-world signs; only Door 06 (Warrior) is playable. The contextual **E** button is also clickable/tappable and only shows on a valid target. Sound starts after the first movement or click; **Sound** mutes it and remembers the setting. Original Web Audio cues and modest reduced-motion-aware particles are generated on device. Placeholder character/BGM remain distinct from production art and sound.
+
+### Jade Warrior visual slice
+
+`assets/jade-warrior-wardrobe.glb` is an original Blender wardrobe and curved ceremonial blade, not a renamed stock model. Jade, bronze, iron, woven cloak and enamel are separate treatments. Fourteen mounts bind to the existing CC0 animation skeleton and the blade becomes visible after the chest. Rebuild with `blender -b --python scripts/build_jade_warrior.py -- assets/jade-warrior-wardrobe.glb`; validate with `python scripts/validate_wardrobe.py`. The Awakening courtyard also has new pavers, lantern wings, roof tiles and ground cover. The original CC0 mesh remains underneath as the animation body; other NPCs and the boss do not receive a new wardrobe in this slice.
+
+### Character production skills
+Project skills live in `.agents/skills/`: [Look development](.agents/skills/cyber-character-lookdev/SKILL.md), [Rig and deformation](.agents/skills/cyber-character-rig/SKILL.md), and [Runtime acceptance](.agents/skills/cyber-character-runtime/SKILL.md). They cover separate proof stages and do not ship on GitHub Pages.
+
+```sh
+python scripts/validate_character_rig.py
+python -m unittest discover -s scripts -p test_character_rig.py
+python scripts/validate_character_rig.py path/to/hero.glb --hero-materials
+```
+
+The current public preview uses a CC0 deform skeleton plus the original mounted Jade wardrobe. It passes the preview rig check but intentionally does not meet the mapped hero-material gate. The flags don't grade artwork, skin deformation quality or Unreal import.
+
+Optional tooling: [OhMyGame bridge](.agents/skills/cyber-ohmygame-bridge/SKILL.md) pins the upstream studio workflow for candidate generation, retargeting and playtest capture. The public web build does not depend on the desktop app, a provider or cloud generation.
+
+[Tripo candidate and local video review](.agents/skills/cyber-tripo-asset-review/SKILL.md) separates provider generation/rigging from [local WebM capture](tools/character-review/README.md). It does not use the referenced third-party proxy or ship to GitHub Pages.
+
+[Kiln asset reviews](tools/kiln-asset-review/README.md) are an optional local authoring workflow for generation briefs and evidence-based character acceptance. The built-in dataset contains earlier failed candidates, not provider-generated meshes. Nothing from this tool is shipped to Pages.
+
+### Play the PR build offline
+
+A passing PR check attaches `CyberWorld-Entry-Mission-Review.zip` in GitHub Actions. Extract the complete archive and run `PLAY-WINDOWS.bat` (Python 3.8+), then click **Play**. The launcher serves only loopback on the stable port 8765 so browser saves persist between launches; Three.js is included. No installation of Node or internet is needed to play. The Warrior model is provisional.
+
+To rebuild, run `python scripts/package_preview.py CyberWorld-Entry-Mission-Review.zip --commit <full-source-sha>`. This validates the same public allowlist, verifies the pinned Three.js release bytes and records the SHA-256 of every bundled file. This is a review artifact, not a Pages deployment.
+
+### Landscape art pass (review)
+
+The browser route now has layered karst silhouettes, terraced temple eaves, water and pine stands, a weathered arena colonnade and a distinct White Gate courtyard. The added set dressing uses reusable or instanced geometry and leaves mission coordinates, checkpoints and collision rules intact. This pass does not claim the Warrior has final art or use any private Unreal asset.

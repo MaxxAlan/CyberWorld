@@ -1,0 +1,2 @@
+# Optional developer tooling only; never a dependency of the web game.
+kiln-ai==1.3.0

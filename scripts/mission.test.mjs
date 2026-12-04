@@ -1,0 +1,105 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {makeRun, interact, action, tick, move, choose, route, saveData, readSave, resumeRun} from '../assets/rules.mjs';
+const at=(run,step)=>{run.step=step;Object.assign(run,{x:route[step].x,z:route[step].z});};
+test('gates require objective; a nearby vocation grants a Warrior permit',()=>{
+ const r=makeRun(); assert.equal(interact(r),false);
+ for(let i=0;i<30;i++)move(r,0,1,.1);
+ assert.ok(r.z<=route[0].limit);
+ at(r,0);interact(r);assert.equal(r.step,1);assert.equal(r.vocation,'warrior');
+});
+test('survive without attacking; chest/training are not skipped',()=>{
+ const r=makeRun();at(r,1);interact(r);assert.equal(action(r,'attack'),false);
+ for(let i=0;i<140;i++){if(r.fight?.phase==='warn')action(r,'dodge');tick(r,.1);}
+ assert.equal(r.step,2);at(r,2);interact(r);assert.equal(r.blade,true);
+ at(r,3);interact(r);action(r,'attack');action(r,'dodge');assert.equal(r.step,4);
+});
+test('boss takes damage only during recovery and rewards the Gate seal',()=>{
+ const r=makeRun();r.blade=true;at(r,4);interact(r);assert.equal(action(r,'attack'),false);
+ for(let i=0;i<160&&r.step===4;i++){
+  if(r.fight.phase==='warn')action(r,'dodge');
+  if(r.fight.phase==='open')action(r,'attack');
+  tick(r,.1);
+ }
+ assert.equal(r.step,5);assert.equal(r.seal,true);
+});
+test('ignore is viable; accept grants only one optional reward',()=>{
+ const r=makeRun();at(r,5);interact(r);assert.equal(choose(r,'accept'),true);assert.equal(r.step,6);
+ assert.equal(choose(r,'memory'),true);assert.equal(choose(r,'gold'),false);assert.equal(r.reward,'memory');
+ at(r,5);interact(r);choose(r,'ignore');assert.equal(r.step,7);
+});
+test('optional practice can be skipped; no crossing without seal or through gate piers',()=>{
+ const r=makeRun();at(r,7);assert.equal(choose(r,'skip'),true);at(r,8);assert.equal(interact(r),false);
+ r.seal=true;assert.equal(interact(r),true);assert.equal(r.open,true);
+ r.x=3.2;r.z=143;for(let i=0;i<14;i++)move(r,0,1,.1);assert.ok(r.z<144.2);
+ r.x=0;for(let i=0;i<14;i++)move(r,0,1,.1);assert.equal(r.complete,true);
+});
+import * as rules from '../assets/rules.mjs';
+test('WASD camera space: looking north, W goes forward and D appears right',()=>{
+ const w=rules.cameraVector(0,1,0),d=rules.cameraVector(1,0,0);
+ assert.ok(Math.abs(w.x)<1e-9 && w.z>0);
+ assert.ok(d.x<0 && Math.abs(d.z)<1e-9);
+ const yaw=.5,diag=rules.cameraVector(1,1,yaw);
+ assert.ok(Math.abs(Math.hypot(diag.x,diag.z)-1)<1e-9);
+ const turned=rules.cameraVector(0,1,yaw);
+ assert.ok(turned.x>0 && turned.z>0);
+});
+test('recovery relocates before the active beat and keeps earned progress',()=>{
+ const r=makeRun();at(r,7);r.blade=true;r.seal=true;r.reward='plan';
+ rules.recover(r);assert.equal(r.step,7);assert.ok(nearby(r));assert.equal(r.seal,true);assert.equal(r.reward,'plan');
+});
+const nearby=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<4;
+test('holding forward to every mandatory boundary still permits interaction',()=>{
+ for(const step of [0,1,2,3,4,5,8]){
+  const r=makeRun();r.step=step;r.x=0;r.z=route[step].z-6;r.blade=true;r.seal=true;
+  for(let j=0;j<30;j++)move(r,0,1,.1);
+  assert.ok(interact(r),`beat ${step} cannot interact at the forward stop (z=${r.z})`);
+ }
+});
+test('the positive-Z source rig stays aligned to the movement heading',()=>{
+ for(const [x,z] of [[0,1],[-1,0],[1,0],[0,-1],[-.7,.7]]){
+  const h=rules.headingFor(x,z);
+  assert.ok((Math.sin(h)*x+Math.cos(h)*z)/Math.hypot(x,z)>.9999);
+ }
+});
+test('all numbered vocation doors can be approached without bypassing the route',()=>{
+ const r=makeRun();r.z=19;
+ for(let i=0;i<50;i++)move(r,1,0,.1);
+ assert.ok(r.x>15);
+ for(let i=0;i<50;i++)move(r,0,1,.1);
+ assert.ok(r.z<=route[0].limit);
+ assert.equal(interact(r),false);
+ recoverToCenter(r);assert.equal(interact(r),true);
+});
+function recoverToCenter(r){rules.recover(r);}
+
+test('resume reconstructs earned gear, seal and a pending one-time reward',()=>{
+ const prior=makeRun();Object.assign(prior,{step:6,offer:'accept',hp:34,attack:.2,x:99,z:300});
+ const saved=readSave(JSON.stringify(saveData(prior)));
+ const live=resumeRun(saved);
+ assert.equal(live.choice,'reward');assert.equal(live.hp,100);
+ assert.equal(live.blade,true);assert.equal(live.seal,true);
+ assert.equal(live.z,route[6].z-3);assert.equal(live.attack,0);
+ assert.equal(choose(live,'memory'),true);
+ const restored=resumeRun(readSave(JSON.stringify(saveData(live))));
+ assert.equal(restored.reward,'memory');
+ assert.equal(choose(restored,'gold'),false);
+});
+
+test('reject a corrupt save and an impossible shortcut to completion',()=>{
+ assert.equal(readSave('broken JSON'),null);
+ const fresh=saveData(makeRun());
+ for(const x of [{v:3},{step:9},{complete:true},{step:6,offer:null},{step:2,blade:true,offer:'accept'}])
+   assert.equal(readSave(JSON.stringify({...fresh,...x})),null);
+ assert.equal(resumeRun(null).z,6);
+});
+
+test('resume open gate and restore the completion screen without replaying a reward',()=>{
+ const last={v:1,step:8,offer:'ignore',reward:null,open:true,complete:false};
+ const live=resumeRun(readSave(JSON.stringify(last)));
+ assert.equal(live.open,true);assert.equal(live.complete,false);
+ assert.equal(live.vocation,'warrior');assert.equal(live.z,138);
+ const complete=resumeRun(readSave(JSON.stringify({...last,complete:true})));
+ assert.equal(complete.complete,true);assert.ok(complete.z>148);
+ assert.equal(choose(complete,'gold'),false);
+});
