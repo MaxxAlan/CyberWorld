@@ -10,6 +10,9 @@ export async function loadAvatar(T,GLTFLoader){
   if(o.isSkinnedMesh){skinned++;o.frustumCulled=false;}
   o.castShadow=true;o.receiveShadow=true;
   o.material=o.material.clone();
+  // The upstream FBX conversion marks these solid cloth/armor/skin surfaces
+  // as MASK with alpha 0. Without repair the only visible part is our cape.
+  o.material.opacity=1;o.material.alphaTest=0;o.material.transparent=false;
   if(o.material.name==='Armor'){o.material.color.setHex(0x477368);o.material.metalness=.49;o.material.roughness=.52;}
   if(o.material.name==='Boots'){o.material.color.setHex(0x3d2c24);o.material.roughness=.79;}
  });
