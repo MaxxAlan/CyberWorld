@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {makeRun, interact, action, tick, move, choose, route} from '../assets/rules.mjs';
+import {makeRun, interact, action, tick, move, choose, route, saveData, readSave, resumeRun} from '../assets/rules.mjs';
 const at=(run,step)=>{run.step=step;Object.assign(run,{x:route[step].x,z:route[step].z});};
 test('gates require objective; a nearby vocation grants a Warrior permit',()=>{
  const r=makeRun(); assert.equal(interact(r),false);
@@ -72,3 +72,34 @@ test('all numbered vocation doors can be approached without bypassing the route'
  recoverToCenter(r);assert.equal(interact(r),true);
 });
 function recoverToCenter(r){rules.recover(r);}
+
+test('resume reconstructs earned gear, seal and a pending one-time reward',()=>{
+ const prior=makeRun();Object.assign(prior,{step:6,offer:'accept',hp:34,attack:.2,x:99,z:300});
+ const saved=readSave(JSON.stringify(saveData(prior)));
+ const live=resumeRun(saved);
+ assert.equal(live.choice,'reward');assert.equal(live.hp,100);
+ assert.equal(live.blade,true);assert.equal(live.seal,true);
+ assert.equal(live.z,route[6].z-3);assert.equal(live.attack,0);
+ assert.equal(choose(live,'memory'),true);
+ const restored=resumeRun(readSave(JSON.stringify(saveData(live))));
+ assert.equal(restored.reward,'memory');
+ assert.equal(choose(restored,'gold'),false);
+});
+
+test('reject a corrupt save and an impossible shortcut to completion',()=>{
+ assert.equal(readSave('broken JSON'),null);
+ const fresh=saveData(makeRun());
+ for(const x of [{v:3},{step:9},{complete:true},{step:6,offer:null},{step:2,blade:true,offer:'accept'}])
+   assert.equal(readSave(JSON.stringify({...fresh,...x})),null);
+ assert.equal(resumeRun(null).z,6);
+});
+
+test('resume open gate and restore the completion screen without replaying a reward',()=>{
+ const last={v:1,step:8,offer:'ignore',reward:null,open:true,complete:false};
+ const live=resumeRun(readSave(JSON.stringify(last)));
+ assert.equal(live.open,true);assert.equal(live.complete,false);
+ assert.equal(live.vocation,'warrior');assert.equal(live.z,138);
+ const complete=resumeRun(readSave(JSON.stringify({...last,complete:true})));
+ assert.equal(complete.complete,true);assert.ok(complete.z>148);
+ assert.equal(choose(complete,'gold'),false);
+});

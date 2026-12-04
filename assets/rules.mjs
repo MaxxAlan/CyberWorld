@@ -88,3 +88,35 @@ export function move(r,dx,dz,dt){
  if(!blocked(x,r.z))r.x=x;
  if(r.open&&r.z>148)r.complete=true;
 }
+
+// Checkpoints store earned progress only. Live combat timers, partial training,
+// HP, pose and camera are deliberately reset on resume.
+export const SAVE_KEY='cyberworld.entry.save.v1';
+const REWARDS=['gold','plan','memory'];
+export function saveData(r){
+ return {v:1,step:r.step,offer:r.offer,reward:r.reward,open:r.open,complete:r.complete};
+}
+export function readSave(raw){
+ try{
+  const s=JSON.parse(raw);
+  if(!s||s.v!==1||!Number.isInteger(s.step)||s.step<0||s.step>8||
+     typeof s.open!=='boolean'||typeof s.complete!=='boolean')return null;
+  if(s.step<6&&(s.offer!==null||s.reward!==null))return null;
+  if(s.step===6&&(s.offer!=='accept'||s.reward!==null))return null;
+  if(s.step>=7&&!((s.offer==='ignore'&&s.reward===null)||(s.offer==='accept'&&REWARDS.includes(s.reward))))return null;
+  if((s.open&&s.step!==8)||(s.complete&&!s.open))return null;
+  return saveData(s);
+ }catch{return null;}
+}
+export function resumeRun(s){
+ const r=makeRun();
+ if(!s||!s.step)return r;
+ Object.assign(r,{step:s.step,vocation:'warrior',blade:s.step>=3,seal:s.step>=5,
+                  offer:s.offer,reward:s.reward,open:s.open,complete:s.complete});
+ if(s.step===6)r.choice='reward';
+ if(r.complete){r.x=0;r.z=149;}else recover(r);
+ return r;
+}
+export function localSave(){
+ try{return readSave(globalThis.localStorage.getItem(SAVE_KEY));}catch{return null;}
+}

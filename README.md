@@ -60,7 +60,7 @@ This repository is public for project presentation and review. No license is gra
 
 The rebuilt title page provides a direct **Play → play.html** route. It has no signup, checkout, or download step. It opens a standalone first-person Three.js interpretation of the public nine-beat route; Warrior is the one playable vocation. The optional Instructor reward and practice room can be skipped without locking the exit. The atlas preserves the original public design presentation.
 
-Run `python scripts/validate_public.py`, `node --test scripts/mission.test.mjs`, then `python -m http.server 4173 --directory _site`. Move with WASD or arrows, interact with E, strike with J, dodge with Space; K guards in optional practice. Touch controls are provided. The current build is session-only; replay starts at Awakening.
+Run `python scripts/validate_public.py`, `node --test scripts/mission.test.mjs`, then `python -m http.server 4173 --directory _site`. Move with WASD or arrows, interact with E, strike with J, dodge with Space; K guards in optional practice. Touch controls are provided. The browser saves completed milestones and choices locally. Reload resumes from the current checkpoint and resets partial combat/training. Replay starts at Awakening.
 
 Art provenance: the landing key art is original generated concept art for this rebuild and is labeled as such on the page. Three.js gameplay uses the existing public scene and new original procedural meshes/textures. No private Unreal content, HoYoverse assets, or third-party game likenesses were used. This is a web vertical slice, not an AAA production deliverable, and is not the complete Unreal game. Character animation, authored audio and handheld hardware performance remain separate gates.
 
@@ -95,6 +95,6 @@ Optional tooling: [OhMyGame bridge](.agents/skills/cyber-ohmygame-bridge/SKILL.m
 
 ### Play the PR build offline
 
-A passing PR check attaches `CyberWorld-Entry-Mission-Review.zip` in GitHub Actions. Extract the complete archive and run `PLAY-WINDOWS.bat` (Python 3.8+), then click **Play**. The launcher serves only loopback on a free port; Three.js is included. No installation of Node or internet is needed to play. The Warrior model is provisional.
+A passing PR check attaches `CyberWorld-Entry-Mission-Review.zip` in GitHub Actions. Extract the complete archive and run `PLAY-WINDOWS.bat` (Python 3.8+), then click **Play**. The launcher serves only loopback on the stable port 8765 so browser saves persist between launches; Three.js is included. No installation of Node or internet is needed to play. The Warrior model is provisional.
 
 To rebuild, run `python scripts/package_preview.py CyberWorld-Entry-Mission-Review.zip --commit <full-source-sha>`. This validates the same public allowlist, verifies the pinned Three.js release bytes and records the SHA-256 of every bundled file. This is a review artifact, not a Pages deployment.

@@ -44,10 +44,12 @@ if errorlevel 1 pause
 """
 README = """CYBERWORLD | ENTRY MISSION REVIEW (OFFLINE)
 Extract the entire archive. Double-click PLAY-WINDOWS.bat (Python 3.8+).
-Leave the terminal open. It launches your browser at a free local port.
+Leave the terminal open. It starts the game at http://127.0.0.1:8765/.
 On macOS/Linux: python3 serve_preview.py
 Click Play to enter the nine-beat mission. No login and no payment.
 WASD/arrows move, E interacts, J strikes, Space dodges, R returns to the objective.
+Progress saves locally at completed milestones and choices. Replay after the ending
+starts a fresh run. Keep the same browser/profile and local URL to resume.
 On touch: hold the direction buttons and tap the action button.
 This is a temporary Warrior mesh from the review branch, not final art.
 The public site was not modified by packaging this archive.

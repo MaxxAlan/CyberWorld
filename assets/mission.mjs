@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave} from './rules.mjs';
 import {createSound,createEffects} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
@@ -28,7 +28,8 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const shadowDisc=new THREE.Mesh(new THREE.CircleGeometry(.34,28),new THREE.MeshBasicMaterial({color:0x101710,transparent:true,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
  shadowDisc.rotation.x=-Math.PI/2; scene.add(avatar.root,shadowDisc);
  const qa=new URLSearchParams(location.search).has('qa');let orient=0,snap=true;
- let run=makeRun(),last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
+ const saved=localSave();
+ let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
  const floor=new THREE.Mesh(new THREE.RingGeometry(.61,.75,48),new THREE.MeshBasicMaterial({color:0x85ffc2,side:THREE.DoubleSide,transparent:true,opacity:.9}));
  floor.rotation.x=-Math.PI/2;scene.add(floor);
@@ -48,6 +49,11 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const glow=new THREE.Mesh(new THREE.TorusGeometry(1.7,.04,10,68),new THREE.MeshBasicMaterial({color:0xffd99a}));glow.position.set(0,2.25,145);scene.add(glow);
  const go=()=>{stage.focus({preventScroll:true});};
  const update=()=>{
+  const checkpoint=JSON.stringify(saveData(run));
+  if(checkpoint!==record){
+   record=checkpoint;
+   try{if(run.step)localStorage.setItem(SAVE_KEY,checkpoint);else localStorage.removeItem(SAVE_KEY);}catch{}
+  }
   const f=run.fight,state=[run.step,run.hp,run.open,run.complete,run.choice,run.notes,run.reward,JSON.stringify(run.lesson),f?.phase,f?.hp,near(run)].join(':');
   if(signature===state)return;signature=state;
   hud.dataset.phase=f?.phase??'';

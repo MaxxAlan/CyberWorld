@@ -1,3 +1,4 @@
+import {localSave,SAVE_KEY} from './rules.mjs';
 const dict={
  en:null,
  vi:['Chương mở đầu','Bản đồ thế giới','Ngôn ngữ','KHU VỰC ĐẦU TIÊN · CHƯƠNG CHƠI THỬ MIỄN PHÍ','Bên kia','Cổng Trắng.','Thức tỉnh dưới chân núi. Đọc đòn của quái thú. Quyết định mang theo gì khi qua cổng.','Chơi','Xem chương mở đầu ↓','Chơi ngay trên trình duyệt · Không tài khoản · Không thu tiền','TRANH Ý TƯỞNG · KHÔNG PHẢI CẢNH CHƠI','Đường qua cổng.','Chín nhịp nhiệm vụ, một nghề Chiến Binh. Luyện đánh, rồi tự chọn cách bước qua cổng.','Thức tỉnh','Chọn cửa Chiến Binh, né đòn của quái và lấy vũ khí.','Đối mặt Rốn Thủ','Đọc tín hiệu, né đòn quét và đánh vào lõi khi lộ.','Bước qua cổng','Nghe Giáo Quan. Nhận đúng một phần thưởng hoặc bỏ qua; cổng vẫn mở.','Bản thử nghiệm độc lập trên trình duyệt. Game Unreal đang phát triển.'],
@@ -8,6 +9,32 @@ const dict={
 const keys=['chapter','atlas','language','kicker','title1','title2','lead','play','preview','note','art','arc','arcLead','rise','riseBody','face','faceBody','cross','crossBody','footer'];
 const nodes=[...document.querySelectorAll('[data-copy]')].map(el=>[el,el.textContent,keys.indexOf(el.dataset.copy)]);
 const lang=document.querySelector('#languageSelect');
-function apply(code){if(!Object.hasOwn(dict,code))code='en';document.documentElement.lang=code;lang.value=code;for(const [el,fallback,i] of nodes)el.textContent=dict[code]?.[i]??fallback;}
+const newRun=document.querySelector('#newRun');
+const restartText={en:['New run','Start over and replace the saved checkpoint?'],vi:['Chơi lại từ đầu','Bắt đầu lại và xóa mốc đã lưu?'],'zh-CN':['重新开始','从头开始并替换已保存的检查点？'],ja:['最初から','保存したチェックポイントを削除してやり直しますか？'],ko:['새로 시작','저장된 체크포인트를 지우고 다시 시작할까요?']};
+const resumeText={
+ en:['Continue','View completion','Checkpoint','Saved on this browser'],
+ vi:['Chơi tiếp','Xem kết quả','Mốc nhiệm vụ','Đã lưu trên trình duyệt này'],
+ 'zh-CN':['继续','查看结果','检查点','保存在此浏览器中'],
+ ja:['続ける','結果を見る','チェックポイント','このブラウザーに保存'],
+ ko:['이어하기','결과 보기','체크포인트','이 브라우저에 저장됨']
+};
+function apply(code){
+ if(!Object.hasOwn(dict,code))code='en';
+ document.documentElement.lang=code;lang.value=code;
+ for(const [el,fallback,i] of nodes)el.textContent=dict[code]?.[i]??fallback;
+ const s=localSave(),labels=resumeText[code],status=document.querySelector('#saveNote');
+ const has=!!s?.step;
+ if(has)for(const el of document.querySelectorAll('[data-copy="play"]'))el.textContent=labels[s.complete?1:0];
+ status.textContent=has?labels[2]+' '+String(s.step+1).padStart(2,'0')+' / 09 · '+labels[3]:'';
+ status.hidden=!has;newRun.hidden=!has;newRun.textContent=restartText[code][0];
+}
 try{apply(localStorage.getItem('cyberworld.locale')||'en');}catch{apply('en');}
 lang.addEventListener('change',()=>{apply(lang.value);try{localStorage.setItem('cyberworld.locale',lang.value);}catch{}});
+
+newRun.onclick=()=>{
+ if(!window.confirm((restartText[lang.value]??restartText.en)[1]))return;
+ try{localStorage.removeItem(SAVE_KEY);}catch{}
+ window.location.assign('./play.html');
+};
+window.addEventListener('pageshow',()=>apply(lang.value));
+window.addEventListener('storage',()=>apply(lang.value));

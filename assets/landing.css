@@ -43,3 +43,7 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:16px;fl
  .cards{grid-template-columns:1fr;gap:10px;margin:25px 0}.cards article{min-height:0}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+.save-note{margin:.65rem 0 1.05rem;color:#a6e4c2;font-size:.84rem;letter-spacing:.04em}.save-note[hidden]{display:none}
+
+.restart{background:transparent;color:#f5d5a5;border:1px solid #9b805e;border-radius:.27rem;padding:.65rem .9rem;font:inherit;cursor:pointer}.restart:hover{background:#2e2a22}.restart[hidden]{display:none}
