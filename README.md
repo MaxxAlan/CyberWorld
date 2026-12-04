@@ -92,3 +92,9 @@ Optional tooling: [OhMyGame bridge](.agents/skills/cyber-ohmygame-bridge/SKILL.m
 [Tripo candidate and local video review](.agents/skills/cyber-tripo-asset-review/SKILL.md) separates provider generation/rigging from [local WebM capture](tools/character-review/README.md). It does not use the referenced third-party proxy or ship to GitHub Pages.
 
 [Kiln asset reviews](tools/kiln-asset-review/README.md) are an optional local authoring workflow for generation briefs and evidence-based character acceptance. The built-in dataset contains earlier failed candidates, not provider-generated meshes. Nothing from this tool is shipped to Pages.
+
+### Play the PR build offline
+
+A passing PR check attaches `CyberWorld-Entry-Mission-Review.zip` in GitHub Actions. Extract the complete archive and run `PLAY-WINDOWS.bat` (Python 3.8+), then click **Play**. The launcher serves only loopback on a free port; Three.js is included. No installation of Node or internet is needed to play. The Warrior model is provisional.
+
+To rebuild, run `python scripts/package_preview.py CyberWorld-Entry-Mission-Review.zip --commit <full-source-sha>`. This validates the same public allowlist, verifies the pinned Three.js release bytes and records the SHA-256 of every bundled file. This is a review artifact, not a Pages deployment.
