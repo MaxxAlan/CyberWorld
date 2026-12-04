@@ -49,3 +49,10 @@ test('recovery relocates before the active beat and keeps earned progress',()=>{
  rules.recover(r);assert.equal(r.step,7);assert.ok(nearby(r));assert.equal(r.seal,true);assert.equal(r.reward,'plan');
 });
 const nearby=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<4;
+test('holding forward to every mandatory boundary still permits interaction',()=>{
+ for(const step of [0,1,2,3,4,5,8]){
+  const r=makeRun();r.step=step;r.x=0;r.z=route[step].z-6;r.blade=true;r.seal=true;
+  for(let j=0;j<30;j++)move(r,0,1,.1);
+  assert.ok(interact(r),`beat ${step} cannot interact at the forward stop (z=${r.z})`);
+ }
+});

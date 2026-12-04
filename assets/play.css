@@ -35,3 +35,5 @@
 /* Keep the objective prompt above the player silhouette rather than on top of it. */
 .cw-center{transform:translateY(-12vh)}
 @media(max-width:760px){.cw-center{transform:translateY(-9vh)}}
+.mission-page #mission,.mission-page .map-shell,.mission-page #mapStage{min-height:0}
+@media(max-height:590px){.cw-hud{padding:10px}.cw-top{padding:7px 9px}.cw-objective h1{font-size:1.35rem}.cw-objective p{max-width:38ch}.cw-center{transform:translateY(-7vh)}.cw-hud button{min-height:42px}}

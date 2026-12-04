@@ -1,8 +1,8 @@
 // Entry Mission: renderer-independent rules, shared by keyboard and touch.
 export const route=[
- {x:0,z:19,limit:23}, {x:0,z:32,limit:36}, {x:0,z:43,limit:47},
- {x:0,z:57,limit:64}, {x:0,z:82,limit:86}, {x:2,z:116.8,limit:119},
- {x:2,z:116.8,limit:119}, {x:0,z:129,limit:134}, {x:0,z:141,limit:143}
+ {x:0,z:19,limit:22.2}, {x:0,z:32,limit:35.2}, {x:0,z:43,limit:46.2},
+ {x:0,z:57,limit:60.2}, {x:0,z:82,limit:85}, {x:2,z:116.8,limit:119},
+ {x:2,z:116.8,limit:119}, {x:0,z:129,limit:132.2}, {x:0,z:141,limit:143}
 ];
 export const makeRun=()=>({x:0,z:6,step:0,hp:100,vocation:null,blade:false,seal:false,offer:null,reward:null,open:false,complete:false,choice:null,fight:null,lesson:null,notes:null,dodge:0,attack:0});
 export const near=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<(r.step===4?3.2:4);
