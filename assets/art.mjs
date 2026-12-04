@@ -80,6 +80,25 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
   obj.updateMatrix();mountains.setMatrixAt(i,obj.matrix);color.setHSL(.42,.10+seed()*.22,.23+seed()*.25);mountains.setColorAt(i,color);
  }
  scene.add(mountains);
+ // Atmospheric skyline and jade dust use two draw calls, without extra lights.
+ const sky=new T.Mesh(new T.SphereGeometry(218,28,16),new T.ShaderMaterial({
+  side:T.BackSide,depthWrite:false,fog:false,
+  vertexShader:`varying vec3 dir;void main(){dir=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec3 dir;void main(){
+    vec3 d=normalize(dir);float h=max(0.,d.y);
+    vec3 col=mix(vec3(.145,.27,.265),vec3(.025,.065,.093),pow(h,.44));
+    float band=exp(-abs(h-.09)*13.)*(.67+.33*sin(d.x*17.+d.z*8.));
+    col+=vec3(.037,.061,.062)*band;
+    float m=dot(d,normalize(vec3(.24,.36,.88)));
+    col+=vec3(.20,.17,.095)*pow(max(m,0.),41.);
+    col+=vec3(.72,.62,.38)*smoothstep(.9991,.99958,m);
+    gl_FragColor=vec4(col,1.);
+  }`}));
+ sky.position.set(0,0,70);sky.renderOrder=-10;scene.add(sky);
+ const motesPosition=new Float32Array(110*3);
+ for(let i=0;i<110;i++){motesPosition[i*3]=(seed()-.5)*32;motesPosition[i*3+1]=.7+seed()*7;motesPosition[i*3+2]=12+seed()*143;}
+ const motesG=new T.BufferGeometry();motesG.setAttribute('position',new T.BufferAttribute(motesPosition,3));
+ const motes=new T.Points(motesG,new T.PointsMaterial({color:0xb4dec3,size:.07,opacity:.32,transparent:true,depthWrite:false,blending:T.AdditiveBlending}));scene.add(motes);
  // The playable shrine uses a sandstone arcade instead of the atlas's display boxes.
  const originals=scene.children.filter(o=>o.name.startsWith("Vocation portal ")||o.name.startsWith("Eleven vocation doors"));
  for(const o of originals)o.visible=o.name.startsWith("Vocation portal 6 | shadowed inner depth");

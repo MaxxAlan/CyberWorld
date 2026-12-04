@@ -3,7 +3,7 @@ export async function loadAvatar(T,GLTFLoader){
  const model=glb.scene, root=new T.Group();root.name='Warrior / animated preview';
  const bounds=new T.Box3().setFromObject(model),height=bounds.getSize(new T.Vector3()).y;
  if(!glb.animations.length||height<=0)throw new Error('Invalid Warrior asset');
- model.scale.setScalar(1.77/height);model.rotation.y=Math.PI;root.add(model);
+ model.scale.setScalar(1.77/height);model.rotation.y=0; // The authored mesh and gait face positive Z.root.add(model);
  let skinned=0;
  model.traverse(o=>{
   if(!o.isMesh)return;
@@ -25,7 +25,7 @@ export async function loadAvatar(T,GLTFLoader){
  const a=cloak.geometry.attributes.position, b=trim.geometry.attributes.position;
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
  let current=null;
- function anim(name,dt){const next=actions.get(name)??actions.get('Idle');if(next!==current){current?.fadeOut(.12);next.reset().fadeIn(.12).play();current=next;}mixer.update(dt);}
+ function anim(name,dt){const next=actions.get(name)??actions.get('Idle');if(next!==current){current?.fadeOut(.12);next.reset().fadeIn(.12).play();current=next;}if(next)next.timeScale=name==='Run'?1.35:1;mixer.update(dt);}
  function step(time,dt,moving,run){
   anim(run.dodge>.06?'Roll':run.attack>.02?'Run_swordAttack':moving?'Run':'Idle',dt);
   for(let j=0;j<=16;j++)for(let i=0;i<=12;i++){

@@ -37,3 +37,12 @@
 @media(max-width:760px){.cw-center{transform:translateY(-9vh)}}
 .mission-page #mission,.mission-page .map-shell,.mission-page #mapStage{min-height:0}
 @media(max-height:590px){.cw-hud{padding:10px}.cw-top{padding:7px 9px}.cw-objective h1{font-size:1.35rem}.cw-objective p{max-width:38ch}.cw-center{transform:translateY(-7vh)}.cw-hud button{min-height:42px}}
+.cw-signs{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.world-sign{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:165px;text-align:center;color:var(--sign,#e8d9b6);background:#0c211eea;border:1px solid color-mix(in srgb,var(--sign,#e8d9b6),transparent 48%);border-radius:3px;padding:5px 8px;line-height:1.05;text-shadow:0 1px 2px #08110e}
+.world-sign b{font:700 clamp(.67rem,1.3vw,.86rem) system-ui;white-space:nowrap;letter-spacing:.035em}
+.world-sign small{display:block;margin-top:3px;font:600 .58rem system-ui;letter-spacing:.11em;text-transform:uppercase}
+.world-sign[data-far=true]{opacity:.52}.world-sign[data-far=true] small{display:none}
+.cw-center .cw-use{min-width:clamp(150px,27vw,290px);min-height:50px;color:#17241b;background:linear-gradient(135deg,#f5dfac,#c6a366);text-shadow:none;border-color:#ecd199;font-weight:800;box-shadow:0 6px 22px #050c0866}
+.cw-center .cw-use:focus-visible,.cw-center .cw-use:hover{color:#132019;background:#f8e4b6}
+#cwMute{font-size:.72rem}#cwMute[aria-pressed=true]{opacity:.65}
+@media(max-width:600px){.cw-center .cw-use{min-height:52px;padding:.5rem .85rem}.cw-menu button{min-width:44px}.world-sign{max-width:118px;padding:4px 5px}.world-sign small{font-size:.50rem}.world-sign[data-far=true]{opacity:.42}}

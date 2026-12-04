@@ -68,6 +68,7 @@ export function cameraVector(side,forward,yaw){
  const unit=Math.hypot(side,forward)||1, c=Math.cos(yaw),s=Math.sin(yaw);
  return {x:(forward*s-side*c)/unit,z:(forward*c+side*s)/unit};
 }
+export const headingFor=(x,z)=>Math.atan2(x,z);
 export function recover(r){
  if(r.complete)return;
  const p=route[r.step];
@@ -77,12 +78,12 @@ export function recover(r){
 }
 export function move(r,dx,dz,dt){
  if(r.complete||r.choice)return;
- const speed=12*dt/Math.max(1,Math.hypot(dx,dz)),limit=r.open?153:route[r.step].limit;
+ const speed=6*dt/Math.max(1,Math.hypot(dx,dz)),limit=r.open?153:route[r.step].limit;
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const blocked=(x,z)=>Math.abs(z-145)<.94&&Math.abs(x)>2.7&&Math.abs(x)<4.1;
  const z=clamp(r.z+dz*speed,4,limit);
  if(!blocked(r.x,z))r.z=z;
- const lane=r.open?3.3:r.z<30?3.1:r.z<108?3.8:6;
+ const lane=r.open?3.3:r.step===0?16.4:r.z<30?3.1:r.z<108?3.8:6;
  const x=clamp(r.x+dx*speed,-lane,lane);
  if(!blocked(x,r.z))r.x=x;
  if(r.open&&r.z>148)r.complete=true;

@@ -56,3 +56,19 @@ test('holding forward to every mandatory boundary still permits interaction',()=
   assert.ok(interact(r),`beat ${step} cannot interact at the forward stop (z=${r.z})`);
  }
 });
+test('the positive-Z source rig stays aligned to the movement heading',()=>{
+ for(const [x,z] of [[0,1],[-1,0],[1,0],[0,-1],[-.7,.7]]){
+  const h=rules.headingFor(x,z);
+  assert.ok((Math.sin(h)*x+Math.cos(h)*z)/Math.hypot(x,z)>.9999);
+ }
+});
+test('all numbered vocation doors can be approached without bypassing the route',()=>{
+ const r=makeRun();r.z=19;
+ for(let i=0;i<50;i++)move(r,1,0,.1);
+ assert.ok(r.x>15);
+ for(let i=0;i<50;i++)move(r,0,1,.1);
+ assert.ok(r.z<=route[0].limit);
+ assert.equal(interact(r),false);
+ recoverToCenter(r);assert.equal(interact(r),true);
+});
+function recoverToCenter(r){rules.recover(r);}

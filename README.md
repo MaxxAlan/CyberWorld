@@ -67,3 +67,7 @@ Art provenance: the landing key art is original generated concept art for this r
 ### Avatar and traversal follow-up
 
 The preview now uses a third-person follow camera. WASD and touch inputs are projected onto the camera's horizontal axes; **R** returns to the current objective and resets the camera without removing the weapon, seal or chosen reward. The bundled Warrior is a temporary rigged 3D test asset, not the final Chư Giới character. Original [Animated Knight Pack by Quaternius (CC0)](https://quaternius.com/packs/knightcharacter.html), [source GLB conversion](https://github.com/ilrein/warptracker/blob/main/public/models/knight.glb); unused clips removed, armor recolored and an original cape added at runtime.
+
+### Presentation and interaction pass
+
+The original Warrior rig faces +Z; the adapter no longer rotates the model 180° against movement. Eleven numbered vestibule doors and the six progression tiers have localized in-world signs; only Door 06 (Warrior) is playable. The contextual **E** button is also clickable/tappable and only shows on a valid target. Sound starts after the first movement or click; **Sound** mutes it and remembers the setting. Original Web Audio cues and modest reduced-motion-aware particles are generated on device. Placeholder character/BGM remain distinct from production art and sound.

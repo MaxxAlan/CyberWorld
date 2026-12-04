@@ -63,7 +63,7 @@ landing = (ROOT / "index.html").read_text(encoding="utf-8")
 assert 'id="playLink"' in landing and 'href="./play.html"' in landing
 assert 'id="cwHud"' in source and 'mission.start()' in source
 allow = ("index.html", "atlas.html", "play.html", "assets/landing.css", "assets/landing.mjs",
-         "assets/play.css", "assets/rules.mjs", "assets/mission.mjs", "assets/art.mjs", "assets/avatar.mjs", "assets/warrior-preview.glb",
+         "assets/play.css", "assets/rules.mjs", "assets/mission.mjs", "assets/art.mjs", "assets/feedback.mjs", "assets/signs.mjs", "assets/avatar.mjs", "assets/warrior-preview.glb",
          "assets/hero.webp", "assets/hero-mobile.webp")
 for name in allow:
     out = OUTPUT / name
