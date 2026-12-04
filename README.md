@@ -98,3 +98,7 @@ Optional tooling: [OhMyGame bridge](.agents/skills/cyber-ohmygame-bridge/SKILL.m
 A passing PR check attaches `CyberWorld-Entry-Mission-Review.zip` in GitHub Actions. Extract the complete archive and run `PLAY-WINDOWS.bat` (Python 3.8+), then click **Play**. The launcher serves only loopback on the stable port 8765 so browser saves persist between launches; Three.js is included. No installation of Node or internet is needed to play. The Warrior model is provisional.
 
 To rebuild, run `python scripts/package_preview.py CyberWorld-Entry-Mission-Review.zip --commit <full-source-sha>`. This validates the same public allowlist, verifies the pinned Three.js release bytes and records the SHA-256 of every bundled file. This is a review artifact, not a Pages deployment.
+
+### Landscape art pass (review)
+
+The browser route now has layered karst silhouettes, terraced temple eaves, water and pine stands, a weathered arena colonnade and a distinct White Gate courtyard. The added set dressing uses reusable or instanced geometry and leaves mission coordinates, checkpoints and collision rules intact. This pass does not claim the Warrior has final art or use any private Unreal asset.
