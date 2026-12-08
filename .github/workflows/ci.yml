@@ -31,7 +31,7 @@ jobs:
           test "$(find _site -type f | wc -l)" -eq 24
           test -f _site/play.html
           test -f _site/assets/hero.webp
-          node --test scripts/mission.test.mjs scripts/test_physics_worker.mjs scripts/test_physics_webgpu.mjs scripts/world-repository.test.mjs scripts/world-api.test.mjs scripts/world-service.test.mjs scripts/world-simulation.test.mjs scripts/world-scheduler.test.mjs scripts/world-social.test.mjs
+          node --test scripts/mission.test.mjs scripts/test_physics_worker.mjs scripts/test_physics_webgpu.mjs scripts/world-repository.test.mjs scripts/world-api.test.mjs scripts/world-service.test.mjs scripts/world-simulation.test.mjs scripts/world-scheduler.test.mjs scripts/world-social.test.mjs scripts/world-decision.test.mjs
           node scripts/physics_benchmark.mjs
           python scripts/validate_wardrobe.py
           python scripts/validate_character_rig.py
