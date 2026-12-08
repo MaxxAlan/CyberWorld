@@ -15,7 +15,7 @@ export function marketPrices(rows){
     return [item,{price,demand,supply}];
   }));
 }
-export function stepDynamicEconomy(input,hour,{allocation=null,effects=null}={}){
+export function stepDynamicEconomy(input,hour,{allocation=null,effects=null,education=null}={}){
   if(!Array.isArray(input)||input.length>200||!Number.isSafeInteger(hour)||hour<0)throw new RangeError('invalid market batch');
   const seen=new Set();
   const rows=input.map(r=>{
@@ -28,14 +28,15 @@ export function stepDynamicEconomy(input,hour,{allocation=null,effects=null}={})
     r.hunger=Math.min(100,r.hunger+5);
     if(r.hunger>=15&&r.food>0){r.food--;r.hunger-=15;flows.consumedFood++;}
     // Hungry NPCs prioritize food rather than crafting.
-    if(r.action!=='work'||r.hunger>=60)continue;
+    if(r.action!=='work'||r.hunger>=60||education?.teachers.has(r.npc_id))continue;
+    const skill=education?.bonus.has(r.npc_id)?1:0;
     if(r.occupation==='farmer'||r.occupation==='cook'){
       const crop=r.occupation==='farmer'?effects?.cropDelta??0:0;
-      const n=Math.min(Math.max(0,(allocation?.farm.has(r.npc_id)?4:3)+crop),1000-r.food);r.food+=n;flows.producedFood+=n;
+      const n=Math.min(Math.max(0,(allocation?.farm.has(r.npc_id)?4:3)+crop+skill),1000-r.food);r.food+=n;flows.producedFood+=n;
     }else if(r.occupation==='herbalist'){
-      const n=Math.min(3,1000-r.material);r.material+=n;flows.producedMaterial+=n;
+      const n=Math.min(3+skill,1000-r.material);r.material+=n;flows.producedMaterial+=n;
     }else if(['smith','carpenter','weaver','scribe'].includes(r.occupation)&&r.material>0&&r.goods<1000){
-      const n=Math.min(allocation?.workshop.has(r.npc_id)?2:1,r.material,1000-r.goods);
+      const n=Math.min((allocation?.workshop.has(r.npc_id)?2:1)+skill,r.material,1000-r.goods);
       r.material-=n;r.goods+=n;flows.usedMaterial+=n;flows.producedGoods+=n;
     }
   }
