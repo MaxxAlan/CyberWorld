@@ -1,3 +1,4 @@
+import {parseTradeRoutes,settleTradeNetwork} from './world-trade-network.mjs';
 import {createDiplomacyEngine,settleDiplomacy} from './world-diplomacy.mjs';
 import {createJusticeEngine,withJustice} from './world-justice.mjs';
 import {createGovernanceEngine,withGovernance} from './world-governance.mjs';
@@ -61,9 +62,11 @@ try{
   const simulation=justice?withJustice(civicSimulation,createJusticeEngine(pool)):civicSimulation;
   const diplomacy=process.env.WORLD_NPC_DIPLOMACY==='1';
   if(diplomacy&&!governance)throw new Error('Diplomacy requires governance');
+  const tradeRoutes=process.env.WORLD_TRADE_ROUTES===undefined?null:parseTradeRoutes(process.env.WORLD_TRADE_ROUTES);
+  if(tradeRoutes&&!diplomacy)throw new Error('Trade routes require diplomacy');
   const regional=diplomacy?createDiplomacyEngine(pool):null;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
-    simulation,shards,maxShards:64,afterTick:regional?(active,minute)=>settleDiplomacy(regional,active,minute):null});
+    simulation,shards,maxShards:64,afterTick:regional?(active,minute)=>tradeRoutes?settleTradeNetwork(regional,tradeRoutes,active,minute):settleDiplomacy(regional,active,minute):null});
   // Existing materialized entities only; never silently populate a shard.
   for(const shard of shards){
     if(controller.signal.aborted)break;
