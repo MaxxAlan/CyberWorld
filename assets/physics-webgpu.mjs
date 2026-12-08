@@ -1730,7 +1730,7 @@ export function ragdollGPUReference(fixture,steps=120){
     for(let k=0;k<3;k++){const delta=d[k]*(len-e.len)/(2*len);a[k]=f(a[k]+delta);b[k]=f(b[k]-delta);}
    }
    for(const e of fixture.capsulePairs??[])gpuCapsuleProject(p[e.a],p[e.b],p[e.c],p[e.d],e.len);
-   for(let i=0;i<16;i++)for(const box of fixture.boxes??[]){const h=gpuPropProject(p[i],out[base+i*8+3],box,origin);if(h)propSigns[i][h.axis]=h.sign;}
+   for(let i=0;i<16;i++)for(const box of fixture.boxes??[]){const h=gpuPropProject(p[i],out[base+i*8+3],box,origin,true);if(h)propSigns[i][h.axis]=h.sign;}
    for(let i=0;i<16;i++){const v=p[i],floor=gpuTerrainHeight(v[0],v[2])+out[base+i*8+3];if(v[1]<floor){v[1]=f(floor);touching[i]=1;}}
   }
   for(let i=0;i<16;i++){
@@ -1891,8 +1891,17 @@ export function gpuPropDepth(p,r,box,origin=[0,0,0]){
  }
  return {depth,axis,sign,value:sign<0?lo[axis]:hi[axis]};
 }
-export function gpuPropProject(p,r,box,origin){
- const hit=gpuPropDepth(p,r,box,origin);
+export function gpuPropProject(p,r,box,origin=[0,0,0],respectTerrain=false){
+ let hit=gpuPropDepth(p,r,box,origin);
+ if(hit&&respectTerrain&&hit.axis===1&&hit.sign===-1&&hit.value<gpuTerrainHeight(p[0],p[2])+r){
+  const lo=box.min.map((v,k)=>Math.fround(Math.fround(Math.fround(v)+origin[k])-r)),hi=box.max.map((v,k)=>Math.fround(Math.fround(Math.fround(v)+origin[k])+r));
+  hit=null;
+  for(let axis=0;axis<3;axis++)for(const sign of [-1,1]){
+   if(axis===1&&sign===-1)continue;
+   const value=sign<0?lo[axis]:hi[axis],depth=Math.abs(p[axis]-value);
+   if(!hit||depth<hit.depth)hit={axis,sign,value,depth};
+  }
+ }
  if(hit)p[hit.axis]=hit.value;
  return hit;
 }
@@ -1911,7 +1920,7 @@ fn closest(`)
     var axis=0u;var sign=-1.0;var depth=1e30;
     for(var j=0u;j<3u;j++){
      let low=p[i][j]-lo[j];let high=hi[j]-p[i][j];
-     if(low<depth){depth=low;axis=j;sign=-1.0;}
+     if(low<depth && !(j==1u && lo.y<height(p[i].x,p[i].z)+radius[i])){depth=low;axis=j;sign=-1.0;}
      if(high<depth){depth=high;axis=j;sign=1.0;}
     }
     p[i][axis]=select(lo[axis],hi[axis],sign>0.0);

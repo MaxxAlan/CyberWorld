@@ -426,3 +426,14 @@ test('ragdoll prop collision scene remains finite and bounded',async()=>{
  assert.ok(m.finite&&m.maxLengthError<.08&&m.maxGroundPenetration<1e-5&&m.maxPropOverlap<.001);
  assert.equal((await probeRagdollGPU({gpu:null,propCollision:true})).backend,'cpu');
 });
+
+test('grounded ragdoll joint cannot exit a prop into the terrain',()=>{
+ const r=.045,origin=[24,0,6],box={min:[.85,0,-.6],max:[1.05,3,.8]};
+ const p=[24.847707748413086,0,5.874800205230713];p[1]=gpuTerrainHeight(p[0],p[2])+r;
+ const h=gpuPropProject(p,r,box,origin,true);
+ assert.ok(h&&!(h.axis===1&&h.sign===-1));assert.equal(gpuPropDepth(p,r,box,origin),null);
+});
+test('256 ragdolls satisfy all prop scene gates',()=>{
+ const f=makeGPURagdoll(256,true,true,true),m=ragdollGPUMetrics(f,ragdollGPUReference(f,120));
+ assert.ok(m.finite&&m.maxPropOverlap<.001&&m.maxGroundPenetration<1e-5&&m.maxLengthError<.08&&m.maxSpanViolation<.04&&m.maxSelfOverlap<.02&&m.maxCapsuleOverlap<.02);
+});
