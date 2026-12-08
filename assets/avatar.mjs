@@ -576,14 +576,14 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hair
  const locks=[],strandMat=hair.clone();strandMat.side=T.DoubleSide;strandMat.roughness=.55;
  const cardCount=hairGroom?27:9,rows=hairGroom?18:12,point=hairGroom?groomPoint:hairLockPoint;
  // Batch every card into one dynamic geometry to avoid extra draw calls.
- const g=new T.BufferGeometry(),p=[],indices=[],uv=[];
+ const g=new T.BufferGeometry(),p=[],hairIndices=[],uv=[];
  for(let i=0;i<cardCount;i++){
   const base=p.length/3;
   for(let j=0;j<=rows;j++)for(let k=0;k<=4;k++){p.push(...point(i,k/2-1,j/rows,0));uv.push(k/4,j/rows);}
-  for(let j=0;j<rows;j++)for(let k=0;k<4;k++){const a=base+j*5+k;indices.push(a,a+1,a+5,a+1,a+6,a+5);}
+  for(let j=0;j<rows;j++)for(let k=0;k<4;k++){const a=base+j*5+k;hairIndices.push(a,a+1,a+5,a+1,a+6,a+5);}
  }
  if(lookdev)g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
- g.setAttribute('position',new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));g.setIndex(indices);g.computeVertexNormals();
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));g.setIndex(hairIndices);g.computeVertexNormals();
  const lock=new T.Mesh(g,strandMat);lock.name='QA / batched swept hair cards';lock.frustumCulled=false;head.add(lock);locks.push(lock);
  head.userData.meshStats.hairCards=cardCount;head.userData.meshStats.hairVertices=p.length/3;
  head.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});

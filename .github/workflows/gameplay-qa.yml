@@ -27,6 +27,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check runtime module syntax before packaging
+        run: |
+          find assets -type f -name '*.mjs' -print0 | xargs -0 -r -n 1 node --check
       - name: Build verified offline review package
         run: python scripts/package_preview.py review.zip --commit "$(git rev-parse HEAD)"
       - name: Install browser

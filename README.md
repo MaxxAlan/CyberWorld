@@ -296,3 +296,11 @@ vertices, 3,888 triangles), batched in one mesh. Roots remain fixed; a bounded
 clearance. It is a procedural hair-card prototype, not individual strand
 simulation, a full scalp collider or neck/shoulder collision. The integrated
 browser suite checks the card geometry count and live motion telemetry.
+
+### V0.76 regression hotfix
+
+V0.75 Public Site CI failed with a duplicate `indices` declaration in the
+head/hair construction function. The hair index buffer now has its own name.
+Both public and browser workflows check every runtime MJS module for syntax
+errors before packaging. The new hair candidate remains opt-in. Neck/shoulder
+collision work is deferred until the corrected revision passes acceptance.

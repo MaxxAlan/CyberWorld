@@ -17,6 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check runtime module syntax before packaging
+        run: |
+          find assets -type f -name '*.mjs' -print0 | xargs -0 -r -n 1 node --check
       - name: Validate public contract and assemble static output
         run: python scripts/validate_public.py
       - name: Check inline JavaScript syntax
