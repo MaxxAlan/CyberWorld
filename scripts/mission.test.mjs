@@ -917,3 +917,23 @@ test('additive combo poses distinguish three strikes and recover to neutral',asy
  assert.ok(comboStrikePose(.21,1).yaw*comboStrikePose(.21,2).yaw<0);
  assert.ok(comboStrikePose(.14,3).pitch>comboStrikePose(.14,1).pitch);
 });
+
+
+test('hit stop consumes real time, preserves frame remainder and cannot stack',async()=>{
+ const {createHitStop}=await import('../assets/feedback.mjs');
+ const h=createHitStop();
+ assert.equal(h.trigger('terrain'),false);
+ assert.equal(h.trigger('boss'),true);
+ assert.equal(h.trigger('break'),false);
+ assert.ok(Math.abs(h.advance(.02)-.003)<1e-9);
+ assert.ok(Math.abs(h.advance(.05)-(.05-.035*.85))<1e-9);
+ assert.equal(h.stats().remaining,0);
+ assert.equal(h.trigger('prop'),false);
+ assert.equal(h.advance(.1),.1);
+ assert.equal(h.trigger('break'),true);
+ h.reset();assert.equal(h.advance(.016),.016);
+ assert.equal(h.stats().count,2);
+ assert.equal(h.advance(NaN),0);
+ const off=createHitStop(false);assert.equal(off.trigger('boss'),false);
+ assert.equal(off.advance(.016),.016);
+});

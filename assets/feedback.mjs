@@ -187,3 +187,23 @@ export function createWeaponContact(boxes,isActive=()=>true,groupKey=id=>id){
  }
  return {step,reset,stats:()=>({total,last,targets:boxes.length})};
 }
+
+// Short, bounded combat slowdown. Consume the pause in unscaled frame time,
+// retaining any leftover normal time in the same frame. No timers or damage here.
+export function createHitStop(enabled=true){
+ let remaining=0,cooldown=0,count=0,slowed=0,lastKind=null;
+ const durations={prop:.042,break:.065,boss:.055};
+ function trigger(kind){
+  if(!enabled||cooldown>0||!Object.hasOwn(durations,kind))return false;
+  remaining=durations[kind];cooldown=.12;count++;lastKind=kind;return true;
+ }
+ function advance(dt){
+  const real=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+  const part=Math.min(remaining,real);
+  remaining=Math.max(0,remaining-real);cooldown=Math.max(0,cooldown-real);
+  slowed+=part*.85;
+  return real-part*.85;
+ }
+ function reset(){remaining=0;cooldown=0;lastKind=null;}
+ return {trigger,advance,reset,stats:()=>({enabled,remaining,cooldown,count,slowed,lastKind})};
+}

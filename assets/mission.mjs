@@ -1,5 +1,5 @@
 import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick} from './rules.mjs';
-import {createSound,createEffects,createWeaponTrail,createWeaponContact} from './feedback.mjs';
+import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
 import {createDestruction,materialProfile,contactMaterial} from './destruction.mjs';
@@ -38,6 +38,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   // Read-only QA geometry; gameplay controls and mission state remain authoritative.
   const qaTargets=qa?contactEntries.filter(e=>/^(Drill dummy \| torso|Practice target \| (straw effigy|body))$/.test(e.o.name)).map(e=>({id:e.id,name:e.o.name,position:e.o.position.toArray()})):null;
   let qaAttackStarts=0;
+  const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
  const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
@@ -115,7 +116,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(options.dataset.mode!==mode){
    options.dataset.mode=mode;options.replaceChildren();
    const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['replay','replay'],['leave','exit']]:[];
-   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();destruction?.reset();softBody?.reset();ragdoll?.reset();resetCombo(combo);view=orient=0;snap=true;}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
+   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();destruction?.reset();softBody?.reset();ragdoll?.reset();resetCombo(combo);hitStop.reset();view=orient=0;snap=true;}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
    if(choices.length)options.firstElementChild?.focus({preventScroll:true});
   }
   if(wall)wall.visible=!run.open;
@@ -137,9 +138,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   }
  }
  function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run))sound.sfx(run.open&&!wasOpen?'gate':'interact');}
- function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge)sound.sfx('dodge');if(kind==='attack'&&run.attack>attack){if(qa)qaAttackStarts++;sound.sfx('strike');}}
+ function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){hitStop.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){if(qa)qaAttackStarts++;sound.sfx('strike');}}
  function recoverHere(){destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
- const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};resetCombo(combo);weaponTrail?.reset();weaponContact?.reset();};
+ const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};resetCombo(combo);hitStop.reset();weaponTrail?.reset();weaponContact?.reset();};
  function start(){
   if(started)return;started=true;hud.hidden=false;
   window.addEventListener('keydown',sound.unlock,{passive:true});stage.addEventListener('pointerdown',sound.unlock,{passive:true});
@@ -164,9 +165,10 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  function frame(time){
   if(suspended)return;
   frameId=requestAnimationFrame(frame);
-  const dt=Math.min((time-last)/1000||0,.1);last=time;
+  const realDt=Math.min((time-last)/1000||0,.1);last=time;
   if(document.hidden)return;
-  physicsBudget?.beginFrame(dt);if(dt>0)averageFrameMs=averageFrameMs*.85+dt*1000*.15;
+  physicsBudget?.beginFrame(realDt);if(realDt>0)averageFrameMs=averageFrameMs*.85+realDt*1000*.15;
+  const dt=hitStop.advance(realDt);
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()]));
   const dx=Number(directions.has('right'))-Number(directions.has('left')),dz=Number(directions.has('up'))-Number(directions.has('down'));
   const input=cameraVector(dx,dz,view),oldX=run.x,oldZ=run.z;
@@ -176,8 +178,8 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const previousImpact=run.impact;
   move(run,velocity.x,velocity.z,dt);tick(run,dt);update();
   const impact=run.impact!==previousImpact?run.impact:null;
-  if(impact?.lethal){destruction?.reset();softBody?.reset();if(ragdoll)ragdoll.spawn(avatar.ragdollPose(RAGDOLL_JOINTS),[-Math.sin(orient)*2.2,.5,-Math.cos(orient)*2.2]);velocity={x:0,z:0};snap=true;walkDistance=0;resetCombo(combo);avatar.resetCloth?.();}
-  else if(comboReview&&comboTick(run,combo,dt)){sound.sfx('strike');update();}
+  if(impact?.lethal){hitStop.reset();destruction?.reset();softBody?.reset();if(ragdoll)ragdoll.spawn(avatar.ragdollPose(RAGDOLL_JOINTS),[-Math.sin(orient)*2.2,.5,-Math.cos(orient)*2.2]);velocity={x:0,z:0};snap=true;walkDistance=0;resetCombo(combo);avatar.resetCloth?.();}
+  else if(comboReview&&comboTick(run,combo,dt)){if(qa)qaAttackStarts++;sound.sfx('strike');update();}
   const traveledX=impact?.lethal?0:run.x-oldX,traveledZ=impact?.lethal?0:run.z-oldZ,dist=Math.hypot(traveledX,traveledZ);
   if(motionReview&&dt>0){
    // Eliminate accumulated velocity on a blocked axis; do not coast through gates.
@@ -208,6 +210,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(weaponContact){
    const hits=weaponContact.step(blade,swordActive?run.attack:0,terrainHeight);
    const broken=destruction?.hit(hits)??[];softBody?.hit(hits);
+   if(broken.length)hitStop.trigger('break');else if(hits.some(h=>h.kind==='prop'))hitStop.trigger('prop');
    if(materialReview&&(broken.length||hits.length)){
     const h=broken[0]??hits[0],kind=broken.length?h.kind:contactMaterial(h.kind==='terrain'?'terrain':contactEntries.find(e=>e.id===h.id)?.o.name??'');
     const profile=materialProfile(kind);effects.burst(...h.point,profile.color);sound.sfx(profile.sound);
@@ -220,7 +223,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(phase==='warn'&&prior.phase!=='warn')sound.sfx('warn');
   if(impact){sound.sfx('damage');effects.burst(impact.lethal?oldX:run.x,.8,impact.lethal?oldZ:run.z,impact.guarded?0xffd18a:0xf27558);}
   if(prior.boss!==null&&(boss<prior.boss||run.step===5&&prior.step===4)){
-   sound.sfx('core');effects.burst(0,2.1,84.6,0x81ffe3);
+   hitStop.trigger('boss');sound.sfx('core');effects.burst(0,2.1,84.6,0x81ffe3);
   }
   if(run.open&&!prior.open)effects.burst(0,2.5,145,0xffe6af);
   prior={step:run.step,hp:run.hp,phase,boss:boss??null,open:run.open};
@@ -246,7 +249,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={attack:run.attack,attackStarts:qaAttackStarts,blade,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);

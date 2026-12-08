@@ -156,3 +156,11 @@ follow-through and a heavier third-strike pose. The authored sword clip and
 mounted weapon remain in use. The layer restores original bone rotations each
 frame and returns to neutral at either end of the strike. Damage, timings and
 quest progression are unchanged; visual quality still requires browser review.
+
+### Hit-stop review
+
+Enable `hitStopReview=1` to briefly slow gameplay time on confirmed prop hits,
+fracture or boss damage (42–65 ms at 15% speed). A 120 ms cooldown prevents
+stacking, dodge and checkpoint recovery clear the effect, and reduced-motion
+preferences disable it. The GPU scheduler still receives unscaled frame time.
+The boss browser case checks the effect separately from damage correctness.

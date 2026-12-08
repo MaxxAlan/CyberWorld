@@ -70,6 +70,8 @@ def main():
                                 page.keyboard.up(key)
                         try:
                             case_url = url if name != "desktop-destruction" else url.replace("gpuFragments=1", "gpuFragments=0&voronoiPhysics=1")
+                            if name == "desktop-boss":
+                                case_url += "&hitStopReview=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -128,6 +130,9 @@ def main():
                                 page.keyboard.press("j")
                                 page.wait_for_function("document.querySelector('#cwBoss').value === 75", timeout=30000)
                                 check("strike_damages_exposed_boss", True)
+                                page.wait_for_function("window.__cwQA.hitStop.count > 0 && window.__cwQA.hitStop.slowed > 0", timeout=30000)
+                                check("boss_hit_stop_consumes_time", state()["hitStop"]["enabled"])
+                                case["hit_stop_evidence"] = state()["hitStop"]
                                 # Deliberately take damage in a new encounter, without state injection.
                                 page.keyboard.press("r")
                                 page.wait_for_function("!window.__cwQA.phase && !window.__cwQA.ragdoll.active", timeout=30000)
@@ -139,6 +144,7 @@ def main():
                                 page.keyboard.press("r")
                                 page.wait_for_function("!window.__cwQA.ragdoll.active && document.querySelector('#cwHP').value === 100", timeout=30000)
                                 check("recover_clears_ragdoll_and_restores_hp", True)
+                                check("recovery_clears_hit_stop", state()["hitStop"]["remaining"] == 0)
                             elif name == "destruction-fixture":
                                 # Controlled blade poses with real packaged modules and Three meshes.
                                 # This is integration coverage, not a player-driven sword animation.
