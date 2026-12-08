@@ -416,3 +416,16 @@ an intersection at 1/6 of the interval missed at the midpoint. This is
 still discrete linear interpolation, not guaranteed CCD or exact TOI;
 no new impulse or gameplay constraint is applied. Browser acceptance
 and cost measurements are pending.
+
+### Swept armor interval diagnostic (V0.87)
+
+Optional `armorCCD=1` traverses conservative swept BVH bounds and rejects
+linear triangle-motion intervals only on disjoint endpoint projections along
+a fixed axis. Remaining intervals subdivide to 1/256 of the audit interval,
+reporting possible versus confirmed contact and unresolved budget/tolerance.
+A shared 20,000-visit budget limits each audit. Unresolved intervals are not
+classified as clear. This conservatively brackets possible contact for linear
+vertex paths only, not the true curved skeletal motion between audit poses.
+It is diagnostic, not an exact TOI or impulse solver; the first possible
+interval is not guaranteed to contain an actual intersection. Browser cost
+and visual acceptance remain pending.

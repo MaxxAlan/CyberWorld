@@ -459,6 +459,62 @@ export function sampleArmorInterval(schedule,audit,budget=50000){
  }
  return {visits,tests,samples,maxPairs,firstContact,complete};
 }
+// Conservative interval test for linearly moving triangles. A fixed
+// separating axis at a midpoint can reject the entire time interval only
+// when all endpoint projections remain disjoint. Otherwise subdivide.
+export function movingArmorTriangle(a0,a1,b0,b1,budget=256){
+ const cap=Math.max(0,Math.min(256,Math.floor(budget)||0)),stack=[[0,1]];
+ let visits=0,first=null,confirmed=false,unresolved=false;
+ const at=(a,b,t)=>a.map((p,i)=>lerp(p,b[i],t));
+ while(stack.length){
+  if(visits>=cap){unresolved=true;break;}
+  const [lo,hi]=stack.pop();visits++;
+  const al=at(a0,a1,lo),ah=at(a0,a1,hi),bl=at(b0,b1,lo),bh=at(b0,b1,hi);
+  if(!boundsOverlap(triangleBounds([...al,...ah]),triangleBounds([...bl,...bh])))continue;
+  const mid=(lo+hi)*.5,a=at(a0,a1,mid),b=at(b0,b1,mid);
+  const edges=t=>[vsub(t[1],t[0]),vsub(t[2],t[1]),vsub(t[0],t[2])],ea=edges(a),eb=edges(b);
+  const na=cross(ea[0],ea[1]),nb=cross(eb[0],eb[1]);
+  const axes=[na,nb,...ea.flatMap(x=>eb.map(y=>cross(x,y))),...ea.map(x=>cross(na,x)),...eb.map(x=>cross(nb,x))];
+  if(axes.some(axis=>{
+   const u=unit(axis);if(!u)return false;
+   const p=[...al,...ah].map(v=>dot3(v,u)),q=[...bl,...bh].map(v=>dot3(v,u));
+   return Math.max(...p)<Math.min(...q)-1e-7||Math.max(...q)<Math.min(...p)-1e-7;
+  }))continue;
+  if(hi-lo<=1/256){
+   first=[lo,hi];confirmed=armorTriangleOverlap(a,b)||armorTriangleOverlap(al,bl)||armorTriangleOverlap(ah,bh);
+   unresolved=!confirmed;break;
+  }
+  stack.push([mid,hi],[lo,mid]);
+ }
+ return {visits,first,confirmed,unresolved,clear:!first&&!unresolved};
+}
+// Swept node bounds conservatively contain all linearly interpolated
+// vertices. Traverse corresponding endpoint trees without resplitting.
+export function sweptArmorBVH(a0,a1,b0,b1,budget=20000){
+ const cap=Math.max(0,Math.min(20000,Math.floor(budget)||0)),stack=a0&&a1&&b0&&b1?[[a0,a1,b0,b1]]:[];
+ let visits=0,tests=0,possible=0,confirmed=0,unknown=false,first=null;
+ const sweep=(a,b)=>triangleBounds([a.lo,a.hi,b.lo,b.hi]);
+ while(stack.length){
+  if(visits>=cap){unknown=true;break;}
+  const [x,X,y,Y]=stack.pop();visits++;
+  if(!boundsOverlap(sweep(x,X),sweep(y,Y)))continue;
+  if(x.triangles&&y.triangles){
+   for(let i=0;i<x.triangles.length;i++)for(let j=0;j<y.triangles.length;j++){
+    if(visits>=cap){unknown=true;break;}
+    const p=x.triangles[i],P=X.triangles[i],q=y.triangles[j],Q=Y.triangles[j];
+    if(!boundsOverlap(sweep(p.bounds,P.bounds),sweep(q.bounds,Q.bounds)))continue;
+    tests++;
+    const r=movingArmorTriangle(p.triangle,P.triangle,q.triangle,Q.triangle,cap-visits);
+    visits+=r.visits;
+    if(r.first){possible++;if(r.confirmed)confirmed++;if(!first||r.first[0]<first[0])first=r.first;}
+    if(r.unresolved)unknown=true;
+   }
+  }else if(x.triangles){stack.push([x,X,y.left,Y.left],[x,X,y.right,Y.right]);}
+  else if(y.triangles){stack.push([x.left,X.left,y,Y],[x.right,X.right,y,Y]);}
+  else stack.push([x.left,X.left,y.left,Y.left],[x.left,X.left,y.right,Y.right],[x.right,X.right,y.left,Y.left],[x.right,X.right,y.right,Y.right]);
+ }
+ return {visits,tests,possible,confirmed,unknown,first,clear:!possible&&!unknown};
+}
 export function armorBVHOverlap(a,b,budget=100000){
  let visits=0,tests=0,hit=false,complete=true;
  const cap=Math.max(0,Math.min(100000,Number.isFinite(budget)?Math.floor(budget):0));
@@ -479,7 +535,7 @@ export function armorBVHOverlap(a,b,budget=100000){
  }
  return {hit,complete,visits,tests};
 }
-function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false,armorTemporal=false,armorAdaptive=false){
+function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false,armorTemporal=false,armorAdaptive=false,armorCCD=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -517,7 +573,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
  }
  root.add(group);
- const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorTemporal:armorTemporal?{frames:0,intervals:0,tests:0,visits:0,midpointPairs:0,complete:false,adaptive:armorAdaptive,samples:0,travel:0,limited:false,firstContact:null,maxPairs:0}:null,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
+ const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorCCD:armorCCD?{intervals:0,eligible:0,visits:0,tests:0,possible:0,confirmed:0,unknown:false,first:null}:null,armorTemporal:armorTemporal?{frames:0,intervals:0,tests:0,visits:0,midpointPairs:0,complete:false,adaptive:armorAdaptive,samples:0,travel:0,limited:false,firstContact:null,maxPairs:0}:null,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
  const samples=[];
  if(armorReview){
   for(const [key,gear] of mounts){
@@ -653,6 +709,17 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
        statsT.midpointPairs=armorAdaptive?null:result.maxPairs;statsT.complete=result.complete;
        statsT.samples=result.samples;statsT.travel=schedule.travel;statsT.limited=schedule.limited;
        statsT.firstContact=result.firstContact;statsT.maxPairs=result.maxPairs;
+       if(armorCCD){
+        const ccd={intervals:stats.armorCCD.intervals+1,eligible:0,visits:0,tests:0,possible:0,confirmed:0,unknown:false,first:null};
+        for(let i=0;i<current.length;i++)for(let j=i+1;j<current.length;j++){
+         if(!armorPairEligible(current[i].sample,current[j].sample))continue;
+         ccd.eligible++;
+         const r=sweptArmorBVH(prior[i].tree,current[i].tree,prior[j].tree,current[j].tree,20000-ccd.visits);
+         ccd.visits+=r.visits;ccd.tests+=r.tests;ccd.possible+=r.possible;ccd.confirmed+=r.confirmed;ccd.unknown||=r.unknown;
+         if(r.first&&(!ccd.first||r.first[0]<ccd.first[0]))ccd.first=r.first;
+        }
+        stats.armorCCD=ccd;
+       }
       }
       previousArmorPose=current;
      }
@@ -1398,7 +1465,7 @@ export async function loadAvatar(T,GLTFLoader){
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const jointCorrection=reviewParams.get('jointCorrection')==='1'?makeJointCorrection(T,model,root,1.77/height):null;
- const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1',armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorAdaptive'].every(k=>reviewParams.get(k)==='1')):null;
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1',armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorAdaptive'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorCCD'].every(k=>reviewParams.get(k)==='1')):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);

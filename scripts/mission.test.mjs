@@ -1219,3 +1219,15 @@ test('adaptive armor samples follow displacement and find an off-midpoint crossi
  assert.equal(sampleArmorInterval(schedule.samples,sample,0).complete,false);
  assert.equal(armorTemporalSchedule([start],[start]).samples.length,1);
 });
+
+
+test('swept triangle intervals retain off-sample crossings and distinguish unknown',async()=>{
+ const {movingArmorTriangle,sweptArmorBVH,buildArmorBVH,refitArmorBVH}=await import('../assets/avatar.mjs');
+ const a=[[0,0,0],[1,0,0],[0,1,0]],b=[[.2,.2,-.013],[.8,.2,-.013],[.2,.8,-.013]],end=b.map(p=>[p[0],p[1],.087]);
+ const r=movingArmorTriangle(a,a,b,end);assert.ok(!r.clear&&r.first&&r.first[0]<=.13&&r.first[1]>=.13);
+ assert.ok(r.first[1]-r.first[0]<=1/256);
+ assert.equal(movingArmorTriangle(a,a,b,end,0).unresolved,true);
+ const far=b.map(p=>[p[0]+4,p[1],p[2]]);assert.equal(movingArmorTriangle(a,a,far,far).clear,true);
+ const x=buildArmorBVH([a]),y=buildArmorBVH([b]),Y=refitArmorBVH(y,[end]);
+ const hit=sweptArmorBVH(x,x,y,Y);assert.ok(hit.possible>0&&!hit.clear&&hit.visits<=20000);
+});
