@@ -1107,3 +1107,149 @@ export async function probeCCD_GPU({gpu=globalThis.navigator?.gpu,now=()=>perfor
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+// Hash cells hold every body exactly once, with a linked list per bucket.
+// Hash collisions are filtered by the actual cell coordinate. A cell
+// width larger than the largest diameter permits a 27-cell neighborhood.
+// Output remains a symmetric bitset for compatibility with the solver.
+export const SPATIAL_GRAPH_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32>, q: vec4<f32> }
+struct Config { cellSize:f32, pad0:f32, pad1:f32, pad2:f32 }
+@group(0) @binding(0) var<storage,read> bodies: array<Body>;
+@group(0) @binding(1) var<storage,read_write> masks: array<u32>;
+@group(0) @binding(2) var<storage,read_write> degrees: array<u32>;
+@group(0) @binding(3) var<storage,read_write> heads: array<atomic<u32>>;
+@group(0) @binding(4) var<storage,read_write> links: array<u32>;
+@group(0) @binding(5) var<uniform> config: Config;
+fn cell(p:vec3<f32>)->vec3<i32>{return vec3<i32>(floor(p/config.cellSize));}
+fn bucketFor(c:vec3<i32>)->u32{
+ let u=bitcast<vec3<u32>>(c);
+ return ((u.x*73856093u)^(u.y*19349663u)^(u.z*83492791u))%arrayLength(&heads);
+}
+@compute @workgroup_size(64)
+fn clear(@builtin(global_invocation_id) id:vec3<u32>){
+ if(id.x<arrayLength(&heads)){atomicStore(&heads[id.x],0u);}
+}
+@compute @workgroup_size(64)
+fn insert(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ if(i>=arrayLength(&bodies)){return;}
+ let h=bucketFor(cell(bodies[i].p.xyz));
+ links[i]=atomicExchange(&heads[h],i+1u);
+}
+@compute @workgroup_size(64)
+fn query(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ let n=arrayLength(&bodies);
+ if(i>=n){return;}
+ let words=(n+31u)/32u;
+ for(var w=0u;w<words;w++){masks[i*words+w]=0u;}
+ let a=bodies[i].p;let c=cell(a.xyz);
+ var degree=0u;
+ for(var x=-1;x<=1;x++){
+  for(var y=-1;y<=1;y++){
+   for(var z=-1;z<=1;z++){
+    let target=c+vec3<i32>(x,y,z);
+    var link=atomicLoad(&heads[bucketFor(target)]);
+    while(link!=0u){
+     let j=link-1u;link=links[j];
+     if(i==j){continue;}
+     let b=bodies[j].p;
+     if(all(cell(b.xyz)==target) && all(abs(a.xyz-b.xyz)<=vec3<f32>(a.w+b.w))){
+      masks[i*words+j/32u]|=1u<<(j%32u);degree++;
+     }
+    }
+   }
+  }
+ }
+ degrees[i]=degree;
+}
+`;
+export function spatialConfig(bodies){
+ if(!(bodies instanceof Float32Array)||bodies.length%16||bodies.length<16||bodies.length>2048*16||!bodies.every(Number.isFinite))throw Error('invalid spatial scene');
+ let maxRadius=0;
+ for(let i=0;i<bodies.length;i+=16){if(bodies[i+3]<=0)throw Error('invalid radius');maxRadius=Math.max(maxRadius,bodies[i+3]);}
+ const cellSize=Math.fround(maxRadius*2.01+1e-6);
+ if(!Number.isFinite(cellSize)||cellSize<=0)throw Error('invalid cell size');
+ for(let i=0;i<bodies.length;i+=16)for(let k=0;k<3;k++)if(Math.abs(bodies[i+k]/cellSize)>1e6)throw Error('cell coordinate out of range');
+ return {cellSize,buckets:Math.max(64,2**Math.ceil(Math.log2(bodies.length/16*4)))};
+}
+export function spatialGraphReference(bodies,bucketOverride){
+ const {cellSize,buckets:defaultBuckets}=spatialConfig(bodies),n=bodies.length/16,words=Math.ceil(n/32),buckets=bucketOverride??defaultBuckets;
+ if(!Number.isInteger(buckets)||buckets<1||buckets>8192)throw Error('invalid hash buckets');
+ const heads=new Uint32Array(buckets),links=new Uint32Array(n),cells=new Int32Array(n*3),masks=new Uint32Array(n*words),degrees=new Uint32Array(n),f=Math.fround;
+ const bucket=(x,y,z)=>((Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791))>>>0)%buckets;
+ for(let i=0;i<n;i++){
+  const c=i*3,p=i*16;
+  for(let k=0;k<3;k++)cells[c+k]=Math.floor(f(bodies[p+k]/cellSize));
+  const h=bucket(cells[c],cells[c+1],cells[c+2]);links[i]=heads[h];heads[h]=i+1;
+ }
+ let visits=0,aabbChecks=0;
+ for(let i=0;i<n;i++){
+  const c=i*3,a=i*16;
+  for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+   const tx=cells[c]+x,ty=cells[c+1]+y,tz=cells[c+2]+z;
+   for(let l=heads[bucket(tx,ty,tz)];l;l=links[l-1]){
+    visits++;const j=l-1,b=j*16,jc=j*3;
+    if(i===j||cells[jc]!==tx||cells[jc+1]!==ty||cells[jc+2]!==tz)continue;
+    aabbChecks++;
+    const r=f(bodies[a+3]+bodies[b+3]);
+    if(Math.abs(f(bodies[a]-bodies[b]))<=r&&Math.abs(f(bodies[a+1]-bodies[b+1]))<=r&&Math.abs(f(bodies[a+2]-bodies[b+2]))<=r){masks[i*words+(j>>>5)]|=1<<(j&31);degrees[i]++;}
+   }
+  }
+ }
+ return {masks,degrees,cellSize,buckets,visits,aabbChecks,pairs:degrees.reduce((s,v)=>s+v,0)/2};
+}
+export function compareSpatialGraph(actual,expected){
+ const masks=compareBroadphase(actual.masks,expected.masks);
+ const degreeParity=actual.degrees.length===expected.degrees.length&&actual.degrees.every((v,i)=>v===expected.degrees[i]);
+ return {...masks,pairs:masks.pairs===null?null:masks.pairs/2,degreeParity,pass:masks.pass&&degreeParity};
+}
+export async function probeSpatialGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'hashed grid AABB graph parity; symmetric dense output',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:SPATIAL_GRAPH_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('spatial WGSL compilation failed');}
+  const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  const clear=await compile('clear'),insert=await compile('insert'),query=await compile('query');
+  for(const count of counts)for(const dense of [false,true]){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const {bodies}=makeResidentFixture(count,dense),ref=spatialGraphReference(bodies),expected=dynamicGraphReference(bodies),size=ref.masks.byteLength,degreeBytes=ref.degrees.byteLength,groups=Math.ceil(count/64),buffers=[];
+   if(!compareSpatialGraph(ref,expected).pass)throw Error('CPU spatial parity failed');
+   if(Math.max(bodies.byteLength,size,ref.buckets*4)>device.limits.maxStorageBufferBindingSize||Math.max(groups,Math.ceil(ref.buckets/64))>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const input=alloc(bodies.byteLength,U.STORAGE|U.COPY_DST),masks=alloc(size,U.STORAGE|U.COPY_SRC),degrees=alloc(degreeBytes,U.STORAGE|U.COPY_SRC),heads=alloc(ref.buckets*4,U.STORAGE),links=alloc(degreeBytes,U.STORAGE),config=alloc(16,U.UNIFORM|U.COPY_DST),read=alloc(size+degreeBytes,U.COPY_DST|U.MAP_READ);
+    device.queue.writeBuffer(config,0,new Float32Array([ref.cellSize,0,0,0]));
+    const bind=(p,entries)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
+    const cb=bind(clear,[[3,heads]]),ib=bind(insert,[[0,input],[3,heads],[4,links],[5,config]]),qb=bind(query,[[0,input],[1,masks],[2,degrees],[3,heads],[4,links],[5,config]]);
+    const dispatch=async()=>{
+     device.queue.writeBuffer(input,0,bodies);const encoder=device.createCommandEncoder();
+     const pass=(p,b,n)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(n);c.end();};
+     pass(clear,cb,Math.ceil(ref.buckets/64));pass(insert,ib,groups);pass(query,qb,groups);
+     encoder.copyBufferToBuffer(masks,0,read,0,size);encoder.copyBufferToBuffer(degrees,0,read,size,degreeBytes);device.queue.submit([encoder.finish()]);
+     await read.mapAsync(M.READ);try{const data=new Uint32Array(read.getMappedRange());return {masks:data.slice(0,size/4),degrees:data.slice(size/4)};}finally{read.unmap();}
+    };
+    let parity=compareSpatialGraph(await dispatch(),expected),cpu=0,brute=0,gpuTime=0;
+    const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();spatialGraphReference(bodies);cpu+=now()-start;
+     start=now();dynamicGraphReference(bodies);brute+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareSpatialGraph(actual,expected);if(!cmp.pass)parity=cmp;
+    }
+    report.rows.push({count,dense,buckets:ref.buckets,cellSize:ref.cellSize,visits:ref.visits,aabbChecks:ref.aabbChecks,bruteChecks:count*(count-1),cpuHashMs:cpu/n,cpuBruteMs:brute/n,gpuRoundTripMs:gpuTime/n,...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}

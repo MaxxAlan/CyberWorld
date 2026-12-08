@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -242,4 +242,27 @@ test('CCD event cap retains unsimulated time and supports repeated collisions',a
  const full=ccdReference(b);
  assert.ok(Math.abs(continued.bodies[0]-full.bodies[0])<1e-6);
  assert.equal((await probeCCD_GPU({gpu:null})).backend,'cpu');
+});
+
+test('hash broadphase exactly matches brute force on sparse and dense fixtures',()=>{
+ for(const n of [48,512,2048])for(const dense of [false,true]){
+  const b=makeResidentFixture(n,dense).bodies,h=spatialGraphReference(b);
+  assert.equal(compareSpatialGraph(h,dynamicGraphReference(b)).pass,true);
+  assert.ok(h.aabbChecks<=n*(n-1));
+ }
+});
+test('hash collisions, negative cells and variable radii never drop candidates',()=>{
+ const b=makeResidentFixture(5,false).bodies;
+ for(let i=0;i<5;i++){b[i*16]=-2+i*.45;b[i*16+1]=0;b[i*16+2]=0;b[i*16+3]=.1+i*.12;}
+ const h=spatialGraphReference(b,1);
+ assert.equal(compareSpatialGraph(h,dynamicGraphReference(b)).pass,true);
+ assert.ok(h.pairs>0);
+});
+test('hash dense bucket is unbounded by candidate cap and missing GPU keeps CPU',async()=>{
+ const b=makeResidentFixture(400,true).bodies;
+ for(let i=0;i<400;i++){b[i*16]=0;b[i*16+1]=0;b[i*16+2]=0;}
+ const h=spatialGraphReference(b,1);
+ assert.equal(h.pairs,79800);assert.equal(h.degrees[399],399);
+ assert.equal(compareSpatialGraph(h,dynamicGraphReference(b)).pass,true);
+ assert.equal((await probeSpatialGPU({gpu:null})).backend,'cpu');
 });
