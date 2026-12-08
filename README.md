@@ -1210,3 +1210,34 @@ passed in the JavaScript assertion harness with mock SQL. Native Node
 CI, real PostgreSQL concurrency and public gameplay remain unverified.
 Routes are abstract configured links, not physical roads, caravans,
 travel times, actual transport labor, or multi-hop cargo routing.
+
+### Durable logistics and community warehouses (V1.30)
+
+Apply `server/schema/world-logistics.sql` after the diplomacy migration
+with writers stopped. Enable WORLD_NPC_LOGISTICS=1 with diplomacy.
+WORLD_LOGISTICS_TRAVEL_MINUTES sets an abstract travel duration of
+1–10080 world minutes (default 60). Existing route capacity and fee
+rules remain in force. With logistics disabled, V1.29 instant trade
+behavior is unchanged.
+
+Dispatch pays the supplier, credits the route fee, removes the actual
+food from the source inventory and records durable cargo in the same
+transaction as the pair-day trade ledger. Food is counted as in transit,
+not immediately credited to the buyer's residents. A destination-specific
+warehouse phase runs before new dispatches and processes up to 64 due
+shipments per observed minute. Cargo arrival and warehouse credit are
+atomic. Up to 16 hungry residents receive one unit each per observed
+minute; unclaimed stock remains in the public warehouse. Full warehouses
+defer arrivals rather than destroy cargo. Dead original recipients do
+not block delivery. Arrival does not depend on the current route registry,
+but requires the destination shard to remain active and logistics enabled.
+Keep logistics enabled until all outstanding cargo and warehouse stock
+have been resolved. There is no automatic drain mode.
+
+Shipment identities, monotonic warehouse tick guards, shared shard locks
+and checked updates protect against replay. Trust increases at dispatch
+rather than delivery. Seven logistics and nineteen trade/diplomacy/
+scheduler regression contracts passed in the JavaScript assertion harness
+with mock SQL. Native Node CI, PostgreSQL integration/concurrency and
+public gameplay remain unverified. No physical caravan, multi-hop routes,
+transport labor, cargo theft or spoilage is simulated.
