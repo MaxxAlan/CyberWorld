@@ -50,14 +50,16 @@ try{
   if(infrastructure&&process.env.WORLD_NPC_CONSTRUCTION!=='1')throw new Error('Infrastructure requires construction');
   const environment=process.env.WORLD_NPC_ENVIRONMENT==='1';
   if(environment&&!infrastructure)throw new Error('Environment requires active infrastructure');
-  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen,infrastructure,environment})):socialSimulation;
+  const healthcare=process.env.WORLD_NPC_HEALTHCARE==='1';
+  if(healthcare&&!environment)throw new Error('Healthcare requires environment');
+  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen,infrastructure,environment,healthcare})):socialSimulation;
   const familySimulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard,multigen})):economicSimulation;
   const community=process.env.WORLD_NPC_COMMUNITY==='1';
   if(community&&!multigen)throw new Error('Community requires multigeneration family');
   const communitySimulation=community?withCommunity(familySimulation,createCommunityEngine(pool)):familySimulation;
   const construction=process.env.WORLD_NPC_CONSTRUCTION==='1';
   if(construction&&!community)throw new Error('Construction requires community');
-  const constructionSimulation=construction?withConstruction(communitySimulation,createConstructionEngine(pool)):communitySimulation;
+  const constructionSimulation=construction?withConstruction(communitySimulation,createConstructionEngine(pool,{healthcare})):communitySimulation;
   const governance=process.env.WORLD_NPC_GOVERNANCE==='1';
   if(governance&&!infrastructure)throw new Error('Governance requires active infrastructure');
   const civicSimulation=governance?withGovernance(constructionSimulation,createGovernanceEngine(pool)):constructionSimulation;
