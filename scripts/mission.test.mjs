@@ -1231,3 +1231,17 @@ test('swept triangle intervals retain off-sample crossings and distinguish unkno
  const x=buildArmorBVH([a]),y=buildArmorBVH([b]),Y=refitArmorBVH(y,[end]);
  const hit=sweptArmorBVH(x,x,y,Y);assert.ok(hit.possible>0&&!hit.clear&&hit.visits<=20000);
 });
+
+
+test('armor proxy impulse limits rebound and Coulomb friction',async()=>{
+ const {armorContactImpulse,armorOffset}=await import('../assets/avatar.mjs');
+ const r=armorContactImpulse([-2,1,0],[1,0,0],.02,.1);
+ assert.ok(r.normalImpulse>0&&r.normalImpulse<=1.5);
+ assert.ok(r.frictionImpulse>0&&r.frictionImpulse<=.35*r.normalImpulse+1e-9);
+ assert.ok(r.deltaVelocity[0]>0&&r.deltaVelocity[1]<0);
+ assert.equal(armorContactImpulse([2,0,0],[1,0,0],.01,.1).normalImpulse,0);
+ assert.equal(armorContactImpulse([-2,0,0],[1,0,0],0,.1).normalImpulse,0);
+ const c={a:[0,0,0],b:[0,1,0],ra:.1,rb:.1};
+ const off=armorOffset([[.085,.5,0]],[c],.025,r.deltaVelocity);
+ assert.ok(off.after.depth<off.before.depth&&Math.hypot(...off.offset)<=.025+1e-9);
+});

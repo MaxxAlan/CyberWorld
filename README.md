@@ -429,3 +429,16 @@ vertex paths only, not the true curved skeletal motion between audit poses.
 It is diagnostic, not an exact TOI or impulse solver; the first possible
 interval is not guaranteed to contain an actual intersection. Browser cost
 and visual acceptance remain pending.
+
+### Kinematic armor contact impulse candidates (V0.88)
+
+Optional `armorImpulse=1` estimates relative proxy-centre velocity between
+armor audits and computes bounded normal and Coulomb-friction impulse
+candidates on eligible overlapping sphere proxies. The unit-inverse-mass
+velocity change is capped at 1.5 m/s per visual part and supplies an extra
+direction to the existing 25 mm translation search. The non-worsening
+sphere/triangle rollback checks remain authoritative. This is not persistent
+rigid-body velocity integration, mass calibration, torque or a CCD impulse
+response; the skeleton is kinematic. Actual contact counts can be zero in
+normal play. Browser QA checks tracking and bounds, and unit tests exercise
+nonzero contact and friction. Full visual/CI acceptance remains pending.

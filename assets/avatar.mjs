@@ -333,7 +333,19 @@ export function handDigits(side,grip=0){
 }
 // Bounded rigid-part translation against sampled capsule proxies.
 // Evaluate candidates at the original pose; accept only non-worsening samples.
-export function armorOffset(points,capsules,budget=.025){
+// Contact impulse for a unit-inverse-mass visual proxy against a
+// kinematic obstacle. Coulomb friction is limited by normal impulse.
+export function armorContactImpulse(relativeVelocity,normal,depth,dt,friction=.35,restitution=.1){
+ const n=unit(normal),h=Math.max(1/120,Math.min(.25,Number.isFinite(dt)?dt:1/60));
+ if(!n||!relativeVelocity.every(Number.isFinite)||!Number.isFinite(depth)||depth<=0)return {normalImpulse:0,frictionImpulse:0,deltaVelocity:[0,0,0]};
+ const mu=Math.max(0,Math.min(1,Number.isFinite(friction)?friction:0)),e=Math.max(0,Math.min(.3,Number.isFinite(restitution)?restitution:0));
+ const vn=relativeVelocity.reduce((s,v,i)=>s+v*n[i],0);
+ const j=Math.min(1.5,Math.max(0,-(1+e)*vn+.2*Math.min(depth,.025)/h));
+ const tangent=vsub(relativeVelocity,vmul(n,vn)),speed=vlen(tangent);
+ const f=Math.min(speed,mu*j);
+ return {normalImpulse:j,frictionImpulse:f,deltaVelocity:vadd(vmul(n,j),speed>1e-8?vmul(tangent,-f/speed):[0,0,0])};
+}
+export function armorOffset(points,capsules,budget=.025,preferred=null){
  const cap=Math.max(0,Math.min(.025,Number.isFinite(budget)?budget:0));
  function measure(offset){
   let count=0,depth=0,total=0,worst=null;
@@ -350,7 +362,7 @@ export function armorOffset(points,capsules,budget=.025){
  const zero=[0,0,0],before=measure(zero);
  let offset=zero,best=before;
  if(before.count&&cap>0){
-  const directions=[before.worst,[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  const directions=[...(preferred&&unit(preferred)?[unit(preferred)]:[]),before.worst,[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
   for(const dir of directions)for(const distance of [cap*.5,cap]){
    const candidate=vmul(dir,distance),after=measure(candidate);
    if(after.count<=before.count&&after.depth<=before.depth+1e-9&&after.total<best.total-1e-8){offset=candidate;best=after;}
@@ -535,7 +547,7 @@ export function armorBVHOverlap(a,b,budget=100000){
  }
  return {hit,complete,visits,tests};
 }
-function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false,armorTemporal=false,armorAdaptive=false,armorCCD=false){
+function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false,armorTemporal=false,armorAdaptive=false,armorCCD=false,armorImpulse=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -573,7 +585,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
  }
  root.add(group);
- const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorCCD:armorCCD?{intervals:0,eligible:0,visits:0,tests:0,possible:0,confirmed:0,unknown:false,first:null}:null,armorTemporal:armorTemporal?{frames:0,intervals:0,tests:0,visits:0,midpointPairs:0,complete:false,adaptive:armorAdaptive,samples:0,travel:0,limited:false,firstContact:null,maxPairs:0}:null,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
+ const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorImpulse:armorImpulse?{frames:0,contacts:0,normalImpulse:0,frictionImpulse:0,maxVelocityChange:0,trackedParts:0}:null,armorCCD:armorCCD?{intervals:0,eligible:0,visits:0,tests:0,possible:0,confirmed:0,unknown:false,first:null}:null,armorTemporal:armorTemporal?{frames:0,intervals:0,tests:0,visits:0,midpointPairs:0,complete:false,adaptive:armorAdaptive,samples:0,travel:0,limited:false,firstContact:null,maxPairs:0}:null,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
  const samples=[];
  if(armorReview){
   for(const [key,gear] of mounts){
@@ -588,7 +600,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   // Collision review keeps armor and overlays the QA body in wireframe.
   cloth.wireframe=true;cloth.transparent=true;cloth.opacity=.50;cloth.depthWrite=false;
  }
- const topology=new Map();let previousArmorPose=null;
+ const topology=new Map(),previousPartCenters=new Map();let previousArmorPose=null;
  let elapsed=.2;
  function update(run={},dt=0){
   stats.frames++;
@@ -620,6 +632,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   // applies only to distal armor, not the attached shoulder plates.
   elapsed+=Math.max(0,dt);
   if(armorReview&&elapsed>=.2){
+   const auditDt=Math.max(1/120,Math.min(.25,elapsed));
    elapsed=0;let checked=0,penetrating=0,maxDepth=0;const pairs=new Set();
    if(armorResponse){
     const response={frames:stats.armorResponse.frames+1,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0};
@@ -638,6 +651,31 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
      return {eligible,broadphase,count,depth};
     }
     const beforeParts=armorPairs?pairAudit():null;
+    const impulses=new Map();
+    if(armorImpulse){
+     const impulseStats={frames:stats.armorImpulse.frames+1,contacts:0,normalImpulse:0,frictionImpulse:0,maxVelocityChange:0,trackedParts:partProxies.length};
+     const velocities=new Map();
+     for(const {sample,proxy} of partProxies){
+      const last=previousPartCenters.get(sample);
+      velocities.set(sample,last?vmul(vsub(proxy.a,last),1/auditDt):[0,0,0]);
+     }
+     for(const {sample:a,proxy:p} of partProxies){
+      let delta=[0,0,0];
+      for(const {sample:b,proxy:q} of partProxies){
+       if(!armorPairEligible(a,b))continue;
+       const separation=vsub(p.a,q.a),depth=p.ra+q.ra-vlen(separation);
+       if(depth<=.008)continue;
+       const n=unit(separation);if(!n)continue;
+       const impulse=armorContactImpulse(vsub(velocities.get(a),velocities.get(b)),n,depth,auditDt);
+       delta=vadd(delta,impulse.deltaVelocity);
+       impulseStats.contacts++;impulseStats.normalImpulse+=impulse.normalImpulse;impulseStats.frictionImpulse+=impulse.frictionImpulse;
+      }
+      const speed=vlen(delta);if(speed>1.5)delta=vmul(delta,1.5/speed);
+      impulses.set(a.mesh,delta);impulseStats.maxVelocityChange=Math.max(impulseStats.maxVelocityChange,vlen(delta));
+      previousPartCenters.set(a,[...p.a]);
+     }
+     stats.armorImpulse=impulseStats;
+    }
     function captureArmorPose(){
      const parts=[];
      for(const sample of samples){
@@ -678,7 +716,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
       if(dist>sphere.ra+proxy.ra+.05)continue;
       capsules.push(proxy);
      }
-     const correction=armorOffset(world,capsules),distance=vlen(correction.offset);
+     const correction=armorOffset(world,capsules,.025,impulses.get(mesh)),distance=vlen(correction.offset);
      response.beforePairs+=correction.before.count;response.afterPairs+=correction.after.count;
      response.beforeDepth=Math.max(response.beforeDepth,correction.before.depth);response.afterDepth=Math.max(response.afterDepth,correction.after.depth);
      if(distance>0){
@@ -1465,7 +1503,7 @@ export async function loadAvatar(T,GLTFLoader){
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const jointCorrection=reviewParams.get('jointCorrection')==='1'?makeJointCorrection(T,model,root,1.77/height):null;
- const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1',armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorAdaptive'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorCCD'].every(k=>reviewParams.get(k)==='1')):null;
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1',armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorAdaptive'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorCCD'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse'].every(k=>reviewParams.get(k)==='1')):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);
