@@ -356,7 +356,7 @@ export function voronoiConvex(vertices,indices,sites){
 }
 export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false,voronoi=false,workerPhysics=false){
  const fragments=[];let nextId=0,queuedDt=0,droppedDt=0;
- const bridge=workerPhysics?createPhysicsWorkerBridge(browserPhysicsWorker,job=>({id:job.id,bodies:job.bodies,stats:advanceFragments(job.bodies,job.dt,missionTerrainHeight,job.options)})):null;
+ const bridge=workerPhysics?createPhysicsWorkerBridge(browserPhysicsWorker,job=>({id:job.id,bodies:job.bodies,stats:advanceFragments(job.bodies,job.dt,missionTerrainHeight,job.options)}),()=>performance.now(),100,true):null;
  let emitted=0,triangles=0,closedSplits=0,voronoiSplits=0,voronoiFallbacks=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}

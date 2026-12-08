@@ -1,6 +1,9 @@
 import {advanceFragments} from './fracture.mjs';
-import {missionTerrainHeight} from './physics-worker-client.mjs';
+import {missionTerrainHeight,packPhysicsBodies,unpackPhysicsBodies} from './physics-worker-client.mjs';
 globalThis.onmessage=({data:job})=>{
- const stats=advanceFragments(job.bodies,job.dt,missionTerrainHeight,job.options);
- globalThis.postMessage({id:job.id,bodies:job.bodies,stats});
+ const binary=job.buffer instanceof ArrayBuffer;
+ const bodies=binary?unpackPhysicsBodies(job.buffer):job.bodies;
+ const stats=advanceFragments(bodies,job.dt,missionTerrainHeight,job.options);
+ if(binary){const buffer=packPhysicsBodies(bodies);globalThis.postMessage({id:job.id,buffer,stats},[buffer]);}
+ else globalThis.postMessage({id:job.id,bodies,stats});
 };
