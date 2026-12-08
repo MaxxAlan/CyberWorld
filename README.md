@@ -704,3 +704,23 @@ This is an unmounted handler, not a deployed service. Session issuance,
 persistent session storage, trusted quest progression, rate limits, HTTPS
 hosting, browser synchronization and real PostgreSQL acceptance remain
 separate gates. No browser behavior or public static artifact is changed.
+
+### Persistent world sessions and HTTP service (V1.09)
+
+Apply `server/schema/world-graph.sql` then `server/schema/world-session.sql`
+to an empty development PostgreSQL database using `psql -v ON_ERROR_STOP=1`.
+The session store issues 256-bit opaque tokens from trusted server code,
+persists SHA-256 digests, checks expiry against database time, and supports
+revocation. A server-owned quest progression table supplies locked readiness
+rows; clients cannot set them through the API. The HTTP adapter mounts the
+V1.08 handler and binds to loopback only by default. For local development,
+run `npm install --prefix server`, set `DATABASE_URL` in the environment,
+then run `npm start --prefix server` (default port 8787).
+No public login/issuance endpoint or account service is added.
+The dependency range is not yet lockfile-pinned.
+
+Four new tests cover session contracts, locked quest readiness and a loopback
+HTTP shard request with a mocked PostgreSQL client. These are wired into CI;
+a live database, migration execution, concurrent claim acceptance, trusted
+progression writer, rate limiting, reverse proxy/TLS, and browser integration
+remain outstanding. The public game remains unchanged.
