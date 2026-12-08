@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -265,4 +265,25 @@ test('hash dense bucket is unbounded by candidate cap and missing GPU keeps CPU'
  assert.equal(h.pairs,79800);assert.equal(h.degrees[399],399);
  assert.equal(compareSpatialGraph(h,dynamicGraphReference(b)).pass,true);
  assert.equal((await probeSpatialGPU({gpu:null})).backend,'cpu');
+});
+
+test('spatial solver CSR matches sorted brute graph exactly',()=>{
+ for(const n of [48,512,2048])for(const dense of [false,true]){
+  const b=makeResidentFixture(n,dense).bodies,h=spatialSolverGraph(b),a=dynamicGraphReference(b);
+  assert.deepEqual(h.offsets,a.offsets);assert.deepEqual(h.neighbors,a.neighbors);
+ }
+});
+test('resident spatial pipeline matches full brute-force state after multiple steps',()=>{
+ for(const n of [48,512,2048]){
+  const b=makeResidentFixture(n).bodies,a=dynamicPipelineReference(b,4,4),h=dynamicPipelineReference(b,4,4,spatialSolverGraph);
+  assert.equal(h.graphBuilds,a.graphBuilds);assert.equal(h.maxPairs,a.maxPairs);
+  assert.deepEqual(h.bodies,a.bodies);
+ }
+});
+test('spatial terrain pipeline preserves sleep state and collision response',async()=>{
+ const b=makeResidentFixture(48).bodies;
+ for(let i=0;i<b.length;i+=16)b[i+1]=gpuTerrainHeight(b[i],b[i+2])+b[i+3]+.01;
+ const rest=makeRestState(b),a=terrainPipelineReference(b,4,4,rest),h=terrainPipelineReference(b,4,4,rest,spatialSolverGraph);
+ assert.deepEqual(h.bodies,a.bodies);assert.deepEqual(h.rest,a.rest);
+ assert.equal((await probeResidentGPU({gpu:null,terrain:true,spatial:true})).backend,'cpu');
 });

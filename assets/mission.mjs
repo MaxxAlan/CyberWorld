@@ -40,7 +40,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
  const solverReview=params.get('gpuSolverReview')==='1';let gpuSolver=solverReview?{status:'pending',backend:'cpu'}:null;
  const angularSolverReview=params.get('gpuAngularReview')==='1';let gpuAngular=angularSolverReview?{status:'pending',backend:'cpu'}:null;
- const terrainReview=params.get('gpuTerrainReview')==='1',dynamicReview=params.get('gpuDynamicReview')==='1'||terrainReview,residentReview=params.get('gpuPipelineReview')==='1'||dynamicReview;let gpuPipeline=residentReview?{status:'pending',backend:'cpu'}:null;
+ const spatialPipelineReview=params.get('gpuSpatialPipelineReview')==='1',terrainReview=params.get('gpuTerrainReview')==='1',dynamicReview=params.get('gpuDynamicReview')==='1'||terrainReview||spatialPipelineReview,residentReview=params.get('gpuPipelineReview')==='1'||dynamicReview;let gpuPipeline=residentReview?{status:'pending',backend:'cpu'}:null;
  const ccdGPUReview=params.get('gpuCCDReview')==='1';let gpuCCD=ccdGPUReview?{status:'pending',backend:'cpu'}:null;
  const spatialReview=params.get('gpuSpatialReview')==='1';let gpuSpatial=spatialReview?{status:'pending',backend:'cpu'}:null;
  // Avoid simultaneous diagnostic GPU device workloads.
@@ -50,7 +50,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(narrowphaseReview&&!gpuAbort.signal.aborted){const r=await probeNarrowphaseGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuNarrowphase=r;}
   if(solverReview&&!gpuAbort.signal.aborted){const r=await probeSolverGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSolver=r;}
   if(angularSolverReview&&!gpuAbort.signal.aborted){const r=await probeAngularSolverGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuAngular=r;}
-  if(residentReview&&!gpuAbort.signal.aborted){const r=await probeResidentGPU({signal:gpuAbort.signal,dynamic:dynamicReview,terrain:terrainReview});if(!gpuAbort.signal.aborted)gpuPipeline=r;}
+  if(residentReview&&!gpuAbort.signal.aborted){const r=await probeResidentGPU({signal:gpuAbort.signal,dynamic:dynamicReview,terrain:terrainReview,spatial:spatialPipelineReview});if(!gpuAbort.signal.aborted)gpuPipeline=r;}
   if(ccdGPUReview&&!gpuAbort.signal.aborted){const r=await probeCCD_GPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuCCD=r;}
   if(spatialReview&&!gpuAbort.signal.aborted){const r=await probeSpatialGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSpatial=r;}
  })();
