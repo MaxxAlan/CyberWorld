@@ -49,7 +49,7 @@ export function createNPCDecisionEngine(pool){
               ORDER BY sm.world_minute DESC,sm.event_id DESC LIMIT 8
             ) x
           ) m ON true
-          WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1'
+          WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead'
             AND s.world_minute=$2 ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute]);
         const intents=rows.map(row=>({npc_id:row.entity_id,world_minute:minute,...decideNPC({
           npcId:row.entity_id,occupation:row.occupation,action:row.action,minute,memories:row.memories})}));
