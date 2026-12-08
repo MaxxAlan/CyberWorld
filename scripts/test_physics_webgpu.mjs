@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -537,4 +537,29 @@ test('post fracture sphere proxy solver accepts sparse identified fragments',asy
  const f=makeBreakableFixture(48,.45),d=destructionReference(f,120),c=fragmentComponents(f,d),out=fragmentCollisionReference(c.fragments),a=fragmentContactMetrics(out);
  assert.ok(a.finite&&a.active===c.fragments.filter((v,i)=>i%8===3&&v>0).length);
  assert.equal((await probeDestructionGPU({gpu:null,collision:true})).backend,'cpu');
+});
+
+test('fragment feedback transfers linear and angular velocity without changing shape',()=>{
+ const f=makeBreakableFixture(1,.65),r=destructionReference(f,1),c=fragmentComponents(f,r),b=fragmentRigidState(c.fragments);
+ const slot=c.labels[0];b[slot*16]+=.2;b[slot*16+4]+=1;b[slot*16+10]=2;
+ const out=fragmentFeedback(r.state,c.labels,c.fragments,b),m=fragmentFeedbackMetrics(f,r,c.labels,c.fragments,b,out);
+ assert.ok(m.finite&&m.maxCenterXZError<1e-6&&m.maxVelocityError<1e-4&&m.maxInternalLengthError<1e-6);
+ assert.ok(Math.abs(out[0]-r.state[0]-.2)<1e-6);
+ const deltaX=(out[0]-out[4]-r.state[0]+r.state[4])*120;
+ assert.ok(Math.abs(deltaX-(1-2*(r.state[1]-c.fragments[slot*8+1])))<1e-4);
+});
+test('fragment feedback is identity when no contact correction or terrain lift is needed',()=>{
+ const f=makeBreakableFixture(1,.01),r=destructionReference(f,1),c=fragmentComponents(f,r);
+ assert.deepEqual(fragmentFeedback(r.state,c.labels,c.fragments,fragmentRigidState(c.fragments)),r.state);
+});
+test('batch fracture feedback preserves internal distances and terrain clearance',()=>{
+ const f=makeBreakableFixture(256,.45),r=destructionReference(f,120),c=fragmentComponents(f,r),b=fragmentCollisionReference(c.fragments),s=fragmentFeedback(r.state,c.labels,c.fragments,b),m=fragmentFeedbackMetrics(f,r,c.labels,c.fragments,b,s);
+ assert.ok(m.finite&&m.maxCenterXZError<.001&&m.maxVelocityError<.005&&m.maxInternalLengthError<.001&&m.maxGroundPenetration<1e-5);
+ assert.equal(s.length,r.state.length);
+});
+test('component terrain lift resolves downward displacement without deforming the fragment',()=>{
+ const f=makeBreakableFixture(1,.65),r=destructionReference(f,120),c=fragmentComponents(f,r),b=fragmentRigidState(c.fragments);
+ b[1]-=.2;
+ const out=fragmentFeedback(r.state,c.labels,c.fragments,b),m=fragmentFeedbackMetrics(f,r,c.labels,c.fragments,b,out);
+ assert.ok(m.maxTerrainLift>.1&&m.maxGroundPenetration<1e-6&&m.maxInternalLengthError<1e-6);
 });
