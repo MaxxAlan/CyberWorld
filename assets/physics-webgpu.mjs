@@ -3078,7 +3078,9 @@ export function createPhysicsScheduler({clock=()=>globalThis.performance?.now()?
   if(!job)return;
   queue.splice(queue.indexOf(job),1);remaining=Math.max(0,remaining-job.cost);admitted++;
   active=job;totalWaitMs+=Math.max(0,clock()-job.queuedAt);const start=clock();
-  Promise.resolve().then(job.run).then(result=>{completed++;job.resolve(result);},error=>{failed++;job.reject(error);}).finally(()=>{totalRunMs+=Math.max(0,clock()-start);active=null;defer();});
+  const finish=()=>{totalRunMs+=Math.max(0,clock()-start);active=null;defer();};
+  // Retire ownership before resolving: a consumer may immediately submit its next batch.
+  Promise.resolve().then(job.run).then(result=>{completed++;finish();job.resolve(result);},error=>{failed++;finish();job.reject(error);});
  }
  function enqueue(owner,kind,cost,run){
   if(!Number.isSafeInteger(cost)||cost<1||typeof run!=='function')return Promise.reject(Error('invalid physics work'));
@@ -3214,4 +3216,73 @@ export async function probeScheduledGameplayGPU({gpu=globalThis.navigator?.gpu}=
   return {...report,status:pass?'verified':'parity-failed',rows:[{pass,order,before,after,surface:p,fluid:w}]};
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{surface?.dispose();fluid?.dispose();}
+}
+
+// Five-module contention test with persistent sessions and evolving inputs.
+// Timings are end-to-end batch latencies, including queue wait and readback.
+export function physicsLatencySummary(samples){
+ if(!Array.isArray(samples)||!samples.length||!samples.every(v=>Number.isFinite(v)&&v>=0))throw Error('invalid latency samples');
+ const sorted=[...samples].sort((a,b)=>a-b),at=p=>sorted[Math.max(0,Math.ceil(p*sorted.length)-1)];
+ return {count:sorted.length,meanMs:sorted.reduce((a,b)=>a+b,0)/sorted.length,p50Ms:at(.5),p95Ms:at(.95),maxMs:sorted.at(-1)};
+}
+export async function probeUnifiedPhysicsStress({gpu=globalThis.navigator?.gpu,rounds=12,signal,now=()=>performance.now()}={}){
+ const report={backend:'cpu',status:'unavailable',scope:'five gameplay sessions; synthetic frame pacing; no renderer or physical-GPU FPS measurement',rows:[]};
+ if(!gpuCapability(gpu).available)return report;
+ if(!Number.isInteger(rounds)||rounds<1||rounds>30)throw Error('invalid stress rounds');
+ const manager=createGameplayGPUManager(gpu),sessions=[];
+ let timer=null;
+ try{
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  const fluidFixture=makeFluidGrid(32,32,0),ragFixture=makeGPURagdoll(1,true,true,true),rest=Array.from({length:357},(_,i)=>[(i%17)*.02,Math.floor(i/17)*.03,0]),weights=rest.map((_,i)=>i/356);
+  const init=now(),opened=await Promise.allSettled([
+   createResidentClothGPU({gpu,manager}),
+   createResidentRagdollGPU(ragFixture,{gpu,manager}),
+   createFragmentGPUSession({gpu,manager,capacity:48}),
+   createSurfaceGPUSession(rest,{gpu,manager}),
+   createFluidGPUSession(fluidFixture,{gpu,manager})
+  ]);
+  for(const item of opened)if(item.status==='fulfilled'&&item.value)sessions.push(item.value);
+  if(opened.some(x=>x.status==='rejected'))throw Error(opened.filter(x=>x.status==='rejected').map(x=>String(x.reason)).join('; '));
+  if(sessions.length!==5)return report;
+  const [cloth,ragdoll,fragments,surface,fluid]=sessions,initMs=now()-init;
+  let clothState=cloth.fixture.state,ragState=ragFixture.state,water=fluidFixture.state.slice(),bodies=Array.from({length:48},(_,i)=>({id:i+1,p:[(i%8)*.7,.7+Math.floor(i/8)*.1,Math.floor(i/8)*.7],v:[.2,0,.1],radius:.25,invMass:1,drag:.65}));
+  const timings=Object.fromEntries(['cloth','ragdoll','fragments','surface','fluid'].map(k=>[k,[]])),maxErrors={cloth:0,ragdoll:0,fragments:0,surface:0,fluid:0},budgets=new Set();
+  let comparisons=0,failures=0,simSteps=0;
+  const check=(kind,a,b,tolerance)=>{const p=compareGPUResult(a,b,tolerance);comparisons++;if(!p.pass)failures++;maxErrors[kind]=p.maxError===null?Infinity:Math.max(maxErrors[kind],p.maxError);};
+  const timed=(kind,run)=>{const start=now();return run().then(x=>{timings[kind].push(Math.max(0,now()-start));return x;});};
+  manager.enableScheduling();
+  const start=now();
+  // Drive synthetic frames while browser GPU promises are pending. Use a
+  // separate abort deadline so an admission or device regression cannot hang CI.
+  let frameDt=1/60;
+  const tick=()=>{manager.beginFrame(frameDt);budgets.add(manager.stats().scheduler.budgetDispatches);};
+  timer=setInterval(tick,16);
+  const work=(async()=>{
+   for(let round=0;round<rounds;round++){
+    if(signal?.aborted)throw Error('stress cancelled');
+    const n=2,drive=round%2?.7:.3,accel=[round%2?2:-2,0,1],modes=[{dir:[0,1,0],x:.04+round*.002,weights}];
+    frameDt=round<Math.ceil(rounds/3)?1/60:round<Math.ceil(rounds*2/3)?.03:.05;
+    fluidImpulse(fluidFixture,water,3+round%12,8,.008);
+    const packed=packFragmentGPU(bodies,48);
+    const expected={cloth:clothReference({...cloth.fixture,state:clothState},n,5,drive,accel,true,true,simSteps),ragdoll:ragdollGPUReference({...ragFixture,state:ragState},n),fragments:terrainPipelineReference(packed.state,n,4,packed.rest,fragmentActiveGraph),surface:surfaceProjectionReference(rest,modes),fluid:fluidReference({...fluidFixture,state:water},n)};
+    const jobs=[timed('fluid',()=>fluid.step(water,n)),timed('surface',()=>surface.project(modes)),timed('fragments',()=>fragments.step(bodies,n)),timed('cloth',()=>cloth.step(n,drive,accel)),timed('ragdoll',()=>ragdoll.step(n))];
+    tick();
+    const results=await Promise.allSettled(jobs);
+    if(results.some(x=>x.status==='rejected'))throw Error(results.filter(x=>x.status==='rejected').map(x=>String(x.reason)).join('; '));
+    const [w,s,b,c,r]=results.map(x=>x.value);
+    check('fluid',w,expected.fluid,1e-5);check('surface',s,expected.surface,1e-5);check('fragments',b.raw.bodies,expected.fragments.bodies,.001);check('fragments',b.raw.rest,expected.fragments.rest,.001);check('cloth',c.state,expected.cloth,.001);check('ragdoll',r.state,expected.ragdoll,.025);
+    water=w;bodies=b.bodies;clothState=c.state;ragState=r.state;simSteps+=n;
+    if(c.steps!==simSteps||r.steps!==simSteps||bodies.length!==48||bodies.some((b,i)=>b.id!==i+1))failures++;
+   }
+  })();
+  let deadline;
+  try{await Promise.race([work,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('unified stress timeout')),60000);})]);}finally{clearTimeout(deadline);}
+  clearInterval(timer);timer=null;
+  const before=manager.stats(),elapsedMs=now()-start;
+  for(const s of sessions.splice(0))s.dispose();
+  const after=manager.stats(),latency=Object.fromEntries(Object.entries(timings).map(([k,v])=>[k,physicsLatencySummary(v)]));
+  const pass=failures===0&&comparisons===rounds*6&&before.created===1&&before.activeLeases===5&&before.scheduler.completed===rounds*5&&before.scheduler.failed===0&&before.scheduler.queued===0&&after.activeLeases===0&&after.allocatedBufferBytes===0&&after.destroyed===1;
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,rounds,comparisons,failures,simSteps,initMs,elapsedMs,latency,maxErrors,budgets:[...budgets],before,after}]};
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e),manager:manager.stats()};}
+ finally{if(timer!==null)clearInterval(timer);for(const s of sessions)s.dispose();}
 }

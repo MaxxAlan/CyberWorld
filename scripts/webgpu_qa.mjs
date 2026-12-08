@@ -31,7 +31,8 @@ export const CASES=[
  ['fluid-shallow-water','probeFluidGPU',{}],
  ['gameplay-fluid','probeGameplayFluidGPU',{}],
  ['shared-gameplay-device','probeSharedGameplayGPU',{}],
- ['scheduled-gameplay-device','probeScheduledGameplayGPU',{}]
+ ['scheduled-gameplay-device','probeScheduledGameplayGPU',{}],
+ ['unified-physics-stress','probeUnifiedPhysicsStress',{rounds:12}]
 ];
 export function evaluateProbe(result){
  return result?.status==='verified'&&Array.isArray(result.rows)&&result.rows.length>0&&result.rows.every(r=>r.pass===true)&&result.rows.some(r=>!r.skipped);
