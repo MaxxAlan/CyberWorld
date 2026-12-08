@@ -96,26 +96,53 @@ export function fragmentGround(a,terrain){
  if(a.v[1]<0){a.v[1]=Math.abs(a.v[1])<.3?0:-a.v[1]*a.bounce;a.v[0]*=a.drag;a.v[2]*=a.drag;}
  return true;
 }
-export function advanceFragments(bodies,dt,terrain){
+// Center-cell spatial hash. Cell width is at least the largest diameter,
+// therefore overlapping spheres must occupy the same or adjacent cells.
+export function spatialPairs(bodies){
+ const size=Math.max(.04,...bodies.map(b=>b.radius*2)),grid=new Map(),cells=[];
+ const key=(x,y,z)=>x+':'+y+':'+z;
+ for(let i=0;i<bodies.length;i++){
+  const c=bodies[i].p.map(v=>Math.floor(v/size));cells.push(c);
+  const k=key(...c);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(i);
+ }
+ const pairs=[];
+ for(let i=0;i<cells.length;i++){
+  const [x,y,z]=cells[i];
+  for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(let c=-1;c<=1;c++){
+   for(const j of grid.get(key(x+a,y+b,z+c))??[])if(j>i)pairs.push([i,j]);
+  }
+ }
+ return pairs.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+}
+export function advanceFragments(bodies,dt,terrain,options={}){
+ const optimized=options.optimized===true,observer=options.observer;
+ const lod=optimized&&Array.isArray(observer)&&observer.length===3&&observer.every(Number.isFinite);
+ const range=18;
  const step=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
- if(!step)return {pairs:0,contacts:0,ground:0};
+ if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0};
  const substeps=Math.ceil(step/(1/120)),h=step/substeps;
- let pairs=0,contacts=0,ground=0;
+ let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0;
  for(let n=0;n<substeps;n++){
   for(const a of bodies){a.v[1]-=9.81*h;for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;}
   for(let pass=0;pass<3;pass++){
-   for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++){
+   baseline+=bodies.length*(bodies.length-1)/2;
+   const near=lod?bodies.map(b=>Math.hypot(...b.p.map((v,k)=>v-observer[k]))<=range+b.radius):null;
+   function check(i,j){
+    candidates++;
+    if(near&&!near[i]&&!near[j]){lodSkipped++;return;}
     const a=bodies[i],b=bodies[j],r=a.radius+b.radius;
     // Cheap axis rejection before calculating square roots.
-    if(a.p.some((x,k)=>Math.abs(x-b.p[k])>=r))continue;
+    if(a.p.some((x,k)=>Math.abs(x-b.p[k])>=r))return;
     pairs++;if(fragmentContact(a,b))contacts++;
    }
+   if(optimized){for(const [i,j] of spatialPairs(bodies))check(i,j);}
+   else{for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++)check(i,j);}
    for(const a of bodies)if(fragmentGround(a,terrain))ground++;
   }
  }
- return {pairs,contacts,ground};
+ return {pairs,contacts,ground,candidates,baseline,lodSkipped};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false){
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false){
  const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
@@ -160,13 +187,13 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
   }
   return parts.length;
  }
- function step(dt,terrain){
+ function step(dt,terrain,observer){
   dt=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
   if(collision){
    for(let i=fragments.length-1;i>=0;i--){const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life)remove(i);}
    // Shrinking render meshes use matching shrinking proxies.
    const bodies=fragments.map(f=>({...f.body,radius:f.body.radius*Math.min(1,(f.profile.life-f.age)*3)}));
-   lastCollision=advanceFragments(bodies,dt,terrain);
+   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer});
    for(const f of fragments){f.mesh.position.fromArray(f.body.p);f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
    return;
   }

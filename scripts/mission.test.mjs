@@ -663,3 +663,33 @@ test('fragment simulation uses actual radius on terrain and resolves pair contac
  assert.ok(Math.hypot(...a.p.map((x,i)=>x-b.p[i]))>=.54);
  assert.ok([...a.p,...b.p,...a.v,...b.v].every(Number.isFinite));
 });
+
+test('spatial hash includes every overlapping sphere pair with mixed radii and negative coordinates',async()=>{
+ const {spatialPairs}=await import('../assets/fracture.mjs');
+ const bodies=Array.from({length:48},(_,i)=>fragment([Math.sin(i*2.1)*3,Math.cos(i*1.3)*2,Math.sin(i*.7)*3],[0,0,0],.08+(i%7)*.07));
+ const pairs=spatialPairs(bodies),keys=new Set(pairs.map(p=>p.join(':')));
+ assert.equal(keys.size,pairs.length);
+ for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++){
+  const a=bodies[i],b=bodies[j];
+  if(Math.hypot(...a.p.map((v,k)=>v-b.p[k]))<a.radius+b.radius)assert.ok(keys.has(i+':'+j));
+ }
+});
+test('optimized fragment solver reduces candidate checks and keeps near contacts',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const make=()=>Array.from({length:48},(_,i)=>fragment([Math.floor(i/2)*3+(i%2)*.25,1,0],[0,0,0]));
+ const a=make(),b=make();
+ const full=advanceFragments(a,1/60,()=>0),opt=advanceFragments(b,1/60,()=>0,{optimized:true});
+ assert.ok(opt.candidates<full.candidates*.25);
+ assert.equal(opt.contacts,full.contacts);
+ assert.deepEqual(a,b);
+});
+test('physics LOD skips distant mutual collisions but retains terrain and mixed-distance contacts',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const bodies=[fragment([0,.1,0],[0,0,0]),fragment([.2,.1,0],[0,0,0]),fragment([30,.1,0],[0,0,0]),fragment([30.2,.1,0],[0,0,0]),fragment([18.1,.1,0],[0,0,0]),fragment([18.4,.1,0],[0,0,0])];
+ const stats=advanceFragments(bodies,1/60,()=>0,{optimized:true,observer:[0,0,0]});
+ assert.ok(stats.lodSkipped>0&&stats.contacts>0);
+ assert.ok(bodies.every(b=>b.p[1]>=b.radius));
+ assert.ok(Math.abs(bodies[1].p[0]-bodies[0].p[0])>=.39999);
+ assert.ok(Math.abs(bodies[5].p[0]-bodies[4].p[0])>=.39999);
+ assert.ok(Math.abs(bodies[3].p[0]-bodies[2].p[0])<.3);
+});
