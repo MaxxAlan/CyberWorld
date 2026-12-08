@@ -1193,3 +1193,14 @@ test('armor triangle BVH detects crossing and coplanar overlap with bounded trav
  assert.equal(armorBVHOverlap(tree,buildArmorBVH([d])).hit,false);
  assert.equal(armorBVHOverlap(tree,buildArmorBVH([b]),0).complete,false);
 });
+
+
+test('refitted armor BVH preserves snapshots and detects midpoint crossing missed by endpoints',async()=>{
+ const {buildArmorBVH,refitArmorBVH,interpolateArmorTriangles,armorBVHOverlap}=await import('../assets/avatar.mjs');
+ const fixed=[[[0,0,0],[1,0,0],[0,1,0]]],start=[[[.2,.2,-1],[.8,.2,-1],[.2,.8,-1]]],end=start.map(t=>t.map(p=>[p[0],p[1],1]));
+ const base=buildArmorBVH(start),target=buildArmorBVH(fixed),last=refitArmorBVH(base,end);
+ assert.equal(armorBVHOverlap(base,target).hit,false);assert.equal(armorBVHOverlap(last,target).hit,false);
+ const mid=refitArmorBVH(base,interpolateArmorTriangles(start,end,.5));
+ assert.equal(armorBVHOverlap(mid,target).hit,true);assert.equal(armorBVHOverlap(base,target).hit,false);
+ assert.deepEqual(mid.lo,[.2,.2,0]);assert.equal(interpolateArmorTriangles(start,[],.5),null);
+});

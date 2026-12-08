@@ -393,3 +393,15 @@ audit, 200,000 for the before/after pair. This is a surface-intersection audit,
 not penetration depth, continuous collision detection, containment testing or
 an exact mesh contact solver. Same-limb seams remain excluded. Runtime cost
 and visual quality require browser acceptance.
+
+### Temporal armor audit and BVH refit (V0.85)
+
+The BVH retains each rigid part's original split topology, refitting bounds
+for each pose instead of repeatedly sorting triangles. Before/after trees
+are independent. Optional `armorTemporal=1` samples the linear midpoint
+between consecutive accepted audit poses (50,000 node visits maximum per
+midpoint). The test fixture detects a crossing missed at both endpoints.
+This is a discrete temporal diagnostic, not guaranteed continuous collision
+or time-of-impact resolution; rapid motion, curved rotation paths and
+intersections between sample times can still be missed. No temporal impulse
+is applied to gameplay. Browser performance and visual quality are pending.
