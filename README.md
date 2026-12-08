@@ -688,3 +688,19 @@ Run `node --test scripts/world-repository.test.mjs` for nine mock-client
 contract tests (also wired into PR CI). Actual PostgreSQL migration,
 concurrent database integration, HTTP service, server-side reward ledger,
 and browser synchronization are not yet verified or deployed.
+
+### Authenticated world API boundary (V1.08)
+
+`server/world-api.mjs` provides a Fetch-compatible server handler for
+`GET /api/world/shards/:id` and `POST /api/world/quests/claim`.
+Opaque bearer sessions are resolved by an injected SHA-256 digest lookup
+and checked for expiry and revocation. The player policy permits bounded
+shard reads and own-player claims only. Claim identity and event UUID
+are server-derived; JSON requests are limited to 8 KiB and reject extra
+fields. Shard reads return identity and revision metadata, not raw private
+NPC profiles. The API has nine contract tests integrated into PR CI.
+
+This is an unmounted handler, not a deployed service. Session issuance,
+persistent session storage, trusted quest progression, rate limits, HTTPS
+hosting, browser synchronization and real PostgreSQL acceptance remain
+separate gates. No browser behavior or public static artifact is changed.
