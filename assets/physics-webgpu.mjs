@@ -1632,7 +1632,7 @@ fn separateHash(@builtin(global_invocation_id) id:vec3<u32>){
 // Parallelism is across independent ragdolls, not across joints.
 const ragLinks=[[0,1],[1,2],[2,3],[1,4],[4,5],[5,6],[1,7],[7,8],[8,9],[0,10],[10,11],[11,12],[0,13],[13,14],[14,15],[4,7],[10,13],[0,4],[0,7],[1,10],[1,13]];
 const ragHinges=[[4,5,6,25],[7,8,9,25],[10,11,12,20],[13,14,15,20]];
-export function makeGPURagdoll(count=48){
+export function makeGPURagdoll(count=48,selfCollision=false){
  if(!Number.isInteger(count)||count<1||count>2048)throw Error('invalid ragdoll count');
  const pose=[[0,.98,0],[0,1.30,0],[0,1.49,0],[0,1.64,0],[-.24,1.31,0],[-.46,1.13,.03],[-.62,.96,.09],[.24,1.31,0],[.46,1.13,.03],[.62,.96,.09],[-.13,.92,0],[-.15,.52,.05],[-.16,.12,.12],[.13,.92,0],[.15,.52,.05],[.16,.12,.12]];
  const state=new Float32Array(count*16*8);
@@ -1642,12 +1642,22 @@ export function makeGPURagdoll(count=48){
   const l=length(a,b),r=length(b,c);
   constraints.push({a,b:c,len:Math.fround(Math.sqrt(l*l+r*r-2*l*r*Math.cos(angle*Math.PI/180))),minimum:1});
  }
+ const radius=i=>i===3?.09:i===0||i===1?.08:.045;
+ if(selfCollision){
+  const graph=Array.from({length:16},()=>new Set());
+  for(const [a,b] of ragLinks){graph[a].add(b);graph[b].add(a);}
+  for(let a=0;a<16;a++)for(let b=a+1;b<16;b++){
+   if(graph[a].has(b)||[...graph[a]].some(k=>graph[k].has(b)))continue;
+   const len=Math.fround(Math.min(radius(a)+radius(b),length(a,b)));
+   if(len>1e-6)constraints.push({a,b,len,minimum:2});
+  }
+ }
  for(let rig=0;rig<count;rig++)for(let i=0;i<16;i++){
   const p=pose[i].map((v,k)=>v+(k===0?(rig%32)*2:k===1?1+(rig%3)*.1:Math.floor(rig/32)*2));
-  const v=[1.2+(rig%5)*.1,0,.5],r=i===3?.09:i===0||i===1?.08:.045;
+  const v=[1.2+(rig%5)*.1,0,.5],r=radius(i);
   state.set([...p,r,...p.map((x,k)=>x-v[k]*GPU_DT),0],(rig*16+i)*8);
  }
- return {count,state,constraints};
+ return {count,state,constraints,selfCollision};
 }
 export const RAGDOLL_GPU_WGSL=`
 struct Joint { p:vec4<f32>, prior:vec4<f32> }
@@ -1719,12 +1729,13 @@ export function ragdollGPUReference(fixture,steps=120){
  return out;
 }
 export function ragdollGPUMetrics(fixture,state){
- let maxLengthError=0,maxSpanViolation=0,maxGroundPenetration=0,grounded=0;
+ let maxLengthError=0,maxSpanViolation=0,maxGroundPenetration=0,maxSelfOverlap=0,selfOverlaps=0,grounded=0;
  for(let rig=0;rig<fixture.count;rig++){
   const base=rig*128;
   for(const e of fixture.constraints){
    const a=base+e.a*8,b=base+e.b*8,d=Math.hypot(...[0,1,2].map(k=>state[a+k]-state[b+k]));
-   if(e.minimum)maxSpanViolation=Math.max(maxSpanViolation,e.len-d);
+   if(e.minimum===2){maxSelfOverlap=Math.max(maxSelfOverlap,e.len-d);if(e.len-d>1e-5)selfOverlaps++;}
+   else if(e.minimum===1)maxSpanViolation=Math.max(maxSpanViolation,e.len-d);
    else maxLengthError=Math.max(maxLengthError,Math.abs(e.len-d));
   }
   for(let i=0;i<16;i++){
@@ -1732,10 +1743,10 @@ export function ragdollGPUMetrics(fixture,state){
    maxGroundPenetration=Math.max(maxGroundPenetration,d);if(d>=-1e-4)grounded++;
   }
  }
- return {finite:state.every(Number.isFinite),maxLengthError,maxSpanViolation,maxGroundPenetration,grounded};
+ return {finite:state.every(Number.isFinite),maxLengthError,maxSpanViolation,maxGroundPenetration,maxSelfOverlap,selfOverlaps,grounded};
 }
-export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent 16-joint rigs; distance constraints, minimum hinge spans and heightfield; no inter-rig or capsule collisions',rows:[]};
+export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,selfCollision=false}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent 16-joint rigs; distance constraints, minimum hinge spans and heightfield'+(selfCollision?', nonlocal joint spheres':'')+'; no inter-rig or capsule collisions',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -1749,7 +1760,7 @@ export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>per
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
   for(const count of counts){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const fixture=makeGPURagdoll(count),expected=ragdollGPUReference(fixture,steps),size=fixture.state.byteLength,buffers=[];
+   const fixture=makeGPURagdoll(count,selfCollision),expected=ragdollGPUReference(fixture,steps),size=fixture.state.byteLength,buffers=[];
    if(size>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
    try{
@@ -1772,9 +1783,9 @@ export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>per
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,.025);if(!cmp.pass)parity=cmp;
      metrics=ragdollGPUMetrics(fixture,actual);
-     if(!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04)parity={...parity,pass:false};
+     if(!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04||metrics.maxSelfOverlap>.02)parity={...parity,pass:false};
     }
-    report.rows.push({count,joints:count*16,constraints:count*fixture.constraints.length,steps,dispatches:steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,joints:count*16,constraints:count*fixture.constraints.length,selfPairs:fixture.constraints.filter(e=>e.minimum===2).length,steps,dispatches:steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;

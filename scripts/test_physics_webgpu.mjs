@@ -361,3 +361,28 @@ test('ragdoll batches remain independent and unavailable GPU keeps CPU',async()=
  assert.deepEqual(ragdollGPUReference(a,30),ragdollGPUReference(b,30).slice(0,128));
  assert.equal((await probeRagdollGPU({gpu:null})).backend,'cpu');
 });
+
+test('ragdoll self pairs exclude linked and two-hop anatomy and rest overlaps',()=>{
+ const f=makeGPURagdoll(1,true),links=f.constraints.filter(e=>e.minimum===0),pairs=f.constraints.filter(e=>e.minimum===2);
+ assert.ok(pairs.length>0);
+ const graph=Array.from({length:16},()=>new Set());
+ for(const e of links){graph[e.a].add(e.b);graph[e.b].add(e.a);}
+ for(const e of pairs){
+  assert.ok(!graph[e.a].has(e.b)&&![...graph[e.a]].some(k=>graph[k].has(e.b)));
+  assert.ok(e.len<=f.state[e.a*8+3]+f.state[e.b*8+3]+1e-7);
+ }
+ assert.ok(ragdollGPUMetrics(f,f.state).maxSelfOverlap<1e-6);
+});
+test('ragdoll collision projection resolves a forced nonlocal sphere overlap',()=>{
+ const f=makeGPURagdoll(1,true),e=f.constraints.find(e=>e.minimum===2),a=e.a*8,b=e.b*8;
+ // Isolate the minimum-distance projection from the bone constraints.
+ f.constraints=[e];f.state.set(f.state.subarray(a,a+3),b);f.state.set(f.state.subarray(a+4,a+7),b+4);
+ assert.ok(ragdollGPUMetrics(f,f.state).maxSelfOverlap>.04);
+ const out=ragdollGPUReference(f,1);
+ assert.ok(ragdollGPUMetrics(f,out).maxSelfOverlap<1e-6);
+});
+test('self-colliding ragdolls remain stable on terrain with bounded bone error',async()=>{
+ const f=makeGPURagdoll(48,true),out=ragdollGPUReference(f,120),m=ragdollGPUMetrics(f,out);
+ assert.ok(m.finite&&m.maxLengthError<.08&&m.maxSpanViolation<.04&&m.maxGroundPenetration<1e-5&&m.maxSelfOverlap<.02);
+ assert.equal((await probeRagdollGPU({gpu:null,selfCollision:true})).backend,'cpu');
+});
