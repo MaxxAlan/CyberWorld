@@ -266,5 +266,5 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
  }
- return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();worldArt?.disposeWater?.();}};
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();worldArt?.disposeWater?.();}};
 }

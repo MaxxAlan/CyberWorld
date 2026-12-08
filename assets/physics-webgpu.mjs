@@ -3079,7 +3079,7 @@ export function createHybridFluid(f,{open=createFluidGPUSession,clock=()=>global
 // not measured GPU execution time. Age raises priority to avoid starvation.
 export function createPhysicsScheduler({clock=()=>globalThis.performance?.now()??Date.now(),maxQueued=16}={}){
  let frame=0,averageMs=1000/60,budget=720,remaining=0,admitted=0,active=null,queue=[],sequence=0,submitted=0,completed=0,failed=0,cancelled=0,peakQueued=0,totalWaitMs=0,totalRunMs=0,scheduled=false;
- const priorities={ragdoll:5,cloth:4,fragments:3,surface:2,fluid:1};
+ const priorities={ragdoll:5,cloth:4,fragments:3,surface:2,armor:2,fluid:1};
  const boosts=new Map();
  function defer(){if(scheduled)return;scheduled=true;Promise.resolve().then(()=>{scheduled=false;pump();});}
  function rank(job){return (priorities[job.kind]??0)+(boosts.get(job.kind)??0)+Math.max(0,frame-job.frame)*.5;}
@@ -3299,4 +3299,62 @@ export async function probeUnifiedPhysicsStress({gpu=globalThis.navigator?.gpu,r
   return {...report,status:pass?'verified':'parity-failed',rows:[{pass,rounds,comparisons,failures,simSteps,initMs,elapsedMs,latency,maxErrors,budgets:[...budgets],before,after}]};
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e),manager:manager.stats()};}
  finally{if(timer!==null)clearInterval(timer);for(const s of sessions)s.dispose();}
+}
+
+// Resident armor broadphase: exact-size snapshots packed into a fixed
+// capacity, with inactive slots far apart. CPU remains authoritative.
+export function packArmorSpheres(spheres,capacity=64){
+ if(!Number.isInteger(capacity)||capacity<1||capacity>256||spheres.length>capacity)throw Error('armor capacity exceeded');
+ const data=new Float32Array(capacity*4);
+ for(let i=0;i<capacity;i++){
+  const p=spheres[i]??[10000+i*10,10000,10000,0];
+  if(p.length!==4||!p.every(Number.isFinite)||p[3]<0||p[3]>1||p.slice(0,3).some(v=>Math.abs(v)>100)) {
+   if(i<spheres.length)throw Error('invalid armor proxy');
+  }
+  data.set(p,i*4);
+ }
+ return data;
+}
+export async function createArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu),capacity=64}={}){
+ if(!gpuCapability(gpu).available)return null;
+ packArmorSpheres([],capacity);
+ let lease=null,disposed=false,busy=false;const buffers=[];
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();};
+ try{
+  lease=await manager?.acquire();if(!lease)return null;
+  const device=lease.device,U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;
+  const words=Math.ceil(capacity/32),size=capacity*words*4,groups=Math.ceil(capacity*words/64);
+  if(!U||!M||Math.max(size,capacity*16)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('armor GPU limits exceeded');
+  const module=device.createShaderModule({code:BROADPHASE_WGSL});
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const input=alloc(capacity*16,U.STORAGE|U.COPY_DST),output=alloc(size,U.STORAGE|U.COPY_SRC),read=alloc(size,U.COPY_DST|U.MAP_READ);
+  const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[input,output].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  async function execute(data){
+   if(disposed||lease.isLost()||busy)throw Error('armor GPU unavailable');
+   busy=true;
+   try{
+    device.queue.writeBuffer(input,0,data);
+    const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();
+    pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
+    encoder.copyBufferToBuffer(output,0,read,0,size);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let mask;try{mask=new Uint32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    if(disposed||lease.isLost())throw Error('armor GPU lost');
+    return mask;
+   }finally{busy=false;}
+  }
+  return {audit:spheres=>{const data=packArmorSpheres(spheres,capacity);return lease.run('armor',groups,()=>execute(data));},dispose};
+ }catch(e){dispose();throw e;}
+}
+export async function probeArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let session;
+ try{
+  session=await createArmorBroadphaseGPU({gpu});if(!session)return report;
+  for(const spheres of [[],[[0,0,0,.05],[.07,0,0,.05],[.3,0,0,.04]],Array.from({length:64},(_,i)=>[(i%8)*.04,Math.floor(i/8)*.04,0,.035])]){
+   const result=compareBroadphase(await session.audit(spheres),broadphaseReference(packArmorSpheres(spheres)));
+   report.rows.push({...result,count:spheres.length});
+  }
+  return {...report,status:report.rows.every(r=>r.pass)?'verified':'parity-failed'};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{session?.dispose();}
 }

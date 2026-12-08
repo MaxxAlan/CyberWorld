@@ -763,3 +763,14 @@ test('CPU and GPU heightfields include authored practice and arena floors',()=>{
   assert.ok(Math.abs(gpuTerrainHeight(x,z)-missionTerrainHeight(x,z))<5e-6);
  }
 });
+
+
+test('armor GPU packing keeps unused slots isolated and rejects invalid proxies',async()=>{
+ const {packArmorSpheres,broadphaseReference,compareBroadphase,probeArmorBroadphaseGPU}=await import('../assets/physics-webgpu.mjs');
+ const data=packArmorSpheres([[0,0,0,.05],[.07,0,0,.05]],64),mask=broadphaseReference(data);
+ assert.equal(compareBroadphase(mask,mask).pairs,1);
+ assert.equal(compareBroadphase(broadphaseReference(packArmorSpheres([])),broadphaseReference(packArmorSpheres([]))).pairs,0);
+ assert.throws(()=>packArmorSpheres([[0,0,0,-1]]));
+ assert.throws(()=>packArmorSpheres([[0,0,0,.1],[0,0,0,.1]],1));
+ assert.equal((await probeArmorBroadphaseGPU({gpu:null})).status,'unavailable');
+});

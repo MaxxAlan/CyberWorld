@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -368,6 +368,8 @@ def main():
                                 check("bounded_armor_socket_spring", socket is not None and socket["frames"] > 1 and socket["tracked"] > 1 and socket["accepted"] + socket["rejected"] == socket["tracked"] and socket["maxTranslation"] <= .025001 and socket["maxRotation"] <= .100001)
                                 lod = body["armorLOD"]
                                 check("armor_lod_audit_telemetry", lod is not None and lod["audits"] > 1 and lod["skippedFrames"] > 0 and lod["interval"] in [.2, .4, .6] and 0 <= lod["lastMs"] <= lod["maxMs"] <= lod["totalMs"])
+                                gpu_armor = body["armorGPU"]
+                                check("armor_gpu_safe_fallback", gpu_armor is not None and gpu_armor["status"] in ["opening", "ready", "cpu-fallback"] and gpu_armor["verified"] + gpu_armor["failed"] <= gpu_armor["submitted"])
                                 response = body["armorResponse"]
                                 check("bounded_armor_response", response is not None and response["frames"] > 0 and response["maxOffset"] <= .0250001 and response["afterPairs"] <= response["beforePairs"] and response["afterDepth"] <= response["beforeDepth"] + 1e-8)
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)

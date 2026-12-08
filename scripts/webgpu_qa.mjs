@@ -30,6 +30,7 @@ export const CASES=[
  ['gameplay-surface','probeGameplaySurfaceGPU',{}],
  ['fluid-shallow-water','probeFluidGPU',{}],
  ['gameplay-fluid','probeGameplayFluidGPU',{}],
+ ['armor-broadphase-resident','probeArmorBroadphaseGPU',{}],
  ['shared-gameplay-device','probeSharedGameplayGPU',{}],
  ['scheduled-gameplay-device','probeScheduledGameplayGPU',{}],
  ['unified-physics-stress','probeUnifiedPhysicsStress',{rounds:12}]

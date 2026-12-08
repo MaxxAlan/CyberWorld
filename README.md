@@ -478,3 +478,15 @@ audit wall time, skipped frames and active tier. Angular and socket
 integration retain their own bounded timestep. The longer interval can
 miss curved motion and delays visual correction. No GPU compute kernel
 was added, and measured frame-rate improvement remains unverified.
+
+### Resident WebGPU armor broadphase shadow audit (V0.92)
+
+Optional `armorGPU=1` uploads snapshots of up to 64 real armor sphere
+proxies into a resident broadphase session using the shared device lease
+and scheduler. The asynchronous result is compared with the CPU reference
+for the identical snapshot. Only one request can be pending; unavailable
+GPU, parity error or device loss retains the CPU path. Session resources
+are released at mission stop. WebGPU acceptance includes empty, sparse and
+dense fixtures. This is a shadow parity stage: GPU results do not drive
+collision response or replace the CPU audit yet, and no speedup is claimed.
+Hardware GPU and multi-character performance remain unverified.
