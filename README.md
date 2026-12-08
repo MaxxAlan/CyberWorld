@@ -405,3 +405,14 @@ This is a discrete temporal diagnostic, not guaranteed continuous collision
 or time-of-impact resolution; rapid motion, curved rotation paths and
 intersections between sample times can still be missed. No temporal impulse
 is applied to gameplay. Browser performance and visual quality are pending.
+
+### Adaptive temporal armor sampling (V0.86)
+
+`armorAdaptive=1` chooses 1–5 intermediate poses using maximum vertex
+travel and a 25 mm target step. All samples share a 50,000-node traversal
+budget per interval. Telemetry distinguishes capped spacing, incomplete
+traversal and first observed contact fraction. A controlled test catches
+an intersection at 1/6 of the interval missed at the midpoint. This is
+still discrete linear interpolation, not guaranteed CCD or exact TOI;
+no new impulse or gameplay constraint is applied. Browser acceptance
+and cost measurements are pending.

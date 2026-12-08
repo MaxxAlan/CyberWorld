@@ -1204,3 +1204,18 @@ test('refitted armor BVH preserves snapshots and detects midpoint crossing misse
  assert.equal(armorBVHOverlap(mid,target).hit,true);assert.equal(armorBVHOverlap(base,target).hit,false);
  assert.deepEqual(mid.lo,[.2,.2,0]);assert.equal(interpolateArmorTriangles(start,[],.5),null);
 });
+
+
+test('adaptive armor samples follow displacement and find an off-midpoint crossing',async()=>{
+ const {armorTemporalSchedule,sampleArmorInterval,buildArmorBVH,refitArmorBVH,interpolateArmorTriangles,armorBVHOverlap}=await import('../assets/avatar.mjs');
+ const fixed=[[[0,0,0],[1,0,0],[0,1,0]]],start=[[[.2,.2,-.05],[.8,.2,-.05],[.2,.8,-.05]]],end=start.map(t=>t.map(p=>[p[0],p[1],.25]));
+ const schedule=armorTemporalSchedule([start],[end]);
+ assert.equal(schedule.samples.length,5);assert.equal(schedule.limited,true);
+ const base=buildArmorBVH(start),target=buildArmorBVH(fixed);
+ const sample=(fraction,budget)=>{const r=armorBVHOverlap(refitArmorBVH(base,interpolateArmorTriangles(start,end,fraction)),target,budget);return {...r,count:r.hit?1:0};};
+ assert.equal(sample(.5,100).count,0);
+ const result=sampleArmorInterval(schedule.samples,sample,100);
+ assert.ok(result.complete&&result.maxPairs===1&&Math.abs(result.firstContact-1/6)<1e-9);
+ assert.equal(sampleArmorInterval(schedule.samples,sample,0).complete,false);
+ assert.equal(armorTemporalSchedule([start],[start]).samples.length,1);
+});
