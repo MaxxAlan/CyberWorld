@@ -4,7 +4,7 @@ export const route=[
  {x:0,z:57,limit:60.2}, {x:0,z:82,limit:85}, {x:2,z:116.8,limit:119},
  {x:2,z:116.8,limit:119}, {x:0,z:129,limit:132.2}, {x:0,z:141,limit:143}
 ];
-export const makeRun=()=>({x:0,z:6,step:0,hp:100,vocation:null,blade:false,seal:false,offer:null,reward:null,open:false,complete:false,choice:null,fight:null,lesson:null,notes:null,dodge:0,attack:0});
+export const makeRun=()=>({x:0,z:6,step:0,hp:100,vocation:null,blade:false,seal:false,offer:null,reward:null,open:false,complete:false,choice:null,fight:null,lesson:null,notes:null,dodge:0,attack:0,guard:0});
 export const near=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<(r.step===4?3.2:4);
 function advance(r){r.step=Math.min(8,r.step+1);r.fight=null;r.lesson=null;r.choice=null;r.notes=null;}
 export function interact(r){
@@ -34,9 +34,10 @@ export function choose(r,pick){
 }
 export function action(r,kind){
  if(r.complete||r.choice)return false;
- if(kind==='dodge'){r.dodge=.55;}
- else if(kind==='attack'&&r.blade){r.attack=.28;}
- else if(kind!=='guard')return false;
+ if(kind==='dodge'){if(r.dodge>0)return false;r.dodge=.55;}
+ else if(kind==='attack'&&r.blade){if(r.attack>0)return false;r.attack=.28;}
+ else if(kind==='guard'){if(r.guard>0)return false;r.guard=.65;}
+ else return false;
  if(r.lesson&&Object.hasOwn(r.lesson,kind)){
   r.lesson[kind]=true;if(Object.values(r.lesson).every(Boolean))advance(r);
   return true;
@@ -44,7 +45,8 @@ export function action(r,kind){
  const f=r.fight;
  if(!f)return kind!=='guard';
  if(kind==='dodge'&&f.phase==='warn'){f.evade=true;return true;}
- if(kind==='attack'&&f.kind==='boss'&&f.phase==='open'&&!f.hit&&Math.abs(r.z-82)<6){
+ if(kind==='guard'&&f.phase==='warn'){f.guarded=true;return true;}
+ if(kind==='attack'&&f.kind==='boss'&&f.phase==='open'&&!f.hit&&Math.hypot(r.x-route[4].x,r.z-route[4].z)<6){
   f.hit=true;f.hp=Math.max(0,f.hp-25);
   if(!f.hp){r.seal=true;advance(r);}
   return true;
@@ -52,13 +54,13 @@ export function action(r,kind){
  return false;
 }
 export function tick(r,dt){
- r.dodge=Math.max(0,r.dodge-dt);r.attack=Math.max(0,r.attack-dt);
+ r.dodge=Math.max(0,r.dodge-dt);r.attack=Math.max(0,r.attack-dt);r.guard=Math.max(0,r.guard-dt);
  const f=r.fight;if(!f||r.complete)return;
  f.timer-=dt;if(f.timer>0)return;
  if(f.phase==='rest'){
-  Object.assign(f,{phase:'warn',timer:1.35,evade:false,hit:false});
+  Object.assign(f,{phase:'warn',timer:1.35,evade:false,guarded:false,hit:false});
  }else if(f.phase==='warn'){
-  if(!f.evade&&r.dodge<=0){r.hp=Math.max(0,r.hp-34);if(!r.hp){r.hp=100;r.fight=null;r.x=route[r.step].x;r.z=route[r.step].z-3;r.notes='retry';return;}}
+  if(!f.evade&&r.dodge<=0){r.hp=Math.max(0,r.hp-(f.guarded||r.guard>0?12:34));if(!r.hp){r.hp=100;r.fight=null;r.x=route[r.step].x;r.z=route[r.step].z-3;r.notes='retry';return;}}
   Object.assign(f,{phase:'open',timer:1.6});f.round++;
  }else if(f.kind==='wraith'&&f.round>=2){advance(r);}
  else{Object.assign(f,{phase:'rest',timer:.8});}
@@ -73,7 +75,7 @@ export function recover(r){
  if(r.complete)return;
  const p=route[r.step];
  r.x=p.x;r.z=Math.max(4,p.z-3);r.hp=100;r.fight=null;r.lesson=null;r.notes=null;
- r.attack=0;r.dodge=0;
+ r.attack=0;r.dodge=0;r.guard=0;
  // Preserve the current modal if its only valid action is a choice.
 }
 export function move(r,dx,dz,dt){

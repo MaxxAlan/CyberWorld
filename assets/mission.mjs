@@ -99,13 +99,14 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   }
  }
  function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run))sound.sfx(run.open&&!wasOpen?'gate':'interact');}
- function doAction(kind){sound.unlock();action(run,kind);if(kind==='dodge')sound.sfx('dodge');if(kind==='attack'&&run.blade)sound.sfx('strike');}
+ function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;action(run,kind);if(kind==='dodge'&&run.dodge>dodge)sound.sfx('dodge');if(kind==='attack'&&run.attack>attack)sound.sfx('strike');}
  function recoverHere(){recover(run);view=orient=0;snap=true;clear();update();go();}
- const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();};
+ const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;};
  function start(){
   if(started)return;started=true;hud.hidden=false;
   window.addEventListener('keydown',sound.unlock,{passive:true});stage.addEventListener('pointerdown',sound.unlock,{passive:true});
   addEventListener('keydown',key);addEventListener('keyup',up);addEventListener('blur',clear);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});
   stage.addEventListener('focusout',e=>{if(!stage.contains(e.relatedTarget))clear();});
   for(const b of document.querySelectorAll('[data-cw-dir]')){
    b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.cwDir);};

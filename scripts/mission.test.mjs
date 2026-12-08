@@ -103,3 +103,21 @@ test('resume open gate and restore the completion screen without replaying a rew
  assert.equal(complete.complete,true);assert.ok(complete.z>148);
  assert.equal(choose(complete,'gold'),false);
 });
+
+test('repeated dodge and attack cannot restart active animation timers',()=>{
+ const r=makeRun();r.blade=true;
+ action(r,'dodge');tick(r,.2);const dodge=r.dodge;
+ assert.equal(action(r,'dodge'),false);assert.equal(r.dodge,dodge);
+ action(r,'attack');tick(r,.1);const attack=r.attack;
+ assert.equal(action(r,'attack'),false);assert.equal(r.attack,attack);
+});
+test('guard mitigates a telegraphed hit; recovery resets combat timers',()=>{
+ const r=makeRun();at(r,1);interact(r);tick(r,.8);
+ assert.equal(r.fight.phase,'warn');assert.equal(action(r,'guard'),true);
+ tick(r,1.4);assert.equal(r.hp,88);rules.recover(r);assert.equal(r.guard,0);assert.equal(r.hp,100);
+});
+test('boss cannot be hit from outside the radial melee range',()=>{
+ const r=makeRun();r.blade=true;at(r,4);interact(r);r.fight.phase='open';
+ r.x=3.8;r.z=77;assert.equal(action(r,'attack'),false);assert.equal(r.fight.hp,100);
+ tick(r,.3);r.x=0;r.z=82;assert.equal(action(r,'attack'),true);assert.equal(r.fight.hp,75);
+});
