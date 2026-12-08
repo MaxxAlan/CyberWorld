@@ -299,3 +299,18 @@ test('balance target limits pelvis motion and slope tilt while respecting combat
  let f=zero;for(let i=0;i<600;i++)f=balanceResponse(f,v,.016);
  assert.ok(Math.abs(f.height-v.height)<1e-8);
 });
+
+test('guard hand targets blend toward mirrored chest-relative positions',async()=>{
+ const {guardHandTarget,guardWeight}=await import('../assets/avatar.mjs');
+ const chest=[0,1,0],left=[.3,.8,0],right=[-.3,.8,0];
+ const l=guardHandTarget([.2,1.1,0],left,chest,'L',1,true);
+ const r=guardHandTarget([-.2,1.1,0],right,chest,'R',1,true);
+ assert.ok(l[0]===-r[0]&&l[1]===r[1]&&l[2]===r[2]);
+ assert.deepEqual(guardHandTarget([.2,1.1,0],left,chest,'L',0,true),left);
+ assert.ok(guardHandTarget([.2,1.1,0],left,chest,'L',.5,true)[2]>0);
+ let w=0;for(let i=0;i<60;i++)w=guardWeight(w,.016,{guard:.1});
+ assert.ok(w>.99&&w<=1);
+ assert.equal(guardWeight(w,.016,{attack:.1}),0);
+ assert.equal(guardWeight(w,.016,{dodge:.1}),0);
+ assert.ok(guardWeight(w,.016,{})<w);
+});

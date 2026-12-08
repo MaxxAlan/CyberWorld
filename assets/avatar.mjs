@@ -59,6 +59,59 @@ export function balanceResponse(previous,target,dt){
  const blend=1-Math.exp(-Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0))*12);
  return Object.fromEntries(['height','pitch','roll'].map(k=>[k,previous[k]+(target[k]-previous[k])*blend]));
 }
+// Guard pose targets are expressed relative to the animated chest, not
+// absolute map positions. A bounded blend preserves the underlying animation.
+export function guardHandTarget(shoulder,hand,chest,side,weight,armed){
+ const sign=side==='L'?1:-1;
+ const target=[chest[0]+sign*(armed?.13:.17),chest[1]+(armed?.14:.10),chest[2]+(armed?.27:.25)];
+ return lerp(hand,target,Math.max(0,Math.min(1,weight)));
+}
+export function guardWeight(previous,dt,run={}){
+ if(run.attack>0||run.dodge>0)return 0;
+ const target=run.guard>0?1:0;
+ return previous+(target-previous)*(1-Math.exp(-Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0))*18));
+}
+function alignBone(T,bone,child,goal){
+ const p=bone.getWorldPosition(new T.Vector3()),q=child.getWorldPosition(new T.Vector3());
+ const from=q.sub(p),to=new T.Vector3(...goal).sub(p);
+ if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
+ const delta=new T.Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
+ const parent=bone.parent.getWorldQuaternion(new T.Quaternion());
+ bone.quaternion.premultiply(parent.clone().invert().multiply(delta).multiply(parent)).normalize();
+ bone.updateWorldMatrix(false,true);
+}
+function makeHandIK(T,root,model){
+ const chest=model.getObjectByName('Torso');
+ const arms=['L','R'].map(side=>({side,bones:['UpperArm','LowerArm','Palm'].map(n=>model.getObjectByName(n+side)??model.getObjectByName(n+'.'+side)),saved:null}));
+ if(!chest?.isBone||!arms.every(a=>a.bones.every(b=>b?.isBone)))return null;
+ let weight=0;const stats={weight:0};
+ function restore(){
+  for(const arm of arms)if(arm.saved){arm.bones.forEach((b,i)=>b.quaternion.copy(arm.saved[i]));arm.saved=null;}
+  root.updateMatrixWorld(true);
+ }
+ function update(run,dt){
+  weight=guardWeight(weight,dt,run);stats.weight=weight;
+  root.updateMatrixWorld(true);
+  const local=b=>root.worldToLocal(b.getWorldPosition(new T.Vector3())).toArray();
+  const center=local(chest);
+  for(const arm of arms){
+   const [shoulder,elbow,palm]=arm.bones;
+   stats[arm.side]={applied:false};
+   if(weight<.005)continue;
+   const p=arm.bones.map(local),target=guardHandTarget(p[0],p[2],center,arm.side,weight,run.blade);
+   const result=solveTwoBone(...p,target);if(!result)continue;
+   const world=v=>root.localToWorld(new T.Vector3(...v)).toArray();
+   arm.saved=arm.bones.map(b=>b.quaternion.clone());
+   const palmOrientation=palm.getWorldQuaternion(new T.Quaternion());
+   alignBone(T,shoulder,elbow,world(result.knee));alignBone(T,elbow,palm,world(result.ankle));
+   // Keep the authored grip orientation; attached weapon follows its socket.
+   palm.quaternion.copy(palm.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(palmOrientation)).normalize();
+   palm.updateWorldMatrix(false,true);
+   stats[arm.side]={applied:true,clamped:result.clamped,residual:vlen(vsub(local(palm),result.ankle)),reachError:vlen(vsub(local(palm),target))};
+  }
+ }
+ return {restore,update,stats};
+}
 function makeFootIK(T,root,model,balanceEnabled=false){
  const chains=['L','R'].map(side=>['UpperLeg','LowerLeg','Foot'].map(n=>model.getObjectByName(n+side)??model.getObjectByName(n+'.'+side)));
  if(!chains.every(c=>c.every(b=>b?.isBone)))return null;
@@ -71,15 +124,6 @@ function makeFootIK(T,root,model,balanceEnabled=false){
   for(const leg of legs)if(leg.saved){leg.bones.forEach((b,i)=>b.quaternion.copy(leg.saved[i]));leg.saved=null;}
   if(savedBody){pelvis.position.copy(savedBody.position);torso.quaternion.copy(savedBody.rotation);savedBody=null;}
   root.updateMatrixWorld(true);
- }
- function align(bone,child,goal){
-  const p=bone.getWorldPosition(new T.Vector3()),q=child.getWorldPosition(new T.Vector3());
-  const from=q.sub(p),to=new T.Vector3(...goal).sub(p);
-  if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
-  const delta=new T.Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
-  const parent=bone.parent.getWorldQuaternion(new T.Quaternion());
-  bone.quaternion.premultiply(parent.clone().invert().multiply(delta).multiply(parent)).normalize();
-  bone.updateWorldMatrix(false,true);
  }
  function update(terrain,moving,run,dt=0){
   if(typeof terrain!=='function')return;
@@ -115,7 +159,7 @@ function makeFootIK(T,root,model,balanceEnabled=false){
    const solved=solveTwoBone(...p,target);if(!solved)continue;
    leg.saved=leg.bones.map(b=>b.quaternion.clone());
    const orientation=foot.getWorldQuaternion(new T.Quaternion());
-   align(hip,knee,solved.knee);align(knee,foot,solved.ankle);
+   alignBone(T,hip,knee,solved.knee);alignBone(T,knee,foot,solved.ankle);
    foot.quaternion.copy(foot.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(orientation)).normalize();
    foot.updateWorldMatrix(false,true);
    const end=foot.getWorldPosition(new T.Vector3());
@@ -537,6 +581,7 @@ export async function loadAvatar(T,GLTFLoader){
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
  const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
  const balanceReview=reviewParams.get('balanceReview')==='1';
+ const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
@@ -580,11 +625,11 @@ export async function loadAvatar(T,GLTFLoader){
   mixer.update(dt);
  }
  function step(time,dt,moving,run,terrain){
-  footIK?.restore();
+  handIK?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
-  footIK?.update(terrain,moving,run,dt);
+  footIK?.update(terrain,moving,run,dt);handIK?.update(run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
@@ -599,5 +644,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK};
 }
