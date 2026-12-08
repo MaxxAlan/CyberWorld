@@ -103,13 +103,13 @@ function applyFriction(a,b,n,normalImpulse){
   a.angular.omega[k]+=ta[k]*ia;b.angular.omega[k]+=tb[k]*ib;
  }
 }
-export function fragmentContact(a,b,angular=false){
+export function fragmentContact(a,b,angular=false,touch=false){
  const r=a.radius+b.radius,delta=b.p.map((x,i)=>x-a.p[i]),len=Math.hypot(...delta);
- if(len>=r)return false;
+ if(touch?len>r+1e-7:len>=r)return false;
  const n=len>1e-8?delta.map(v=>v/len):[1,0,0];
  const wa=a.invMass,wb=b.invMass,sum=wa+wb;
  if(sum<=0)return false;
- const depth=r-len;
+ const depth=Math.max(0,r-len);
  for(let k=0;k<3;k++){a.p[k]-=n[k]*depth*wa/sum;b.p[k]+=n[k]*depth*wb/sum;}
  const speed=n.reduce((s,x,k)=>s+x*(b.v[k]-a.v[k]),0);
  if(speed<0){
@@ -165,8 +165,47 @@ export function updateFragmentSleep(a,h,grounded){
  if(s.quiet<.25)return false;
  s.sleeping=true;a.v.fill(0);a.angular?.omega.fill(0);return true;
 }
+// Analytic time of impact for moving spheres at constant velocity.
+// Penetrating bodies are left to the discrete contact solver.
+export function sweptSphereTOI(a,b,dt){
+ if(!Number.isFinite(dt)||dt<=0)return null;
+ const p=diff(b.p,a.p),v=diff(b.v,a.v),r=a.radius+b.radius;
+ const c=inner(p,p)-r*r,pv=inner(p,v),vv=inner(v,v);
+ if(vv<1e-12||pv>=0||c< -1e-9)return null;
+ if(c<=0)return 0;
+ const discriminant=pv*pv-vv*c;
+ if(discriminant<=1e-12*vv*r*r)return null;
+ const time=c/(-pv+Math.sqrt(discriminant));
+ if(time<0||time>dt||pv+vv*time>=-1e-10)return null;
+ return time;
+}
+// Chronological sphere contacts with a bounded event budget.
+// Terrain is not swept; a discrete solver handles remaining overlaps.
+export function advanceSweptFragments(bodies,dt,angular=false,resting=()=>false,wake=()=>false,maxEvents=8){
+ let remaining=dt,events=0,checks=0,woken=0;
+ const move=h=>{for(const a of bodies)if(!resting(a))for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;};
+ while(remaining>1e-10&&events<maxEvents){
+  let earliest=Infinity,pair=null;
+  for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++){
+   const a=bodies[i],b=bodies[j];if(resting(a)&&resting(b))continue;
+   const r=a.radius+b.radius;
+   if(a.p.some((v,k)=>Math.abs(v-b.p[k])>r+Math.abs(a.v[k]-b.v[k])*remaining))continue;
+   checks++;
+   const hit=sweptSphereTOI(a,b,remaining);
+   if(hit!==null&&hit<earliest){earliest=hit;pair=[a,b];}
+  }
+  if(!pair)break;
+  move(earliest);remaining-=earliest;
+  if(!fragmentContact(pair[0],pair[1],angular,true))break;
+  if(wake(pair[0]))woken++;if(wake(pair[1]))woken++;
+  events++;
+ }
+ const capped=events===maxEvents&&remaining>1e-10;
+ if(remaining>0)move(remaining);
+ return {events,checks,capped,woken};
+}
 export function advanceFragments(bodies,dt,terrain,options={}){
- const sleep=options.sleep===true,angular=options.angular===true;
+ const sleep=options.sleep===true,angular=options.angular===true,ccd=options.ccd===true;
  if(angular)for(const a of bodies)a.angular??=fragmentAngularState();
  if(sleep)for(const a of bodies)a.sleepState??=fragmentSleepState();
  const resting=a=>sleep&&a.sleepState.sleeping;
@@ -175,9 +214,9 @@ export function advanceFragments(bodies,dt,terrain,options={}){
  const lod=optimized&&Array.isArray(observer)&&observer.length===3&&observer.every(Number.isFinite);
  const range=18;
  const step=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
- if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0,sleeping:bodies.filter(resting).length,integrated:0,sleepSkipped:0,woken:0};
+ if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0,sleeping:bodies.filter(resting).length,integrated:0,sleepSkipped:0,woken:0,ccdEvents:0,ccdChecks:0,ccdCapped:0,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
  const substeps=Math.ceil(step/(1/120)),h=step/substeps;
- let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0,integrated=0,sleepSkipped=0,woken=0;
+ let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0,integrated=0,sleepSkipped=0,woken=0,ccdEvents=0,ccdChecks=0,ccdCapped=0;
  for(let n=0;n<substeps;n++){
   for(const a of bodies){
    if(resting(a)){
@@ -186,8 +225,9 @@ export function advanceFragments(bodies,dt,terrain,options={}){
     if(Number.isFinite(floor)){a.p[1]=floor;continue;}
     if(wake(a))woken++;
    }
-   integrated++;a.v[1]-=9.81*h;for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;
+   integrated++;a.v[1]-=9.81*h;if(!ccd)for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;
   }
+  if(ccd){const s=advanceSweptFragments(bodies,h,angular,resting,wake);ccdEvents+=s.events;ccdChecks+=s.checks;ccdCapped+=Number(s.capped);woken+=s.woken;}
   const grounded=new Set();
   for(let pass=0;pass<3;pass++){
    baseline+=bodies.length*(bodies.length-1)/2;
@@ -213,9 +253,9 @@ export function advanceFragments(bodies,dt,terrain,options={}){
   }
   if(sleep)for(const a of bodies)updateFragmentSleep(a,h,grounded.has(a));
  }
- return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
+ return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken,ccdEvents,ccdChecks,ccdCapped,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false){
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false){
  const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
@@ -266,7 +306,7 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    for(let i=fragments.length-1;i>=0;i--){const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life)remove(i);}
    // Shrinking render meshes use matching shrinking proxies.
    const bodies=fragments.map(f=>({...f.body,radius:f.body.radius*Math.min(1,(f.profile.life-f.age)*3)}));
-   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer,sleep,angular});
+   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer,sleep,angular,ccd});
    for(const f of fragments){f.mesh.position.fromArray(f.body.p);if(angular)f.mesh.quaternion.fromArray(f.body.angular.q);else if(!sleep||!f.body.sleepState.sleeping){f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;}f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
    return;
   }

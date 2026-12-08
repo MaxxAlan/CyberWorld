@@ -751,3 +751,31 @@ test('ground friction generates spin and settled angular fragments sleep',async(
  assert.deepEqual(a.angular.omega,[0,0,0]);
  assert.ok(Math.abs(Math.hypot(...a.angular.q)-1)<1e-9);
 });
+
+test('swept spheres detect fast crossing and reject tangency, miss and separating motion',async()=>{
+ const {sweptSphereTOI}=await import('../assets/fracture.mjs');
+ const a=fragment([-1,2,0],[200,0,0],.1),b=fragment([1,2,0],[-200,0,0],.1);
+ assert.ok(Math.abs(sweptSphereTOI(a,b,.01)-.0045)<1e-10);
+ b.p[1]=2.21;assert.equal(sweptSphereTOI(a,b,.01),null);
+ b.p[1]=2.2;assert.equal(sweptSphereTOI(a,b,.01),null);
+ b.p[1]=2;a.v[0]=-200;b.v[0]=200;assert.equal(sweptSphereTOI(a,b,.01),null);
+});
+test('CCD resolves a high speed crossing missed by the discrete solver',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const make=()=>[fragment([-1,2,0],[300,0,0],.1,1,1),fragment([1,2,0],[-300,0,0],.1,1,1)];
+ const a=make(),b=make();
+ const discrete=advanceFragments(a,1/120,()=>0);
+ const swept=advanceFragments(b,1/120,()=>0,{ccd:true,optimized:true});
+ assert.equal(discrete.contacts,0);assert.ok(a[0].p[0]>a[1].p[0]);
+ assert.equal(swept.ccdEvents,1);assert.ok(b[0].p[0]<b[1].p[0]);
+ assert.ok(b[0].v[0]<0&&b[1].v[0]>0);
+ assert.ok(Math.abs(b[0].v[0]+b[1].v[0])<1e-9);
+});
+test('CCD transfers impulse to sleeping fragments and enforces event budget',async()=>{
+ const {advanceSweptFragments,fragmentSleepState}=await import('../assets/fracture.mjs');
+ const a=fragment([-1,2,0],[200,0,0],.1),b=fragment([0,2,0],[0,0,0],.1);
+ a.sleepState=fragmentSleepState();b.sleepState=fragmentSleepState();b.sleepState.sleeping=true;
+ const s=advanceSweptFragments([a,b],.01,false,p=>p.sleepState.sleeping,p=>{const was=p.sleepState.sleeping;p.sleepState.sleeping=false;return was;},1);
+ assert.equal(s.events,1);assert.equal(s.woken,1);assert.equal(s.capped,true);
+ assert.ok(b.v[0]>0&&b.p[0]>0);
+});
