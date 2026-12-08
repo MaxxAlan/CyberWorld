@@ -242,3 +242,23 @@ test('complexion variation is finite, bounded and symmetric apart from fine grai
  for(let i=0;i<m.positions.length;i+=3){const rgb=skinTone(...m.positions.slice(i,i+3));assert.ok(rgb.every(x=>Number.isFinite(x)&&x>.85&&x<1.1));}
  assert.ok(skinTone(.072,1.472,.08)[1]<skinTone(0,1.62,.08)[1]);
 });
+
+test('muscle radii compensate bounded shortening and flex without moving wrist size',async()=>{
+ const {muscleRadii}=await import('../assets/avatar.mjs');
+ const r=[.08,.05,.06,.04],neutral=muscleRadii(r,0,[1,1]);
+ assert.deepEqual(neutral,r);
+ const bent=muscleRadii(r,90,[1,1],[1,1],1);
+ assert.ok(bent[0]>r[0]&&bent[2]>r[2]);assert.equal(bent[3],r[3]);
+ const short=muscleRadii(r,180,[.001,.001],[1,1],1);
+ assert.ok(short.every((x,i)=>Number.isFinite(x)&&x<=r[i]*1.3));
+});
+test('capsule clearance distinguishes outside, contact, overlap and end caps',async()=>{
+ const {capsuleClearance}=await import('../assets/avatar.mjs');
+ const a=[0,0,0],b=[0,1,0];
+ assert.ok(Math.abs(capsuleClearance([.2,.5,0],a,b,.1)-.1)<1e-9);
+ assert.equal(capsuleClearance([.1,.5,0],a,b,.1),0);
+ assert.ok(capsuleClearance([0,.5,0],a,b,.1)<0);
+ assert.ok(capsuleClearance([0,1.2,0],a,b,.1)>0);
+ assert.ok(Math.abs(capsuleClearance([.15,.5,0],a,b,.1,.2))<1e-9);
+ assert.ok(Number.isFinite(capsuleClearance([0,0,0],a,a,.1)));
+});

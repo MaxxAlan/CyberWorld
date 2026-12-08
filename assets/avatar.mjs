@@ -5,10 +5,28 @@ const vmul=(a,s)=>a.map(x=>x*s),vlen=a=>Math.hypot(...a);
 const unit=a=>{const l=vlen(a);return l>1e-8?vmul(a,1/l):null;};
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const lerp=(a,b,f)=>vadd(vmul(a,1-f),vmul(b,f));
-export function limbSleeve(points,radii,n=16){
+// Approximate muscle bulge and length compensation, bounded to avoid extreme
+// inflation. This is a procedural QA surface, not a biomechanical solver.
+export function muscleRadii(radii,angle,lengths,rest=lengths,effort=0){
+ const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
+ const flex=Math.sin(clamp(angle,0,180)*Math.PI/360)**2;
+ const e=clamp(Number.isFinite(effort)?effort:0,0,1);
+ const scale=i=>clamp(Math.sqrt(rest[i]/Math.max(lengths[i],.0001)),.90,1.12);
+ return [radii[0]*scale(0)*(1+.10*flex+.04*e),radii[1]*(1+.04*flex),
+  radii[2]*scale(1)*(1+.07*flex+.03*e),radii[3]];
+}
+export function capsuleClearance(point,a,b,ra,rb=ra){
+ const d=vsub(b,a),length2=d.reduce((s,x)=>s+x*x,0);
+ const u=length2>1e-12?Math.max(0,Math.min(1,vsub(point,a).reduce((s,x,i)=>s+x*d[i],0)/length2)):0;
+ return vlen(vsub(point,lerp(a,b,u)))-(ra+(rb-ra)*u);
+}
+export function limbSleeve(points,radii,n=16,rest=null,effort=0){
  const [a,b,c]=points;
  const d1=unit(vsub(b,a)),d2=unit(vsub(c,b));
  if(!d1||!d2)return null;
+ const angle=Math.acos(Math.max(-1,Math.min(1,d1.reduce((s,x,i)=>s+x*d2[i],0))))*180/Math.PI;
+ const lengths=[vlen(vsub(b,a)),vlen(vsub(c,b))];
+ radii=muscleRadii(radii,angle,lengths,rest??lengths,effort);
  const middle=unit(vadd(d1,d2))??d1;
  // A shared plane normal avoids twisting rings as the joint flexes.
  const normal=unit(cross(d1,d2))??unit(cross(d1,Math.abs(d1[1])<.9?[0,1,0]:[1,0,0]));
@@ -28,8 +46,7 @@ export function limbSleeve(points,radii,n=16){
  }
  const first=positions.length/3;positions.push(...a,...c);
  for(let j=0;j<n;j++){const k=(j+1)%n,last=(rings.length-1)*n;indices.push(first,k,j,first+1,last+j,last+k);}
- const angle=Math.acos(Math.max(-1,Math.min(1,d1.reduce((s,x,i)=>s+x*d2[i],0))))*180/Math.PI;
- return {positions,indices,angle,lengths:[vlen(vsub(b,a)),vlen(vsub(c,b))]};
+ return {positions,indices,angle,lengths,radii};
 }
 // Torso surface follows the animated pelvis, rib cage and shoulder frame.
 export function torsoBlockout(hips,chest,neck,left,right,n=32){
@@ -68,7 +85,7 @@ export function handDigits(side,grip=0){
  ].map(([y,len,r])=>({radius:r,points:[[0,y,0],[sign*len*.43,y,-curl*.008],[sign*len*(.76-.20*curl),y,-curl*len*.39],[sign*len*(1-.54*curl),y,-curl*len*.60]]}))
  .concat([{radius:.012,points:[[0,-.034,0],[sign*.019,-.049,-.009],[sign*(.044-.013*curl),-.052+.019*curl,-.018-.023*curl]]}]);
 }
-function makeBodyReview(T,root,model){
+function makeBodyReview(T,root,model,mounts,armorReview=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -107,7 +124,22 @@ function makeBodyReview(T,root,model){
  }
  root.add(group);
  const vec=new T.Vector3(),stats={};
- function update(run={}){
+ const samples=[];
+ if(armorReview){
+  for(const [key,gear] of mounts){
+   const hit=/^(UpperArm|LowerArm|LowerLeg|Palm)\.?([LR])$/.exec(key);if(!hit)continue;
+   const own=(hit[1]==='LowerLeg'?'leg':'arm')+hit[2];
+   gear.traverse(o=>{if(!o.isMesh||o.isSkinnedMesh||!o.geometry?.attributes.position)return;
+    const p=o.geometry.attributes.position,step=Math.max(1,Math.ceil(p.count/96));
+    const points=[];for(let i=0;i<p.count;i+=step)points.push(new T.Vector3().fromBufferAttribute(p,i));
+    samples.push({key,own,mesh:o,points});
+   });
+  }
+  // Collision review keeps armor and overlays the QA body in wireframe.
+  cloth.wireframe=true;cloth.transparent=true;cloth.opacity=.50;cloth.depthWrite=false;
+ }
+ let elapsed=.2;
+ function update(run={},dt=0){
   root.updateMatrixWorld(true);
   const trunk=torsoBlockout(...trunkBones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray()));
   torso.visible=Boolean(trunk);
@@ -116,12 +148,36 @@ function makeBodyReview(T,root,model){
    const p=new T.Vector3(...digits[d].points[j]),q=new T.Vector3(...digits[d].points[j+1]),delta=q.clone().sub(p),o=pieces[d][j];
    o.position.copy(p).add(q).multiplyScalar(.5);o.quaternion.setFromUnitVectors(axis,delta.clone().normalize());o.scale.set(digits[d].radius/.01,delta.length()/1.02,digits[d].radius/.01);
   }}
-  for(const {name,bones,radii,mesh} of chains){
-   const points=bones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray()),data=limbSleeve(points,radii);
+  const proxies=[];
+  for(const chain of chains){
+   const {name,bones,radii,mesh}=chain;
+   const points=bones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray());
+   const lengths=[vlen(vsub(points[1],points[0])),vlen(vsub(points[2],points[1]))];
+   if(!chain.rest&&lengths.every(x=>x>.0001))chain.rest=lengths;
+   const effort=run.attack>0||run.dodge>0?1:run.guard>0?.7:0;
+   const data=limbSleeve(points,radii,16,chain.rest,effort);
    if(!data){mesh.visible=false;stats[name]={valid:false};continue;}
    mesh.visible=true;
    writeMesh(mesh,data);
-   stats[name]={valid:true,angle:data.angle,lengths:data.lengths};
+   stats[name]={valid:true,angle:data.angle,lengths:data.lengths,radii:data.radii};
+   proxies.push({name,points,radii:data.radii});
+  }
+  // A sampled cross-limb check only: own mount contact and torso are
+  // intentionally excluded. A hit is a review candidate, not exact collision.
+  elapsed+=Math.max(0,dt);
+  if(armorReview&&elapsed>=.2){
+   elapsed=0;let checked=0,penetrating=0,maxDepth=0;const pairs=new Set();
+   root.updateMatrixWorld(true);
+   for(const {key,own,mesh,points} of samples)for(const p of points){
+    const world=root.worldToLocal(mesh.localToWorld(vec.copy(p))).toArray();checked++;
+    for(const other of proxies){
+     if(own===other.name)continue;
+     const [a,b,c]=other.points,[r0,r1,r2,r3]=other.radii;
+     const clearance=Math.min(capsuleClearance(world,a,b,r0,r1),capsuleClearance(world,b,c,r2,r3));
+     if(clearance<-.008){penetrating++;maxDepth=Math.max(maxDepth,-clearance);pairs.add(key+' / '+other.name);}
+    }
+   }
+   stats.armor={sampledVertices:checked,penetratingPairs:penetrating,maxDepth,candidates:[...pairs]};
   }
  }
  function writeMesh(mesh,data){
@@ -375,8 +431,9 @@ export async function loadAvatar(T,GLTFLoader){
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
- const bodyReview=new URLSearchParams(globalThis.location?.search??'').get('bodyReview')==='1'?makeBodyReview(T,root,model):null;
- if(bodyReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
+ const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
+ if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);
  let s=51731;const rand=()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);
@@ -421,7 +478,7 @@ export async function loadAvatar(T,GLTFLoader){
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
   weapon.visible=run.blade;
-  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run);
+  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++){
    a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
