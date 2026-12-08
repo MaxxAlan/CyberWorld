@@ -35,9 +35,11 @@ try{
   const dynamic=process.env.WORLD_DYNAMIC_ECONOMY==='1';
   if(dynamic&&!economy)throw new Error('Dynamic economy requires NPC economy');
   const family=process.env.WORLD_NPC_FAMILY==='1';
+  const multigen=process.env.WORLD_NPC_MULTIGEN==='1';
+  if(multigen&&!family)throw new Error('Multigeneration requires family');
   if(family&&!life)throw new Error('Family requires NPC life cycle');
-  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life})):socialSimulation;
-  const simulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard})):economicSimulation;
+  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen})):socialSimulation;
+  const simulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard,multigen})):economicSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
