@@ -919,3 +919,32 @@ JavaScript assertion harness against committed source and mock SQL.
 Native Node CI, real PostgreSQL migrations, full-world load and browser
 gameplay are not yet verified. Shard zero remains unchanged. No disease,
 combat injury, death, water market or offline catch-up is implemented.
+
+### NPC ageing, illness, death and estate settlement (V1.19)
+
+Apply `server/schema/world-life.sql` after the survival migration.
+Enable WORLD_NPC_LIFE=1 with WORLD_NPC_SURVIVAL=1,
+WORLD_NPC_ECONOMY=1 and WORLD_DYNAMIC_ECONOMY=1. Generated NPCs start
+with deterministic adult ages (18–60 years); ageing advances once per
+observed economic hour. A deterministic abstract illness model is
+affected by deprivation and rest. Severe illness damages health;
+zero health after survival settlement or reaching age 100 records
+death. The original identity and graph history remain allocated.
+Retired NPCs are excluded from scheduling, decisions, movement,
+contact and market settlement, including when the life flag is off.
+Profile replacement cannot erase or set the reserved lifeStatus marker.
+
+A preexisting explicit heir relation can transfer bounded inventory
+and coins to a living same-shard participant. Untransferred assets
+remain in the retired estate. Death, inheritance, status and the
+hourly market report commit in one transaction. No automatic family
+creation, birth, replacement identity, disease transmission, physical
+corpse, player quest/social-service death checks or all-world population
+maintenance is implemented. Historical shard reads still include retired
+identities; the client is not yet synchronized. The 24-million address
+limit remains unchanged.
+
+Seven V1.19 contracts and 57 related regression contracts passed in
+a JavaScript assertion harness against committed source with mock SQL.
+Native Node CI, real PostgreSQL migration/concurrency acceptance and
+public gameplay are not yet verified.
