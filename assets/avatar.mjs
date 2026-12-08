@@ -551,6 +551,66 @@ export function capePoint(u,v,time,drive){
  const flutter=(Math.sin(u*8+v*3-time*4.2)*(.023+.06*v)+drive*.14)*v;
  return [u*(.285+.18*v),1.284-.83*v+.08*u*u*v,-.21-.20*v+flutter];
 }
+// Local-space position-based cloth prototype. Fixed time steps and a bounded
+// constraint budget keep slow frames from injecting unbounded energy.
+export function createCapeCloth(cols=17,rows=21){
+ const rest=[],points=[],prior=[],edges=[];
+ const fixed=i=>i<cols;
+ for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+  const u=i/(cols-1)*2-1,v=j/(rows-1);
+  const p=[u*(.285+.18*v),1.284-.83*v+.08*u*u*v,-.21-.20*v];
+  rest.push(p);points.push([...p]);prior.push([...p]);
+ }
+ const add=(i,j,stiffness)=>edges.push([i,j,vlen(vsub(rest[i],rest[j])),stiffness]);
+ for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+  const k=j*cols+i;
+  if(i+1<cols)add(k,k+1,1);
+  if(j+1<rows)add(k,k+cols,1);
+  if(i+1<cols&&j+1<rows){add(k,k+cols+1,.65);add(k+1,k+cols,.65);}
+  if(i+2<cols)add(k,k+2,.18);
+  if(j+2<rows)add(k,k+cols*2,.18);
+ }
+ let accumulator=0,simTime=0,steps=0;
+ const h=1/120;
+ function reset(){for(let i=0;i<points.length;i++){points[i].splice(0,3,...rest[i]);prior[i].splice(0,3,...rest[i]);}accumulator=0;simTime=0;steps=0;}
+ function substep(drive,acceleration){
+  simTime+=h;steps++;
+  for(let i=cols;i<points.length;i++){
+   const p=points[i],old=prior[i],v=Math.floor(i/cols)/(rows-1);
+   const wind=-drive*5.5+Math.sin(simTime*4.2+i*.12)*1.3*v;
+   for(let k=0;k<3;k++){
+    const x=p[k],force=k===0?-acceleration[0]*.7:k===1?-9.81:wind-acceleration[2]*.7;
+    p[k]+= (p[k]-old[k])*.975+force*h*h;old[k]=x;
+   }
+  }
+  for(let pass=0;pass<5;pass++){
+   for(const [i,j,len,stiff] of edges){
+    const a=points[i],b=points[j],dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],d=Math.hypot(dx,dy,dz);
+    const wa=fixed(i)?0:1,wb=fixed(j)?0:1;
+    if(d<1e-8||wa+wb===0)continue;
+    const s=(d-len)/d*stiff/(wa+wb);
+    a[0]+=dx*s*wa;a[1]+=dy*s*wa;a[2]+=dz*s*wa;
+    b[0]-=dx*s*wb;b[1]-=dy*s*wb;b[2]-=dz*s*wb;
+   }
+   // Approximate back clearance, not animated mesh/body collision.
+   for(let i=cols;i<points.length;i++)points[i][2]=Math.min(-.17,points[i][2]);
+  }
+ }
+ function advance(dt,drive=0,acceleration=[0,0,0]){
+  const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,Number.isFinite(x)?x:0));
+  accumulator+=clamp(dt,0,.05);
+  const accel=acceleration.map(x=>clamp(x,-20,20));
+  let n=0;while(accumulator+1e-10>=h&&n<6){substep(clamp(drive,0,1),accel);accumulator-=h;n++;}
+  if(n===6)accumulator=Math.max(0,Math.min(h,accumulator));
+  return n;
+ }
+ function stats(){
+  let stretch=0;
+  for(const [i,j,len,stiff] of edges)if(stiff===1)stretch=Math.max(stretch,vlen(vsub(points[i],points[j]))/len);
+  return {vertices:points.length,constraints:edges.length,steps,maxStretch:stretch};
+ }
+ return {points,rest,advance,reset,stats};
+}
 function smoothFabric(T,geo){
  const p=geo.attributes.position,n=geo.attributes.normal,table=new Map(),keys=[];
  if(!n)return;
@@ -661,6 +721,9 @@ export async function loadAvatar(T,GLTFLoader){
  model.getObjectByName('Torso').attach(carrier);carrier.add(cloak,trim);
  const a=cloak.geometry.attributes.position, b=trim.geometry.attributes.position;
  a.setUsage(T.DynamicDrawUsage);b.setUsage(T.DynamicDrawUsage);
+ const clothReview=reviewParams.get('clothReview')==='1'?createCapeCloth():null;
+ let previousRoot=null,previousVelocity=null;
+ function resetCloth(){clothReview?.reset();previousRoot=previousVelocity=null;}
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
  let current=null,drive=0,lastAttack=0,lastDodge=0;
  function anim(motion,dt,restart,speed){
@@ -686,16 +749,21 @@ export async function loadAvatar(T,GLTFLoader){
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
-  for(let j=0;j<=20;j++)for(let i=0;i<=16;i++){
-   a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
-  }
-  // Trim samples the same deformed fabric rows, with a small depth offset.
-  for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){
-   const [x,y,z]=capePoint((i/16-.5)*2,.9+j*.05,time,drive);
-   b.setXYZ(j*17+i,x,y,z-.003);
+  if(clothReview){
+   const pos=root.position.clone(),delta=previousRoot?pos.clone().sub(previousRoot):new T.Vector3();
+   if(delta.length()>1.5)resetCloth();
+   const velocity=previousRoot&&dt>0?delta.divideScalar(dt):new T.Vector3();
+   const acceleration=previousVelocity&&dt>0?velocity.clone().sub(previousVelocity).divideScalar(dt):new T.Vector3();
+   acceleration.applyQuaternion(root.quaternion.clone().invert());
+   clothReview.advance(dt,drive,acceleration.toArray());previousRoot=pos;previousVelocity=velocity;
+   for(let i=0;i<clothReview.points.length;i++)a.setXYZ(i,...clothReview.points[i]);
+   for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){const [x,y,z]=clothReview.points[(18+j)*17+i];b.setXYZ(j*17+i,x,y,z-.003);}
+  }else{
+   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++)a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
+   for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){const [x,y,z]=capePoint((i/16-.5)*2,.9+j*.05,time,drive);b.setXYZ(j*17+i,x,y,z-.003);}
   }
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth};
 }

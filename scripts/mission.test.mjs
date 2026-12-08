@@ -428,3 +428,25 @@ test('weapon contact deduplicates each target during a strike and resets on next
  c.step(p,0,()=>0);assert.equal(c.step(p,.25,()=>0).length,1);
  assert.equal(c.stats().total,3);
 });
+
+test('cape cloth anchors shoulders and remains bounded during prolonged wind and acceleration',async()=>{
+ const {createCapeCloth}=await import('../assets/avatar.mjs');
+ const c=createCapeCloth();
+ assert.equal(c.points.length,357);
+ for(let i=0;i<240;i++)c.advance(1/60,i%2,[Math.sin(i)*20,0,Math.cos(i)*20]);
+ assert.equal(c.stats().steps,480);
+ assert.ok(c.points.every(p=>p.every(Number.isFinite)));
+ assert.deepEqual(c.points.slice(0,17),c.rest.slice(0,17));
+ assert.ok(c.stats().maxStretch<1.2);
+ assert.ok(c.points.slice(17).every(p=>p[2]<=-.17));
+ c.reset();assert.deepEqual(c.points,c.rest);assert.equal(c.stats().steps,0);
+});
+test('cape cloth fixed-step simulation gives the same result across frame subdivisions',async()=>{
+ const {createCapeCloth}=await import('../assets/avatar.mjs');
+ const a=createCapeCloth(5,6),b=createCapeCloth(5,6);
+ for(let i=0;i<60;i++)a.advance(1/60,.7,[2,0,-3]);
+ for(let i=0;i<120;i++)b.advance(1/120,.7,[2,0,-3]);
+ assert.deepEqual(a.points,b.points);
+ assert.equal(a.advance(10,1,[100,0,100]),6);
+ assert.ok(a.points.every(p=>p.every(Number.isFinite)));
+});
