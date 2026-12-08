@@ -1,3 +1,4 @@
+import {planEducation,persistEducation} from './world-education.mjs';
 import {settleHealthcare} from './world-healthcare.mjs';
 import {readEnvironment} from './world-environment.mjs';
 import {prepareInfrastructure} from './world-infrastructure.mjs';
@@ -57,7 +58,8 @@ export function stepEconomy(input){
      after.goods!==before.goods+producedGoods)throw Error('ECONOMY_CONSERVATION');
   return {rows,trades,ledger:{before,after,producedFood,producedGoods,consumedFood}};
 }
-export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,multigen=false,infrastructure=false,environment=false,healthcare=false}={}){
+export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,multigen=false,infrastructure=false,environment=false,healthcare=false,education=false}={}){
+  if(education&&!healthcare)throw new TypeError('Education requires healthcare');
   if(healthcare&&!environment)throw new TypeError('Healthcare requires environment');
   if(environment&&!infrastructure)throw new TypeError('Environment requires active infrastructure');
   if(infrastructure&&!multigen)throw new TypeError('Infrastructure requires multigeneration');
@@ -76,9 +78,10 @@ export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,m
         WHERE world_economy_tick.last_hour<EXCLUDED.last_hour`,[shard,hour]);
       if(!tick.rowCount){await db.query('COMMIT');return {shard,hour,updated:0,trades:0};}
       const {rows}=await db.query(`SELECT e.entity_id AS npc_id,e.profile->>'occupation' AS occupation,s.action${healthcare?", e.profile->>'district' AS district":""},
-        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger${dynamic?', COALESCE(a.material,2) AS material':''}${survival?', COALESCE(a.health,100) AS health, COALESCE(a.energy,100) AS energy, COALESCE(a.thirst,0) AS thirst, COALESCE(a.water,4) AS water':''}${life?", COALESCE(a.age_hours,0) AS age_hours, (e.profile ? 'bornHour') AS born, COALESCE(a.illness,0) AS illness, (SELECT r.to_id FROM world_relation r JOIN world_entity h ON h.entity_id=r.to_id WHERE r.from_id=e.entity_id AND r.predicate='heir' AND h.kind='npc' AND h.shard=e.shard ORDER BY r.to_id LIMIT 1) AS heir_id":""}${multigen?", ARRAY(SELECT r.to_id FROM world_relation r WHERE r.from_id=e.entity_id AND r.predicate='child-of' ORDER BY r.to_id LIMIT 2) AS parent_ids":""}
+        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger${dynamic?', COALESCE(a.material,2) AS material':''}${survival?', COALESCE(a.health,100) AS health, COALESCE(a.energy,100) AS energy, COALESCE(a.thirst,0) AS thirst, COALESCE(a.water,4) AS water':''}${life?", COALESCE(a.age_hours,0) AS age_hours, (e.profile ? 'bornHour') AS born, COALESCE(a.illness,0) AS illness, (SELECT r.to_id FROM world_relation r JOIN world_entity h ON h.entity_id=r.to_id WHERE r.from_id=e.entity_id AND r.predicate='heir' AND h.kind='npc' AND h.shard=e.shard ORDER BY r.to_id LIMIT 1) AS heir_id":""}${education?", COALESCE(k.literacy,0) AS literacy, CASE WHEN k.profession=e.profile->>'occupation' THEN k.experience ELSE 0 END AS experience":""}${multigen?", ARRAY(SELECT r.to_id FROM world_relation r WHERE r.from_id=e.entity_id AND r.predicate='child-of' ORDER BY r.to_id LIMIT 2) AS parent_ids":""}
         FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
         LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id
+        ${education?'LEFT JOIN world_npc_skill k ON k.npc_id=e.entity_id':''}
         WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead'
         AND s.world_minute=$2 AND (a.last_hour IS NULL OR a.last_hour<$3)
         ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute,hour]);
@@ -86,7 +89,9 @@ export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,m
       const infra=infrastructure?await prepareInfrastructure(db,shard,hour,rows):null;
       const prepared=infra?infra.rows:rows;
       const care=multigen?provisionChildren(prepared):null;
-      const next=dynamic?stepDynamicEconomy(care?care.rows:prepared,hour,{allocation:infra?.allocation,effects:climate?.effects}):stepEconomy(prepared);
+      const students=education?planEducation(care?care.rows:prepared,hour,infra.allocation.capacity.school):null;
+      const next=dynamic?stepDynamicEconomy(students?students.rows:care?care.rows:prepared,hour,{allocation:infra?.allocation,effects:climate?.effects,education:students?{bonus:students.bonus,teachers:new Set(students.report.teachers)}:null}):stepEconomy(prepared);
+      if(students)next.ledger.education=students.report;
       if(climate)next.ledger.environment=climate;
       if(infra)next.ledger.infrastructure=infra.report;
       if(care)next.ledger.care=care.transfers;
@@ -114,6 +119,7 @@ export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,m
         const retired=await db.query("UPDATE world_entity SET profile=jsonb_set(profile,'{lifeStatus}',to_jsonb('dead'::text)),revision=revision+1 WHERE entity_id=ANY($1::text[]) AND COALESCE(profile->>'lifeStatus','alive')<>'dead'",[ids]);
         if(retired.rowCount!==ids.length)throw Error('LIFE_WRITE_CONFLICT');
       }
+      if(education)await persistEducation(db,next.rows,hour);
       if(dynamic)await db.query('INSERT INTO world_market_hour(shard,world_hour,report) VALUES($1,$2,$3::jsonb)',
         [shard,hour,JSON.stringify({prices:next.prices,ledger:next.ledger,trades:next.trades})]);
       await db.query('COMMIT');
