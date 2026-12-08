@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -476,4 +476,23 @@ test('256 soft bodies remain stable with rigid sphere contacts',async()=>{
  const f=makeGPUSoftBody(256,.65,true),m=softBodyGPUMetrics(f,softBodyGPUReference(f,120));
  assert.ok(m.finite&&m.inverted===0&&m.maxVolumeError<.05&&m.maxTetError<.1&&m.maxSphereOverlap<.001&&m.maxGroundPenetration<1e-5);
  assert.equal((await probeSoftBodyGPU({gpu:null,impact:true})).backend,'cpu');
+});
+
+test('breakable bonds accumulate damage only above yield and never heal',()=>{
+ const p=DESTRUCTION_MATERIALS.wood;
+ assert.equal(bondDamage(0,.01,p),0);
+ const d=bondDamage(0,.10,p);assert.ok(d>0&&d<1);
+ assert.equal(bondDamage(d,0,p),d);assert.equal(bondDamage(1,0,p),1);
+ assert.equal(bondDamage(0,.2,p),1);
+ assert.ok(bondDamage(0,.1,DESTRUCTION_MATERIALS.stone)>bondDamage(0,.1,DESTRUCTION_MATERIALS.metal));
+});
+test('mild strain leaves all breakable bodies connected',()=>{
+ const f=makeBreakableFixture(48,.01),m=destructionMetrics(f,destructionReference(f,120));
+ assert.equal(m.broken,0);assert.equal(m.splitBodies,0);assert.ok(m.finite&&m.maxGroundPenetration<1e-5);
+});
+test('strong tensile load disconnects both faces without healing',async()=>{
+ const f=makeBreakableFixture(48,.65),first=destructionReference(f,1),last=destructionReference({...f,state:first.state,damage:first.damage},119),m=destructionMetrics(f,last);
+ assert.equal(m.broken,48*16);assert.equal(m.splitBodies,48);assert.equal(m.maxComponents,2);
+ assert.ok(last.damage.every((v,i)=>v>=first.damage[i])&&m.finite&&m.maxGroundPenetration<1e-5);
+ assert.equal((await probeDestructionGPU({gpu:null})).backend,'cpu');
 });

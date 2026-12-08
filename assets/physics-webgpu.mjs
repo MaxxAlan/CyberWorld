@@ -2116,3 +2116,166 @@ export const SOFTBODY_IMPACT_WGSL=SOFTBODY_GPU_WGSL
  .replace('  nodes[base+i]=Node',`
   let vn=dot(p[i]-old[i],normals[i]);if(vn<0.0){old[i]+=normals[i]*vn;}
   nodes[base+i]=Node`);
+
+// Breakable particle bonds. Damage is driven by tensile strain, not a
+// calibrated stress tensor. Broken bonds never re-enter the solver.
+// Components are diagnosed after readback; no mesh cutting is claimed.
+export const DESTRUCTION_MATERIALS=Object.freeze({
+ straw:Object.freeze({yield:.06,fracture:.22,rate:12,stiff:.45}),
+ wood:Object.freeze({yield:.035,fracture:.16,rate:9,stiff:.7}),
+ stone:Object.freeze({yield:.015,fracture:.075,rate:18,stiff:.95}),
+ metal:Object.freeze({yield:.10,fracture:.32,rate:6,stiff:.85})
+});
+export function makeBreakableFixture(count=48,load=.30,kind='wood'){
+ if(!Number.isInteger(count)||count<1||count>2048||!Number.isFinite(load)||load<0||load>1||!Object.hasOwn(DESTRUCTION_MATERIALS,kind))throw Error('invalid destruction fixture');
+ const profile=DESTRUCTION_MATERIALS[kind],state=new Float32Array(count*8*8),bonds=[];
+ const rest=Array.from({length:8},(_,i)=>[(i&1)*.6,((i>>1)&1)*.6,((i>>2)&1)*.6]);
+ // Two four-node faces, tied across a single breakable interface.
+ for(let a=0;a<8;a++)for(let b=a+1;b<8;b++){
+  const across=(a&1)!==(b&1);
+  bonds.push({a,b,len:Math.fround(Math.hypot(...softSub(rest[a],rest[b]))),across});
+ }
+ for(let body=0;body<count;body++)for(let i=0;i<8;i++){
+  const p=rest[i].map((x,k)=>x+(k===0?(body%32)*2+(i&1)*load*.6:k===1?1:Math.floor(body/32)*2));
+  state.set([...p,.025,...p,0],(body*8+i)*8);
+ }
+ return {count,state,bonds,kind,profile,load,damage:new Float32Array(count*bonds.length)};
+}
+export function bondDamage(previous,strain,profile,dt=GPU_DT){
+ if(previous>=1)return 1;
+ if(strain>=profile.fracture)return 1;
+ return Math.min(1,previous+Math.max(0,strain-profile.yield)*profile.rate*dt);
+}
+export function destructionReference(fixture,steps=120){
+ if(!Number.isInteger(steps)||steps<1||steps>240)throw Error('invalid destruction steps');
+ const out=fixture.state.slice(),damage=fixture.damage.slice(),f=Math.fround,nb=fixture.bonds.length,profile=fixture.profile;
+ for(let step=0;step<steps;step++)for(let body=0;body<fixture.count;body++){
+  const base=body*64,p=[],old=[],touch=new Uint8Array(8);
+  for(let i=0;i<8;i++){
+   const o=base+i*8,v=Array.from(out.subarray(o,o+3));old.push(v);
+   p.push(v.map((x,k)=>f(x+(x-out[o+4+k])*.985+(k===1?-9.81/14400:0))));
+  }
+  // Assess the unprojected tensile load once per substep, not per iteration.
+  for(let j=0;j<nb;j++){
+   const e=fixture.bonds[j],i=body*nb+j;
+   if(e.across)damage[i]=f(bondDamage(damage[i],Math.max(0,Math.hypot(...softSub(p[e.b],p[e.a]))/e.len-1),profile));
+  }
+  for(let pass=0;pass<8;pass++){
+   for(let j=0;j<nb;j++){
+    const e=fixture.bonds[j],d=damage[body*nb+j];if(d>=1)continue;
+    const a=p[e.a],b=p[e.b],delta=softSub(b,a),len=Math.hypot(...delta);if(len<1e-8)continue;
+    const scale=(len-e.len)*profile.stiff*(1-d)/(2*len);
+    for(let k=0;k<3;k++){a[k]=f(a[k]+delta[k]*scale);b[k]=f(b[k]-delta[k]*scale);}
+   }
+   for(let i=0;i<8;i++){const v=p[i],floor=gpuTerrainHeight(v[0],v[2])+out[base+i*8+3];if(v[1]<floor){v[1]=f(floor);touch[i]=1;}}
+  }
+  for(let i=0;i<8;i++){
+   const o=base+i*8;if(touch[i]){old[i][1]=p[i][1];for(const k of [0,2])old[i][k]+=(p[i][k]-old[i][k])*.35;}
+   out.set(p[i],o);out.set(old[i],o+4);
+  }
+ }
+ return {state:out,damage};
+}
+export function destructionMetrics(fixture,result){
+ let broken=0,splitBodies=0,maxComponents=0,maxGroundPenetration=0,maxDamage=0,maxIntactStrain=0;
+ const nb=fixture.bonds.length;
+ for(let body=0;body<fixture.count;body++){
+  const parents=Array.from({length:8},(_,i)=>i),root=i=>{while(parents[i]!==i)i=parents[i];return i;};
+  for(let j=0;j<nb;j++){
+   const e=fixture.bonds[j],d=result.damage[body*nb+j];maxDamage=Math.max(maxDamage,d);
+   if(d>=1){broken++;continue;}parents[root(e.a)]=root(e.b);
+   const a=(body*8+e.a)*8,b=(body*8+e.b)*8;
+   maxIntactStrain=Math.max(maxIntactStrain,Math.abs(Math.hypot(...[0,1,2].map(k=>result.state[a+k]-result.state[b+k]))/e.len-1));
+  }
+  const components=new Set(parents.map((_,i)=>root(i))).size;
+  if(components>1)splitBodies++;maxComponents=Math.max(maxComponents,components);
+  for(let i=0;i<8;i++){const o=(body*8+i)*8;maxGroundPenetration=Math.max(maxGroundPenetration,gpuTerrainHeight(result.state[o],result.state[o+2])+result.state[o+3]-result.state[o+1]);}
+ }
+ return {finite:result.state.every(Number.isFinite)&&result.damage.every(x=>Number.isFinite(x)&&x>=0&&x<=1),broken,splitBodies,maxComponents,maxGroundPenetration,maxDamage,maxIntactStrain};
+}
+export const DESTRUCTION_GPU_WGSL=`
+struct Node { p:vec4<f32>, prior:vec4<f32> }
+struct Bond { a:u32,b:u32,len:f32,across:u32 }
+@group(0) @binding(0) var<storage,read_write> nodes:array<Node>;
+@group(0) @binding(1) var<storage,read> bonds:array<Bond>;
+@group(0) @binding(2) var<storage,read_write> damage:array<f32>;
+@group(0) @binding(3) var<uniform> material:vec4<f32>;
+fn height(x:f32,z:f32)->f32{return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;}
+@compute @workgroup_size(64)
+fn advance(@builtin(global_invocation_id) id:vec3<u32>){
+ let base=id.x*8u;if(base>=arrayLength(&nodes)){return;}
+ let nb=arrayLength(&bonds);let db=id.x*nb;
+ var p:array<vec3<f32>,8>;var old:array<vec3<f32>,8>;var radius:array<f32,8>;var touch:array<bool,8>;
+ for(var i=0u;i<8u;i++){
+  let j=nodes[base+i];old[i]=j.p.xyz;radius[i]=j.p.w;touch[i]=false;
+  p[i]=j.p.xyz+(j.p.xyz-j.prior.xyz)*0.985+vec3<f32>(0.0,-9.81/14400.0,0.0);
+ }
+ for(var j=0u;j<nb;j++){
+  let e=bonds[j];
+  if(e.across==0u||damage[db+j]>=1.0){continue;}
+  let strain=max(0.0,length(p[e.b]-p[e.a])/e.len-1.0);
+  if(strain>=material.y){damage[db+j]=1.0;}
+  else{damage[db+j]=min(1.0,damage[db+j]+max(0.0,strain-material.x)*material.z/120.0);}
+ }
+ for(var pass=0u;pass<8u;pass++){
+  for(var j=0u;j<nb;j++){
+   let e=bonds[j];let h=damage[db+j];if(h>=1.0){continue;}
+   let d=p[e.b]-p[e.a];let len=length(d);
+   if(len>1e-8){let delta=d*((len-e.len)*material.w*(1.0-h)/(2.0*len));p[e.a]+=delta;p[e.b]-=delta;}
+  }
+  for(var i=0u;i<8u;i++){let floorY=height(p[i].x,p[i].z)+radius[i];if(p[i].y<floorY){p[i].y=floorY;touch[i]=true;}}
+ }
+ for(var i=0u;i<8u;i++){
+  if(touch[i]){old[i].y=p[i].y;old[i].x+=(p[i].x-old[i].x)*0.35;old[i].z+=(p[i].z-old[i].z)*0.35;}
+  nodes[base+i]=Node(vec4<f32>(p[i],radius[i]),vec4<f32>(old[i],0.0));
+ }
+}
+`;
+export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'breakable bonds, strain damage and independent particle fragments; no runtime mesh cutting or inter-fragment contact',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:DESTRUCTION_GPU_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
+  for(const count of counts)for(const load of [.01,.65]){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const f=makeBreakableFixture(count,load),expected=destructionReference(f,steps),size=f.state.byteLength,ds=f.damage.byteLength,buffers=[];
+   if(Math.max(size,ds)>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),damage=alloc(ds,U.STORAGE|U.COPY_DST|U.COPY_SRC),read=alloc(size+ds,U.COPY_DST|U.MAP_READ),data=new ArrayBuffer(f.bonds.length*16),v=new DataView(data);
+    f.bonds.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setUint32(o+12,Number(e.across),true);});
+    const bonds=alloc(data.byteLength,U.STORAGE|U.COPY_DST),material=alloc(16,U.UNIFORM|U.COPY_DST);
+    device.queue.writeBuffer(bonds,0,data);device.queue.writeBuffer(material,0,new Float32Array([f.profile.yield,f.profile.fracture,f.profile.rate,f.profile.stiff]));
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[state,bonds,damage,material].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const dispatch=async()=>{
+     device.queue.writeBuffer(state,0,f.state);device.queue.writeBuffer(damage,0,f.damage);const encoder=device.createCommandEncoder();
+     for(let i=0;i<steps;i++){const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(count/64));p.end();}
+     encoder.copyBufferToBuffer(state,0,read,0,size);encoder.copyBufferToBuffer(damage,0,read,size,ds);device.queue.submit([encoder.finish()]);
+     await read.mapAsync(M.READ);try{const a=new Float32Array(read.getMappedRange());return {state:a.slice(0,size/4),damage:a.slice(size/4)};}finally{read.unmap();}
+    };
+    let cpu=0,gpuTime=0,metrics=null,parity={pass:true,maxError:0,damageError:0};
+    const n=Math.max(1,Math.min(5,Math.floor(samples)||1));
+    const em=destructionMetrics(f,expected);
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();destructionReference(f,steps);cpu+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareGPUResult(actual.state,expected.state,.025),dc=compareGPUResult(actual.damage,expected.damage,.001);
+     metrics=destructionMetrics(f,actual);
+     parity={pass:parity.pass&&cmp.pass&&dc.pass&&metrics.finite&&metrics.broken===em.broken&&metrics.splitBodies===em.splitBodies&&metrics.maxGroundPenetration<1e-5,maxError:Math.max(parity.maxError,cmp.maxError),damageError:Math.max(parity.damageError,dc.maxError)};
+    }
+    report.rows.push({count,load,bonds:count*f.bonds.length,steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}
