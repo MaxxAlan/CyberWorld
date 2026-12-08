@@ -1,3 +1,31 @@
+// PBR tuning for each material in the original wardrobe export.
+const profiles={
+ '01':[.56,.38,.70],'02':[.42,.30,.72],'03':[.82,.43,.64],
+ '04':[.75,.37,.78],'05':[0,.79,.16],'06':[.04,.57,.24],
+ '07':[.15,.34,.35],'08':[.88,.25,.86],'09':[0,.86,.13]
+};
+export function wardrobeProfile(name){
+ const p=profiles[String(name??'').slice(0,2)];
+ return Array.isArray(p)?{metalness:p[0],roughness:p[1],reflection:p[2]}:null;
+}
+// Character-local reflection map; generated once, without external HDRI.
+export function createWarriorReflection(T,renderer){
+ const stage=new T.Scene();stage.background=new T.Color(0x555d61);
+ const geometry=new T.PlaneGeometry(1,1),mats=[];
+ const cards=[
+  [[-3,4,2],[5,4],0xffdfb4,2.1],
+  [[3,2,-3],[3,5],0x91c7d2,1.4],
+  [[0,5,0],[5,3],0xd5e5ea,1.1],
+  [[0,-3,0],[6,6],0x45534b,.4]
+ ];
+ for(const [pos,size,tint,strength] of cards){
+  const mat=new T.MeshBasicMaterial({color:new T.Color(tint).multiplyScalar(strength),side:T.DoubleSide});mats.push(mat);
+  const card=new T.Mesh(geometry,mat);card.position.set(...pos);card.scale.set(...size,1);card.lookAt(0,0,0);stage.add(card);
+ }
+ const pmrem=new T.PMREMGenerator(renderer);
+ try{return pmrem.fromScene(stage,.06,.1,20);}
+ finally{pmrem.dispose();geometry.dispose();for(const mat of mats)mat.dispose();}
+}
 // One-shot animation durations match rules.mjs, not the original FBX FPS.
 export function avatarMotion(run,moving){
  if(run.dodge>.0)return {name:'Roll',duration:.55};
@@ -41,13 +69,19 @@ export async function loadAvatar(T,GLTFLoader){
   if(o.material.name==='Boots'){o.material.color.setHex(0x3d2c24);o.material.roughness=.79;}
  });
  if(!skinned||model.parent!==root)throw new Error('Missing attached Warrior skin');
- const mounts=new Map();root.add(wardrobe.scene);
+ const mounts=new Map(),wardrobeMaterials=new Map(),reflectionMaterials=new Map();root.add(wardrobe.scene);
+ function prepareMaterial(source){
+  if(wardrobeMaterials.has(source))return wardrobeMaterials.get(source);
+  const material=source.clone(),p=wardrobeProfile(source.name);
+  if(p&&material.isMeshStandardMaterial){material.metalness=p.metalness;material.roughness=p.roughness;reflectionMaterials.set(material,p.reflection);}
+  wardrobeMaterials.set(source,material);return material;
+ }
  root.updateMatrixWorld(true);
  for(const gear of [...wardrobe.scene.children]){
   if(!gear.name.startsWith('MOUNT_'))continue;
   const key=gear.name.slice(6),target=model.getObjectByName(key.split('__')[0]);
   if(!target?.isBone)throw new Error('Missing mount '+gear.name);
-  gear.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+  gear.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.material=Array.isArray(o.material)?o.material.map(prepareMaterial):prepareMaterial(o.material);}});
   target.attach(gear);mounts.set(key,gear);
  }
  if(mounts.size!==14)throw new Error('Incomplete wardrobe');
@@ -107,5 +141,6 @@ export async function loadAvatar(T,GLTFLoader){
   }
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
- return {root,step,skinned,mounts:mounts.size,weapon};
+ function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size};
 }

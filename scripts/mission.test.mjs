@@ -148,3 +148,14 @@ test('cape shoulders stay anchored while the hem responds to movement',async()=>
  assert.ok(capePoint(.5,1,0,1)[2]>capePoint(.5,1,0,0)[2]);
  for(let i=0;i<=20;i++)assert.ok(capePoint(.5,i/20,10,.5).every(Number.isFinite));
 });
+
+test('wardrobe material profiles distinguish steel, bronze, cloth and leather',async()=>{
+ const {wardrobeProfile}=await import('../assets/avatar.mjs');
+ const steel=wardrobeProfile('08 / Sharpened edge'),cloth=wardrobeProfile('09 / Woven indigo'),leather=wardrobeProfile('05 / Black tea leather');
+ assert.ok(steel.metalness>.8&&steel.roughness<.3);
+ assert.equal(cloth.metalness,0);assert.equal(leather.metalness,0);
+ assert.ok(cloth.reflection<steel.reflection&&leather.roughness>steel.roughness);
+ for(let i=1;i<=9;i++){const p=wardrobeProfile('0'+i+' / material');assert.ok(Object.values(p).every(n=>n>=0&&n<=1));}
+ assert.equal(wardrobeProfile('Unknown'),null);
+ steel.roughness=1;assert.equal(wardrobeProfile('08 / Sharpened edge').roughness,.25);
+});

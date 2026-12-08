@@ -561,7 +561,7 @@ updateLevel();
 let renderer,scene,camera,controls,raycaster,mouse,hotspots=[];
 try{
  const THREE=await import('three');
- const [{enterMission},{dressWorld},{loadAvatar},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
+ const [{enterMission},{dressWorld},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
  const avatarPromise=loadAvatar(THREE,GLTFLoader);
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
@@ -1058,6 +1058,10 @@ try{
   else{controls.update();renderer.render(scene,camera);}
  }
  const avatar=await avatarPromise;
+ let warriorReflection=null;
+ try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
+ catch(error){console.warn('Warrior reflection unavailable',error);}
+ addEventListener('pagehide',event=>{if(!event.persisted)warriorReflection?.dispose();});
  const mission=enterMission({avatar,THREE,scene,stage,render:cam=>{worldArt.update(performance.now()/1000);renderer.render(scene,cam);},exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);
