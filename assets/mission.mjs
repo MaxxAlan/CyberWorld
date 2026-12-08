@@ -45,7 +45,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const spatialReview=params.get('gpuSpatialReview')==='1';let gpuSpatial=spatialReview?{status:'pending',backend:'cpu'}:null;
  const clothHashReview=params.get('gpuClothHashReview')==='1',xpbdReview=params.get('gpuXPBDReview')==='1'||clothHashReview,clothGPUReview=params.get('gpuClothReview')==='1'||xpbdReview;let gpuCloth=clothGPUReview?{status:'pending',backend:'cpu'}:null;
  const ragdollPropGPUReview=params.get('gpuRagdollPropReview')==='1',ragdollCapsuleGPUReview=params.get('gpuRagdollCapsuleReview')==='1'||ragdollPropGPUReview,ragdollSelfGPUReview=params.get('gpuRagdollSelfReview')==='1'||ragdollCapsuleGPUReview,ragdollGPUReview=params.get('gpuRagdollReview')==='1'||ragdollSelfGPUReview;let gpuRagdoll=ragdollGPUReview?{status:'pending',backend:'cpu'}:null;
- const softGPUReview=params.get('gpuSoftBodyReview')==='1';let gpuSoftBody=softGPUReview?{status:'pending',backend:'cpu'}:null;
+ const softImpactGPUReview=params.get('gpuSoftImpactReview')==='1',softGPUReview=params.get('gpuSoftBodyReview')==='1'||softImpactGPUReview;let gpuSoftBody=softGPUReview?{status:'pending',backend:'cpu'}:null;
  // Avoid simultaneous diagnostic GPU device workloads.
  if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview||residentReview||ccdGPUReview||spatialReview||clothGPUReview||ragdollGPUReview||softGPUReview)(async()=>{
   if(gpuReview){const r=await probePhysicsGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuReport=r;}
@@ -58,7 +58,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(spatialReview&&!gpuAbort.signal.aborted){const r=await probeSpatialGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSpatial=r;}
   if(clothGPUReview&&!gpuAbort.signal.aborted){const r=await probeClothGPU({signal:gpuAbort.signal,xpbd:xpbdReview,hashed:clothHashReview});if(!gpuAbort.signal.aborted)gpuCloth=r;}
   if(ragdollGPUReview&&!gpuAbort.signal.aborted){const r=await probeRagdollGPU({signal:gpuAbort.signal,selfCollision:ragdollSelfGPUReview,capsuleCollision:ragdollCapsuleGPUReview,propCollision:ragdollPropGPUReview});if(!gpuAbort.signal.aborted)gpuRagdoll=r;}
-  if(softGPUReview&&!gpuAbort.signal.aborted){const r=await probeSoftBodyGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSoftBody=r;}
+  if(softGPUReview&&!gpuAbort.signal.aborted){const r=await probeSoftBodyGPU({signal:gpuAbort.signal,impact:softImpactGPUReview});if(!gpuAbort.signal.aborted)gpuSoftBody=r;}
  })();
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;

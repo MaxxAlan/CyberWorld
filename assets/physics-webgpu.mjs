@@ -1946,7 +1946,7 @@ export function projectTetVolume(p,ids,rest,stiffness=.8){
  for(let i=0;i<4;i++)for(let k=0;k<3;k++)p[ids[i]][k]=Math.fround(p[ids[i]][k]+grad[i][k]*scale);
  return true;
 }
-export function makeGPUSoftBody(count=48,compression=.65){
+export function makeGPUSoftBody(count=48,compression=.65,impact=false){
  if(!Number.isInteger(count)||count<1||count>2048||!Number.isFinite(compression)||compression<=0||compression>1)throw Error('invalid soft body fixture');
  const rest=Array.from({length:8},(_,i)=>[(i&1)*.6,((i>>1)&1)*.6,((i>>2)&1)*.6]);
  const seen=new Set(),edges=[];
@@ -1960,13 +1960,15 @@ export function makeGPUSoftBody(count=48,compression=.65){
   const p=[rest[j][0]+(i%32)*2,1+rest[j][1]*compression,rest[j][2]+Math.floor(i/32)*2];
   state.set([...p,.025,...p,0],(i*8+j)*8);
  }
- return {count,state,edges,tets,restVolume:tets.reduce((s,t)=>s+t.volume,0)};
+ if(impact)for(let i=0;i<count;i++)for(let j=0;j<8;j++){const o=(i*8+j)*8;state[o+4]-=2.5*GPU_DT;}
+ const collider=impact?{center:[1.12,1.15,.30],radius:.40}:null;
+ return {count,state,edges,tets,collider,restVolume:tets.reduce((s,t)=>s+t.volume,0)};
 }
 export function softBodyGPUReference(fixture,steps=120,volume=true){
  if(!Number.isInteger(steps)||steps<1||steps>240)throw Error('invalid soft body steps');
  const out=fixture.state.slice(),f=Math.fround;
  for(let step=0;step<steps;step++)for(let body=0;body<fixture.count;body++){
-  const base=body*64,p=[],old=[],touch=new Uint8Array(8);
+  const base=body*64,p=[],old=[],touch=new Uint8Array(8),normals=Array(8).fill(null),center=fixture.collider?.center.map((x,k)=>Math.fround(x+(k===0?(body%32)*2:k===2?Math.floor(body/32)*2:0)));
   for(let i=0;i<8;i++){
    const o=base+i*8,v=Array.from(out.subarray(o,o+3));old.push(v);
    p.push(v.map((x,k)=>f(x+(x-out[o+4+k])*.98+(k===1?-9.81/14400:0))));
@@ -1979,26 +1981,28 @@ export function softBodyGPUReference(fixture,steps=120,volume=true){
     for(let k=0;k<3;k++){a[k]=f(a[k]+d[k]*s);b[k]=f(b[k]-d[k]*s);}
    }
    if(volume)for(const e of fixture.tets)projectTetVolume(p,e.ids,e.volume);
+   if(center)for(let i=0;i<8;i++){const n=projectSoftSphere(p[i],center,fixture.collider.radius+out[base+i*8+3]);if(n)normals[i]=n;}
    for(let i=0;i<8;i++){const v=p[i],floor=gpuTerrainHeight(v[0],v[2])+out[base+i*8+3];if(v[1]<floor){v[1]=f(floor);touch[i]=1;}}
   }
   for(let i=0;i<8;i++){
    const o=base+i*8;
    if(touch[i]){old[i][1]=p[i][1];for(const k of [0,2])old[i][k]+=(p[i][k]-old[i][k])*.35;}
+   if(normals[i]){const n=normals[i],v=softSub(p[i],old[i]),vn=dot3(v,n);if(vn<0)for(let k=0;k<3;k++)old[i][k]+=n[k]*vn;}
    out.set(p[i],o);out.set(old[i],o+4);
   }
  }
  return out;
 }
 export function softBodyGPUMetrics(fixture,state){
- let maxVolumeError=0,maxTetError=0,inverted=0,maxEdgeError=0,maxGroundPenetration=0,grounded=0;
+ let maxVolumeError=0,maxTetError=0,inverted=0,maxEdgeError=0,maxGroundPenetration=0,maxSphereOverlap=0,grounded=0;
  for(let i=0;i<fixture.count;i++){
   const p=j=>Array.from(state.subarray((i*8+j)*8,(i*8+j)*8+3));let volume=0;
   for(const t of fixture.tets){const v=signedTetVolume(...t.ids.map(p));volume+=v;if(v<=0)inverted++;maxTetError=Math.max(maxTetError,Math.abs(v/t.volume-1));}
   maxVolumeError=Math.max(maxVolumeError,Math.abs(volume/fixture.restVolume-1));
   for(const e of fixture.edges)maxEdgeError=Math.max(maxEdgeError,Math.abs(Math.hypot(...softSub(p(e.a),p(e.b)))-e.len));
-  for(let j=0;j<8;j++){const v=p(j),d=gpuTerrainHeight(v[0],v[2])+state[(i*8+j)*8+3]-v[1];maxGroundPenetration=Math.max(maxGroundPenetration,d);if(d>=-1e-4)grounded++;}
+  for(let j=0;j<8;j++){const v=p(j),d=gpuTerrainHeight(v[0],v[2])+state[(i*8+j)*8+3]-v[1];maxGroundPenetration=Math.max(maxGroundPenetration,d);if(d>=-1e-4)grounded++;if(fixture.collider){const c=fixture.collider.center.map((x,k)=>x+(k===0?(i%32)*2:k===2?Math.floor(i/32)*2:0));maxSphereOverlap=Math.max(maxSphereOverlap,fixture.collider.radius+state[(i*8+j)*8+3]-Math.hypot(...softSub(v,c)));}}
  }
- return {finite:state.every(Number.isFinite),maxVolumeError,maxTetError,inverted,maxEdgeError,maxGroundPenetration,grounded};
+ return {finite:state.every(Number.isFinite),maxVolumeError,maxTetError,inverted,maxEdgeError,maxGroundPenetration,maxSphereOverlap,grounded};
 }
 export const SOFTBODY_GPU_WGSL=`
 struct Node { p:vec4<f32>, prior:vec4<f32> }
@@ -2042,8 +2046,8 @@ fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  }
 }
 `;
-export async function probeSoftBodyGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent tetrahedral PBD cubes, volume and edge projection, heightfield; no coupling or skinning',rows:[]};
+export async function probeSoftBodyGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,impact=false}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent tetrahedral PBD cubes, volume and edge projection, heightfield'+(impact?', static rigid sphere contacts':'')+'; no two-way coupling or skinning',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -2052,12 +2056,12 @@ export async function probeSoftBodyGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
   if(signal?.aborted)return {...report,status:'cancelled'};
   device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
-  const module=device.createShaderModule({code:SOFTBODY_GPU_WGSL});
+  const module=device.createShaderModule({code:impact?SOFTBODY_IMPACT_WGSL:SOFTBODY_GPU_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
   for(const count of counts){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const f=makeGPUSoftBody(count),expected=softBodyGPUReference(f,steps),size=f.state.byteLength,buffers=[];
+   const f=makeGPUSoftBody(count,.65,impact),expected=softBodyGPUReference(f,steps),size=f.state.byteLength,buffers=[];
    if(size>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
    try{
@@ -2068,7 +2072,8 @@ export async function probeSoftBodyGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
     f.tets.forEach((t,i)=>{t.ids.forEach((j,k)=>tv.setUint32(i*32+k*4,j,true));tv.setFloat32(i*32+16,t.volume,true);});
     const edges=alloc(ed.byteLength,U.STORAGE|U.COPY_DST),tets=alloc(td.byteLength,U.STORAGE|U.COPY_DST);
     device.queue.writeBuffer(edges,0,ed);device.queue.writeBuffer(tets,0,td);
-    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[state,edges,tets].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const bindings=[state,edges,tets];if(impact){const sphere=alloc(16,U.UNIFORM|U.COPY_DST);device.queue.writeBuffer(sphere,0,new Float32Array([...f.collider.center,f.collider.radius]));bindings.push(sphere);}
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:bindings.map((buffer,binding)=>({binding,resource:{buffer}}))});
     const dispatch=async()=>{
      device.queue.writeBuffer(state,0,f.state);const encoder=device.createCommandEncoder();
      for(let i=0;i<steps;i++){const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(count/64));p.end();}
@@ -2083,12 +2088,31 @@ export async function probeSoftBodyGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,.025);parity={pass:parity.pass&&cmp.pass,maxError:Math.max(parity.maxError,cmp.maxError)};
      metrics=softBodyGPUMetrics(f,actual);
-     if(!metrics.finite||metrics.inverted||metrics.maxVolumeError>.05||metrics.maxTetError>.1||metrics.maxGroundPenetration>1e-5)parity.pass=false;
+     if(!metrics.finite||metrics.inverted||metrics.maxVolumeError>.05||metrics.maxTetError>.1||metrics.maxGroundPenetration>1e-5||metrics.maxSphereOverlap>.001)parity.pass=false;
     }
-    report.rows.push({count,nodes:count*8,tetrahedra:count*6,edges:count*f.edges.length,steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,nodes:count*8,tetrahedra:count*6,edges:count*f.edges.length,impact,steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+export function projectSoftSphere(p,center,radius){
+ const delta=softSub(p,center),len=Math.hypot(...delta);
+ if(len>=radius)return null;
+ const n=len>1e-8?delta.map(x=>x/len):[1,0,0];
+ for(let k=0;k<3;k++)p[k]=Math.fround(center[k]+n[k]*radius);
+ return n;
+}
+export const SOFTBODY_IMPACT_WGSL=SOFTBODY_GPU_WGSL
+ .replace('fn height(', '@group(0) @binding(3) var<uniform> sphere:vec4<f32>;\nfn height(')
+ .replace('var touch:array<bool,8>;', 'var touch:array<bool,8>;var normals:array<vec3<f32>,8>;let center=sphere.xyz+vec3<f32>(f32(id.x%32u)*2.0,0.0,f32(id.x/32u)*2.0);')
+ .replace('touch[i]=false;', 'touch[i]=false;normals[i]=vec3<f32>(0.0);')
+ .replace('   let floorY=height(p[i].x,p[i].z)+radius[i];',`
+   let d=p[i]-center;let len=length(d);let minimum=sphere.w+radius[i];
+   if(len<minimum){var n=vec3<f32>(1.0,0.0,0.0);if(len>1e-8){n=d/len;}p[i]=center+n*minimum;normals[i]=n;}
+   let floorY=height(p[i].x,p[i].z)+radius[i];`)
+ .replace('  nodes[base+i]=Node',`
+  let vn=dot(p[i]-old[i],normals[i]);if(vn<0.0){old[i]+=normals[i]*vn;}
+  nodes[base+i]=Node`);

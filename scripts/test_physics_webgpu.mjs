@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -459,4 +459,21 @@ test('volumetric bodies recover volume and settle without inverted tetrahedra',a
 test('soft body volume constraint improves compressed fixture recovery',()=>{
  const f=makeGPUSoftBody(1,.4),a=softBodyGPUMetrics(f,softBodyGPUReference(f,1,false)),b=softBodyGPUMetrics(f,softBodyGPUReference(f,1,true));
  assert.ok(b.maxVolumeError<a.maxVolumeError&&b.inverted===0);
+});
+
+test('soft sphere projection handles coincident centers and preserves external nodes',()=>{
+ const p=[0,0,0],n=projectSoftSphere(p,[0,0,0],.5);
+ assert.deepEqual(n,[1,0,0]);assert.deepEqual(p,[.5,0,0]);assert.equal(projectSoftSphere(p,[0,0,0],.5),null);
+ assert.ok(SOFTBODY_IMPACT_WGSL.includes('binding(3)'));
+});
+test('soft body impact responds to rigid collider and recovers volume',()=>{
+ const f=makeGPUSoftBody(1,.65,true),free={...f,collider:null};
+ const a=softBodyGPUReference(f,24),b=softBodyGPUReference(free,24),m=softBodyGPUMetrics(f,a);
+ assert.ok(a.some((v,i)=>Math.abs(v-b[i])>.01));
+ assert.ok(m.finite&&m.inverted===0&&m.maxSphereOverlap<.001&&m.maxVolumeError<.05);
+});
+test('256 soft bodies remain stable with rigid sphere contacts',async()=>{
+ const f=makeGPUSoftBody(256,.65,true),m=softBodyGPUMetrics(f,softBodyGPUReference(f,120));
+ assert.ok(m.finite&&m.inverted===0&&m.maxVolumeError<.05&&m.maxTetError<.1&&m.maxSphereOverlap<.001&&m.maxGroundPenetration<1e-5);
+ assert.equal((await probeSoftBodyGPU({gpu:null,impact:true})).backend,'cpu');
 });
