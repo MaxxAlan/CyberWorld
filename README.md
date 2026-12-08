@@ -1158,3 +1158,33 @@ trial, arrest, combat or player moderation system. Expired direct memory
 can lead to dismissal; cases involving the incumbent steward can remain
 deferred until replacement. No appeals, persistent unpaid debts or new
 gameplay attack ingestion are implemented. Browser gameplay is unchanged.
+
+### Inter-shard diplomacy and relief trade (V1.28)
+
+Apply `server/schema/world-diplomacy.sql` after the justice migration.
+Enable WORLD_NPC_DIPLOMACY=1 with governance and its dependencies.
+After all configured active shard phases complete, the regional phase
+processes consecutive configured shard-ID pairs. Numeric adjacency is
+a prototype routing rule, not physical geography. Both councils must
+have completed today's governance phase, and both must have eligible
+living stewards. Each pair can settle at most four food units per
+observed day. The purchasing council spends two treasury coins per
+unit, paid directly to a neighboring adult with surplus food. Actual
+food is delivered to a hungry resident; money and food are conserved.
+A supplier retains at least five food units. Bilateral trust increases
+by one per successful unit, up to 100; trust tiers are neutral, trade
+pact and alliance. Strained relations (trust <= -20) block trade, but
+this prototype does not autonomously generate negative trust.
+
+Two shard advisory locks are acquired in ascending order. Checked
+resident updates, treasury writes, bilateral trust and the daily report
+commit together. Pair-day watermarks prevent duplicate settlement.
+A failed regional phase can be retried; the scheduler advances its
+minute watermark only after that phase completes.
+
+Seven diplomacy contracts and thirteen scheduler/governance regression
+contracts passed in a JavaScript assertion harness using mock SQL.
+Native Node CI, real PostgreSQL integration and concurrency, full-scale
+load and browser gameplay remain unverified. No autonomous faction
+formation, negotiated treaties, coalition warfare, physical transport,
+or non-neighbor trade network is implemented.
