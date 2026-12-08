@@ -60,7 +60,7 @@ export function createWorldSimulation(pool,{survival=false}={}){
       if(!validShard(shard)||!validMinute(minute))throw new RangeError('invalid shard or minute');
       return transaction(pool,async db=>{
         const {rows}=await db.query(
-          survival?"SELECT e.entity_id,e.profile,COALESCE(a.health,100) AS health,COALESCE(a.energy,100) AS energy,COALESCE(a.thirst,0) AS thirst,COALESCE(a.water,4) AS water,COALESCE(a.hunger,0) AS hunger FROM world_entity e LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' ORDER BY e.npc_ordinal LIMIT 200":"SELECT entity_id,profile FROM world_entity WHERE kind='npc' AND shard=$1 AND profile->>'generator'='cw-generated-v1' ORDER BY npc_ordinal LIMIT 200",[shard]);
+          survival?"SELECT e.entity_id,e.profile,COALESCE(a.health,100) AS health,COALESCE(a.energy,100) AS energy,COALESCE(a.thirst,0) AS thirst,COALESCE(a.water,4) AS water,COALESCE(a.hunger,0) AS hunger FROM world_entity e LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead' ORDER BY e.npc_ordinal LIMIT 200":"SELECT entity_id,profile FROM world_entity WHERE kind='npc' AND shard=$1 AND profile->>'generator'='cw-generated-v1' AND COALESCE(profile->>'lifeStatus','alive')<>'dead' ORDER BY npc_ordinal LIMIT 200",[shard]);
         const states=rows.map(row=>({entity_id:row.entity_id,world_minute:minute,action:survival?prioritizeNeeds(scheduledAction(row.profile,minute),row):scheduledAction(row.profile,minute)}));
         if(!states.length)return {shard,visited:0,updated:0};
         const result=await db.query(
