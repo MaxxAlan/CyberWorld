@@ -1241,3 +1241,28 @@ scheduler regression contracts passed in the JavaScript assertion harness
 with mock SQL. Native Node CI, PostgreSQL integration/concurrency and
 public gameplay remain unverified. No physical caravan, multi-hop routes,
 transport labor, cargo theft or spoilage is simulated.
+
+### Dynamic environment and regional hazards (V1.31)
+
+Apply `server/schema/world-environment.sql` after the logistics migration
+with writers stopped. Enable WORLD_NPC_ENVIRONMENT=1 with active
+infrastructure and its prerequisites. Each generated shard has a
+deterministic daily environment, a 360-day seasonal cycle, and
+three-day hazard episodes. Persisted daily environment records are
+authoritative. Seasons and storms modify farming output; drought and
+flood reduce water collection and agricultural yields; heat and
+drought increase thirst; cold and storm expose active unsheltered
+residents to additional health loss. Outbreaks increase the existing
+deterministic illness risk, not person-to-person transmission.
+
+Effects are applied within the existing hourly economic transaction
+and are recorded in the market ledger. Resource production never
+becomes negative, and the established water and economic conservation
+checks remain in force. Hourly replay skips duplicate effects.
+Seven environment tests and thirty-five infrastructure, economy,
+survival and life regression contracts passed in the JavaScript
+assertion harness against committed source with mock SQL. Native
+Node CI, real PostgreSQL migration/concurrency, calibrated long-run
+population resilience and public gameplay remain unverified.
+No visual weather, terrain flooding, disease transmission, forecast
+API or explicit disaster response behavior is implemented yet.
