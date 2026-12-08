@@ -22,21 +22,30 @@ export function planResearch(input,records,hour,{capacity=0,teachers=new Set()}=
   seen.add(r.npc_id);return {...r};
  }).sort((a,b)=>a.npc_id.localeCompare(b.npc_id));
  const target=TECHNOLOGIES.find(t=>!unlocked.has(t.id)&&(!t.requires||unlocked.has(t.requires)));
- const contributions=[];
+ const contributions=[],study=[];
+ const available=r=>!(r.born===true&&r.age_hours<157680)&&r.occupation==='scribe'&&r.action==='work'&&!teachers.has(r.npc_id)&&r.experience>=100&&r.health>=60&&r.hunger<60&&r.thirst<60&&r.energy>=30&&r.illness<40&&r.material>2;
  let changed=null;
  if(target){
   const state=states.get(target.id)||{technology:target.id,progress:0,unlocked_hour:null};
   for(const r of rows){
    if(contributions.length>=Math.min(4,capacity)||state.progress>=target.cost)break;
-   if((r.born===true&&r.age_hours<157680)||r.occupation!=='scribe'||r.action!=='work'||teachers.has(r.npc_id)||r.literacy<60||r.experience<100||r.health<60||r.hunger>=60||r.thirst>=60||r.energy<30||r.illness>=40||r.material<=2)continue;
+   if(!available(r)||r.literacy<60)continue;
    const gain=Math.min(target.cost-state.progress,r.experience>=500?3:2);
    r.material--;state.progress+=gain;contributions.push({npc_id:r.npc_id,material:1,points:gain});
   }
   if(contributions.length){if(state.progress===target.cost)state.unlocked_hour=hour;changed=state;}
  }
+ // Founders start with zero literacy. Experienced scribes can study
+ // independently instead of working, so research need not await descendants.
+ if(target)for(const r of rows){
+  if(contributions.length+study.length>=Math.min(4,capacity))break;
+  if(!available(r)||r.literacy>=60)continue;
+  const gain=Math.min(2,60-r.literacy);r.material--;r.literacy+=gain;
+  study.push({npc_id:r.npc_id,material:1,literacyGain:gain});
+ }
  const spent=input.reduce((s,r)=>s+r.material,0)-rows.reduce((s,r)=>s+r.material,0);
- if(spent!==contributions.length)throw Error('RESEARCH_CONSERVATION');
- return {rows,unlocked,researchers:new Set(contributions.map(c=>c.npc_id)),changed,report:{active:[...unlocked].sort(),target:target?.id??null,contributions,materialSpent:spent,unlockedNow:changed?.unlocked_hour===hour?changed.technology:null}};
+ if(spent!==contributions.length+study.length)throw Error('RESEARCH_CONSERVATION');
+ return {rows,unlocked,researchers:new Set([...contributions,...study].map(c=>c.npc_id)),changed,report:{active:[...unlocked].sort(),target:target?.id??null,contributions,study,materialSpent:spent,unlockedNow:changed?.unlocked_hour===hour?changed.technology:null}};
 }
 export async function prepareResearch(db,shard,hour,rows,options){
  const {rows:records}=await db.query('SELECT technology,progress,unlocked_hour FROM world_shard_technology WHERE shard=$1 ORDER BY technology',[shard]);
