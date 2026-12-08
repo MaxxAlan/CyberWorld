@@ -45,14 +45,31 @@ export function footContact(ankleY,soleOffset,groundY,moving,run={}){
  const correction=Math.max(-.055,Math.min(.085,-clearance))*weight;
  return {clearance,weight,correction};
 }
-function makeFootIK(T,root,model){
+// Bounded pelvis response from support feet. This is a balance heuristic,
+// not a physical center-of-mass simulation or a full-body IK solver.
+export function balanceTarget(contacts,slope,moving,run={}){
+ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+ if(run.dodge>0||run.attack>0)return {height:0,pitch:0,roll:0};
+ const support=contacts.filter(c=>Number.isFinite(c.correction)&&c.weight>.25);
+ const height=support.length?clamp(Math.min(...support.map(c=>c.correction))*.55,-.045,.035):0;
+ const strength=moving?.65:1;
+ return {height,pitch:clamp(-Math.atan(slope.forward)*strength,-.12,.12),roll:clamp(Math.atan(slope.right)*strength,-.10,.10)};
+}
+export function balanceResponse(previous,target,dt){
+ const blend=1-Math.exp(-Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0))*12);
+ return Object.fromEntries(['height','pitch','roll'].map(k=>[k,previous[k]+(target[k]-previous[k])*blend]));
+}
+function makeFootIK(T,root,model,balanceEnabled=false){
  const chains=['L','R'].map(side=>['UpperLeg','LowerLeg','Foot'].map(n=>model.getObjectByName(n+side)??model.getObjectByName(n+'.'+side)));
  if(!chains.every(c=>c.every(b=>b?.isBone)))return null;
  root.updateMatrixWorld(true);
  const legs=chains.map(bones=>({bones,sole:Math.max(.025,Math.min(.15,bones[2].getWorldPosition(new T.Vector3()).y-root.getWorldPosition(new T.Vector3()).y)),saved:null}));
  const stats={};
+ const pelvis=model.getObjectByName('Hips'),torso=model.getObjectByName('Torso');
+ let balance={height:0,pitch:0,roll:0},savedBody=null;
  function restore(){
   for(const leg of legs)if(leg.saved){leg.bones.forEach((b,i)=>b.quaternion.copy(leg.saved[i]));leg.saved=null;}
+  if(savedBody){pelvis.position.copy(savedBody.position);torso.quaternion.copy(savedBody.rotation);savedBody=null;}
   root.updateMatrixWorld(true);
  }
  function align(bone,child,goal){
@@ -64,9 +81,29 @@ function makeFootIK(T,root,model){
   bone.quaternion.premultiply(parent.clone().invert().multiply(delta).multiply(parent)).normalize();
   bone.updateWorldMatrix(false,true);
  }
- function update(terrain,moving,run){
+ function update(terrain,moving,run,dt=0){
   if(typeof terrain!=='function')return;
   root.updateMatrixWorld(true);
+  if(balanceEnabled&&pelvis?.isBone&&torso?.isBone){
+   const contacts=legs.map(leg=>{const p=leg.bones[2].getWorldPosition(new T.Vector3());return footContact(p.y,leg.sole,terrain(p.x,p.z),moving,run);});
+   const p=root.getWorldPosition(new T.Vector3()),q=root.getWorldQuaternion(new T.Quaternion());
+   const forward=new T.Vector3(0,0,1).applyQuaternion(q),right=new T.Vector3(1,0,0).applyQuaternion(q),span=.30;
+   const grade=d=>(terrain(p.x+d.x*span,p.z+d.z*span)-terrain(p.x-d.x*span,p.z-d.z*span))/(2*span);
+   const slope={forward:grade(forward),right:grade(right)};
+   const target=balanceTarget(contacts,slope,moving,run);
+   balance=run.dodge>0||run.attack>0?target:balanceResponse(balance,target,dt);
+   savedBody={position:pelvis.position.clone(),rotation:torso.quaternion.clone()};
+   // Convert the world vertical displacement into the actual parent space,
+   // including model scale. Do not alter the game controller/root position.
+   const parent=pelvis.parent,origin=parent.worldToLocal(p.clone()),raised=parent.worldToLocal(p.clone().add(new T.Vector3(0,balance.height,0)));
+   pelvis.position.add(raised.sub(origin));
+   const worldTilt=new T.Quaternion().setFromEuler(new T.Euler(balance.pitch,0,balance.roll));
+   worldTilt.premultiply(q).multiply(q.clone().invert());
+   const parentQ=torso.parent.getWorldQuaternion(new T.Quaternion());
+   torso.quaternion.premultiply(parentQ.clone().invert().multiply(worldTilt).multiply(parentQ)).normalize();
+   root.updateMatrixWorld(true);
+   stats.balance={...balance,slope,support:contacts.filter(c=>c.weight>.25).length};
+  }
   for(let i=0;i<legs.length;i++){
    const leg=legs[i],[hip,knee,foot]=leg.bones;
    const p=leg.bones.map(b=>b.getWorldPosition(new T.Vector3()).toArray());
@@ -499,7 +536,8 @@ export async function loadAvatar(T,GLTFLoader){
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
  const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
- const footIK=reviewParams.get('footIK')==='1'?makeFootIK(T,root,model):null;
+ const balanceReview=reviewParams.get('balanceReview')==='1';
+ const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
@@ -546,7 +584,7 @@ export async function loadAvatar(T,GLTFLoader){
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
-  footIK?.update(terrain,moving,run);
+  footIK?.update(terrain,moving,run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));

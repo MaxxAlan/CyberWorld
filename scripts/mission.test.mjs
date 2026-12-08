@@ -284,3 +284,18 @@ test('foot contact corrects penetration, avoids swing leg and disables combat IK
  assert.equal(footContact(.05,.08,0,false,{attack:.2}).correction,0);
  assert.ok(Math.abs(footContact(-1,.08,0,false).correction)<=.085);
 });
+
+test('balance target limits pelvis motion and slope tilt while respecting combat',async()=>{
+ const {balanceTarget,balanceResponse}=await import('../assets/avatar.mjs');
+ const contact=[{correction:-.08,weight:1},{correction:.06,weight:.2}];
+ const v=balanceTarget(contact,{forward:3,right:-3},false);
+ assert.ok(v.height>=-.045&&v.height<0);
+ assert.equal(v.pitch,-.12);assert.equal(v.roll,-.10);
+ assert.deepEqual(balanceTarget(contact,{forward:3,right:3},true,{dodge:.2}),{height:0,pitch:0,roll:0});
+ assert.equal(balanceTarget([],{forward:0,right:0},false).height,0);
+ const zero={height:0,pitch:0,roll:0},mid=balanceResponse(zero,v,.016);
+ assert.ok(mid.height>v.height&&mid.height<0);
+ assert.deepEqual(balanceResponse(zero,v,0),zero);
+ let f=zero;for(let i=0;i<600;i++)f=balanceResponse(f,v,.016);
+ assert.ok(Math.abs(f.height-v.height)<1e-8);
+});
