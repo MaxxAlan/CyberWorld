@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -562,4 +562,22 @@ test('component terrain lift resolves downward displacement without deforming th
  b[1]-=.2;
  const out=fragmentFeedback(r.state,c.labels,c.fragments,b),m=fragmentFeedbackMetrics(f,r,c.labels,c.fragments,b,out);
  assert.ok(m.maxTerrainLift>.1&&m.maxGroundPenetration<1e-6&&m.maxInternalLengthError<1e-6);
+});
+
+test('coupled fracture state is identical when substeps are split across batches',()=>{
+ const f=makeBreakableFixture(4,.45),full=coupledDestructionReference(f,24),a=coupledDestructionReference(f,7),b=coupledDestructionReference({...f,state:a.corrected,damage:a.damage},17);
+ assert.deepEqual(full.corrected,b.corrected);assert.deepEqual(full.damage,b.damage);assert.deepEqual(full.labels,b.labels);
+});
+test('coupled fracture preserves intact mild-load bodies and irreversible strong-load breaks',()=>{
+ for(const load of [.01,.65]){
+  const f=makeBreakableFixture(48,load),r=coupledDestructionReference(f,24),m=destructionMetrics(f,{state:r.corrected,damage:r.damage});
+  assert.ok(m.finite&&m.maxGroundPenetration<1e-5);
+  assert.equal(m.splitBodies,load<.1?0:48);assert.equal(m.broken,load<.1?0:48*16);
+ }
+});
+test('coupled contacts change the trajectory and preserve particle count',async()=>{
+ const f=makeBreakableFixture(4,.45),a=coupledDestructionReference(f,24),b=destructionReference(f,24);
+ assert.ok(a.corrected.some((v,i)=>Math.abs(v-b.state[i])>.001));
+ assert.equal(a.corrected.length,f.state.length);
+ assert.equal((await probeDestructionGPU({gpu:null,coupled:true})).backend,'cpu');
 });

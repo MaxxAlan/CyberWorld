@@ -2231,8 +2231,9 @@ fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  }
 }
 `;
-export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,collision=false}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:collision?'breakable bonds, post-fracture rigid sphere contacts and particle feedback; no coupled time integration or mesh cutting':'breakable bonds, strain damage and independent particle fragments; no runtime mesh cutting or inter-fragment contact',rows:[]};
+export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,collision=false,coupled=false}={}){
+ if(coupled)collision=true;
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:coupled?'coupled fracture, fragment contacts and particle feedback each substep; sphere proxies only':collision?'breakable bonds, post-fracture rigid sphere contacts and particle feedback; no coupled time integration or mesh cutting':'breakable bonds, strain damage and independent particle fragments; no runtime mesh cutting or inter-fragment contact',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -2252,7 +2253,7 @@ export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=
   const convert=collision?await compile(FRAGMENT_CONVERT_WGSL):null,graph=collision?await compile(FRAGMENT_GRAPH_WGSL):null,solve=collision?await compile(DYNAMIC_SOLVER_WGSL):null,orient=collision?await compile(PIPELINE_INTEGRATE_WGSL,'orient'):null,feedback=collision?await compile(FRAGMENT_FEEDBACK_WGSL):null;
   for(const count of counts)for(const load of (collision?[.01,.45,.65]:[.01,.65])){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const f=makeBreakableFixture(count,load),expected=destructionReference(f,steps),size=f.state.byteLength,ds=f.damage.byteLength,ls=count*8*4,fs=count*8*32,slots=count*8,bs=collision?slots*64:0,gs=collision?slots*Math.ceil(slots/32)*4:0,buffers=[];
+   const f=makeBreakableFixture(count,load),reference=()=>coupled?coupledDestructionReference(f,steps):destructionReference(f,steps),expected=reference(),size=f.state.byteLength,ds=f.damage.byteLength,ls=count*8*4,fs=count*8*32,slots=count*8,bs=collision?slots*64:0,gs=collision?slots*Math.ceil(slots/32)*4:0,buffers=[];
    if(collision&&slots>2048)throw Error('fragment contact capacity exceeded');
    if(Math.max(size,ds,ls,fs,bs,gs)>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
@@ -2269,13 +2270,17 @@ export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=
     const corrected=collision?alloc(size,U.STORAGE|U.COPY_SRC):null,fb=collision?bindRigid(feedback,[state,labels,fragments,a,corrected]):null;
     const dispatch=async()=>{
      device.queue.writeBuffer(state,0,f.state);device.queue.writeBuffer(damage,0,f.damage);const encoder=device.createCommandEncoder();
-     for(let i=0;i<steps;i++){const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(count/64));p.end();}
-     const c=encoder.beginComputePass();c.setPipeline(identify);c.setBindGroup(0,componentBind);c.dispatchWorkgroups(Math.ceil(count/64));c.end();
-     if(collision){
-      const pass=(p,b)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(Math.ceil(slots/64));c.end();};
-      pass(convert,cv);for(let i=0;i<4;i++){pass(graph,gb[i%2]);pass(solve,sb[i%2]);}pass(orient,qb);pass(feedback,fb);
-      encoder.copyBufferToBuffer(a,0,read,size+ds+ls+fs,bs);encoder.copyBufferToBuffer(corrected,0,read,size+ds+ls+fs+bs,size);
+     const pass=(p,b,n)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(Math.ceil(n/64));c.end();};
+     const identifyAndContact=()=>{
+      pass(identify,componentBind,count);
+      if(collision){pass(convert,cv,slots);for(let i=0;i<4;i++){pass(graph,gb[i%2],slots);pass(solve,sb[i%2],slots);}pass(orient,qb,slots);pass(feedback,fb,slots);}
+     };
+     for(let i=0;i<steps;i++){
+      pass(pipeline,bind,count);
+      if(coupled){identifyAndContact();if(i+1<steps)encoder.copyBufferToBuffer(corrected,0,state,0,size);}
      }
+     if(!coupled)identifyAndContact();
+     if(collision){encoder.copyBufferToBuffer(a,0,read,size+ds+ls+fs,bs);encoder.copyBufferToBuffer(corrected,0,read,size+ds+ls+fs+bs,size);}
      encoder.copyBufferToBuffer(state,0,read,0,size);encoder.copyBufferToBuffer(damage,0,read,size,ds);encoder.copyBufferToBuffer(labels,0,read,size+ds,ls);encoder.copyBufferToBuffer(fragments,0,read,size+ds+ls,fs);device.queue.submit([encoder.finish()]);
      await read.mapAsync(M.READ);try{const raw=read.getMappedRange(),a=new Float32Array(raw);return {state:a.slice(0,size/4),damage:a.slice(size/4,(size+ds)/4),labels:new Uint32Array(raw,size+ds,ls/4).slice(),fragments:a.slice((size+ds+ls)/4,(size+ds+ls+fs)/4),rigid:collision?a.slice((size+ds+ls+fs)/4,(size+ds+ls+fs+bs)/4):null,corrected:collision?a.slice((size+ds+ls+fs+bs)/4):null};}finally{read.unmap();}
     };
@@ -2284,16 +2289,17 @@ export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=
     const em=destructionMetrics(f,expected);
     for(let i=0;i<n;i++){
      if(signal?.aborted)return {...report,status:'cancelled'};
-     let start=now();destructionReference(f,steps);cpu+=now()-start;
+     let start=now();reference();cpu+=now()-start;
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual.state,expected.state,.025),dc=compareGPUResult(actual.damage,expected.damage,.001);
      metrics=destructionMetrics(f,actual);
      const components=fragmentComponents(f,actual),fc=compareGPUResult(actual.fragments,components.fragments,.001),labelParity=actual.labels.every((v,i)=>v===components.labels[i]);
+     if(coupled){const finalParity=compareGPUResult(actual.corrected,expected.corrected,.025);parity.pass=parity.pass&&finalParity.pass;metrics.coupledFinal=destructionMetrics(f,{state:actual.corrected,damage:actual.damage});parity.pass=parity.pass&&metrics.coupledFinal.finite&&metrics.coupledFinal.maxGroundPenetration<1e-5;}
      metrics.fragments=actual.fragments.filter((v,i)=>i%8===3&&v>0).length;
      if(collision){const expectedRigid=fragmentCollisionReference(actual.fragments),rc=compareGPUResult(actual.rigid,expectedRigid,.002);metrics.rigidBefore=fragmentContactMetrics(fragmentRigidState(actual.fragments));metrics.rigidAfter=fragmentContactMetrics(actual.rigid);const expectedFeedback=fragmentFeedback(actual.state,actual.labels,actual.fragments,actual.rigid),fp=compareGPUResult(actual.corrected,expectedFeedback,.001);metrics.feedback=fragmentFeedbackMetrics(f,actual,actual.labels,actual.fragments,actual.rigid,actual.corrected);parity.pass=parity.pass&&rc.pass&&metrics.rigidAfter.finite&&fp.pass&&metrics.feedback.finite&&metrics.feedback.maxCenterXZError<.001&&metrics.feedback.maxVelocityError<.005&&metrics.feedback.maxInternalLengthError<.001&&metrics.feedback.maxGroundPenetration<1e-5;}
      parity={pass:parity.pass&&cmp.pass&&dc.pass&&fc.pass&&labelParity&&metrics.finite&&metrics.broken===em.broken&&metrics.splitBodies===em.splitBodies&&metrics.maxGroundPenetration<1e-5,maxError:Math.max(parity.maxError,cmp.maxError),damageError:Math.max(parity.damageError,dc.maxError),fragmentError:Math.max(parity.fragmentError??0,fc.maxError),labelParity:(parity.labelParity??true)&&labelParity};
     }
-    report.rows.push({count,load,bonds:count*f.bonds.length,steps,fragmentSlots:count*8,dispatches:steps+1+(collision?11:0),collision,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,load,bonds:count*f.bonds.length,steps,fragmentSlots:count*8,dispatches:coupled?steps*13:steps+1+(collision?11:0),coupled,collision,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
@@ -2498,4 +2504,19 @@ export function fragmentFeedbackMetrics(fixture,original,labels,fragments,rigid,
   }
  }
  return {finite:corrected.every(Number.isFinite),maxCenterXZError,maxTerrainLift,maxVelocityError,maxInternalLengthError,maxGroundPenetration};
+}
+
+// Coupled time stepping feeds corrected particles and irreversible damage
+// into the next substep. Keep the final pre-feedback snapshot for auditing.
+export function coupledDestructionReference(fixture,steps=24){
+ if(!Number.isInteger(steps)||steps<1||steps>240||fixture.count*8>2048)throw Error('invalid coupled destruction workload');
+ let state=fixture.state.slice(),damage=fixture.damage.slice(),raw=null,components=null,rigid=null;
+ for(let i=0;i<steps;i++){
+  raw=destructionReference({...fixture,state,damage},1);
+  components=fragmentComponents(fixture,raw);
+  rigid=fragmentCollisionReference(components.fragments);
+  state=fragmentFeedback(raw.state,components.labels,components.fragments,rigid);
+  damage=raw.damage;
+ }
+ return {state:raw.state,damage,...components,rigid,corrected:state};
 }
