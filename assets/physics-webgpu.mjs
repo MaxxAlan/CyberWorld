@@ -3647,19 +3647,19 @@ export function advanceCrowdNavigation(actors,dt,time,player=null){
   const a=prev[i],out=actors[i],side=Math.sign(a.homeX)||1;
   const phase=time*.55+a.phase,patrol=a.role==='guard'||Math.sin(phase)>.15;
   const gx=a.homeX+Math.sin(phase)*.24,gz=a.homeZ+Math.sin(phase*.82)* (a.role==='guard'?1.25:.65);
-  let vx=patrol?(gx-a.x)*1.6:0,vz=patrol?(gz-a.z)*1.6:0,yield=false;
+  let vx=patrol?(gx-a.x)*1.6:0,vz=patrol?(gz-a.z)*1.6:0,yieldingNow=false;
   const cx=Math.floor(a.x/cellSize),cz=Math.floor(a.z/cellSize);
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const b of grid.get((cx+dx)+','+(cz+dz))??[]){
    if(a.id===b.id)continue;checks++;
    let x=a.x-b.x,z=a.z-b.z,dist=Math.hypot(x,z);
    if(dist<1.1){
     if(dist<1e-6){x=a.id<b.id?-1:1;z=0;dist=1e-6;}
-    const f=(1.1-dist)*2.6/Math.max(dist,1e-6);vx+=x*f;vz+=z*f;yield=true;
+    const f=(1.1-dist)*2.6/Math.max(dist,1e-6);vx+=x*f;vz+=z*f;yieldingNow=true;
    }
   }
   if(player&&Number.isFinite(player.x)&&Number.isFinite(player.z)){
    const dx=a.x-player.x,dz=a.z-player.z,r=Math.hypot(dx,dz);
-   if(r<1.6){vx+=(r>1e-6?dx/r:side)*(1.6-r)*3;vz+=(r>1e-6?dz/r:0)*(1.6-r)*3;yield=true;}
+   if(r<1.6){vx+=(r>1e-6?dx/r:side)*(1.6-r)*3;vz+=(r>1e-6?dz/r:0)*(1.6-r)*3;yieldingNow=true;}
   }
   const max=a.role==='guard'?1.25:.8,speed=Math.hypot(vx,vz);
   if(speed>max){vx*=max/speed;vz*=max/speed;}
@@ -3672,8 +3672,8 @@ export function advanceCrowdNavigation(actors,dt,time,player=null){
   out.x=x;out.z=z;out.vx=h>0?(x-a.x)/h:0;out.vz=h>0?(z-a.z)/h:0;
   const actual=Math.hypot(out.vx,out.vz);maxSpeed=Math.max(maxSpeed,actual);
   if(actual>.035){const desired=Math.atan2(out.vx,out.vz);out.yaw=a.yaw+Math.atan2(Math.sin(desired-a.yaw),Math.cos(desired-a.yaw))*Math.min(1,h*8);}
-  out.behavior=yield?'yield':actual>.035?'patrol':'wait';
-  if(yield)yielding++;else if(actual>.035)walking++;else waiting++;
+  out.behavior=yieldingNow?'yield':actual>.035?'patrol':'wait';
+  if(yieldingNow)yielding++;else if(actual>.035)walking++;else waiting++;
  }
  // Count nearest neighbors in the updated spatial grid, not a full N^2 scan.
  const next=new Map();for(const a of actors){const k=key(a.x,a.z);if(!next.has(k))next.set(k,[]);next.get(k).push(a);}

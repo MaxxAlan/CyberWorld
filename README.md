@@ -570,3 +570,7 @@ checks and speed. Tests cover deterministic replay, limits and a close
 pair separating. This is local steering, not a navigation mesh, obstacle
 pathfinding, collision-proof placement or meaningful autonomous dialogue.
 Actual scenery clearance and visual quality remain unverified.
+
+### V0.99 hotfix
+
+Rename the reserved strict-mode identifier `yield` in local NPC steering; preserve the public `yield` behavior state. V0.98 failed the JavaScript syntax gate, so navigation is not yet accepted. No navmesh claim is made.
