@@ -49,7 +49,7 @@ export function createNPCExecutionEngine(pool){
         FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
         JOIN world_npc_intent i ON i.npc_id=e.entity_id
         LEFT JOIN world_npc_motion m ON m.npc_id=e.entity_id
-        WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1'
+        WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead'
         AND s.world_minute=$2 AND i.world_minute=$2 ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute]);
       const snapshot=new Map(rows.map(row=>[row.entity_id,row]));
       const position=row=>row&&row.motion_minute!==null&&row.motion_minute!==undefined&&
