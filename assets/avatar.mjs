@@ -521,19 +521,35 @@ export function impactPose(impact,age,run={}){
  const amount=(impact.guarded?.45:1)*(run.attack>0?.35:1);
  return {pitch:-.18*w*amount,roll:.055*w*amount,head:.10*w*amount};
 }
+// Additive anticipation and follow-through on top of the authored sword clip.
+export function comboStrikePose(remaining,index=1){
+ const zero={pitch:0,yaw:0,roll:0,head:0};
+ if(!Number.isFinite(remaining)||remaining<=0||remaining>=.28||![1,2,3].includes(index))return zero;
+ const u=1-remaining/.28;
+ const envelope=Math.sin(Math.PI*u)**2;
+ const sweep=Math.sin(2*Math.PI*u)*envelope;
+ const direction=index===2?-1:1,heavy=index===3?1.35:1;
+ return {pitch:(index===3?.16:.07)*envelope,
+  yaw:direction*.20*heavy*sweep,roll:direction*.075*heavy*envelope,
+  head:-direction*.055*envelope};
+}
 function makeCombatReview(T,root,model){
  const chest=model.getObjectByName('Torso'),head=model.getObjectByName('Head');
  if(!chest?.isBone||!head?.isBone)return null;
  let seen=null,age=0,saved=null;const stats={};
  function restore(){if(saved){chest.quaternion.copy(saved[0]);head.quaternion.copy(saved[1]);saved=null;root.updateMatrixWorld(true);}}
- function update(run,dt){
+ function update(run,dt,comboIndex=0){
   if(run.impact!==seen){seen=run.impact;age=0;}
   age+=Math.max(0,Math.min(.1,dt));
-  const pose=impactPose(seen,age,run);Object.assign(stats,pose,{active:Boolean(pose.pitch),age:seen?age:0});
-  if(!pose.pitch)return;
+  const hit=impactPose(seen,age,run);
+  const strike=run.dodge>0||run.guard>0?comboStrikePose(0):comboStrikePose(run.attack,comboIndex);
+  const pose={pitch:hit.pitch+strike.pitch,yaw:strike.yaw,roll:hit.roll+strike.roll,head:hit.head+strike.head};
+  const active=Object.values(pose).some(v=>Math.abs(v)>1e-7);
+  Object.assign(stats,pose,{active,age:seen?age:0,comboIndex,strike});
+  if(!active)return;
   saved=[chest.quaternion.clone(),head.quaternion.clone()];
-  chest.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(pose.pitch,0,pose.roll))).normalize();
-  head.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(pose.head,0,0))).normalize();
+  chest.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(pose.pitch,pose.yaw,pose.roll))).normalize();
+  head.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(pose.head,-pose.yaw*.24,0))).normalize();
   root.updateMatrixWorld(true);
  }
  return {restore,update,stats};
@@ -809,12 +825,12 @@ export async function loadAvatar(T,GLTFLoader){
   if(name==='Run'&&speed!==null)next.setEffectiveTimeScale(locomotionRate(speed));
   mixer.update(dt);
  }
- function step(time,dt,moving,run,terrain,speed=null){
+ function step(time,dt,moving,run,terrain,speed=null,comboIndex=0){
   restoreRagdoll();handIK?.restore();combatReview?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;
-  footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt);handIK?.update(run,dt);
+  footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt,comboIndex);handIK?.update(run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));

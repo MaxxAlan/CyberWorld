@@ -898,3 +898,22 @@ test('hybrid elastic surface retires pending GPU projection on reset',async()=>{
  const c=createHybridElasticSurface([[0,0,0]],{clock:()=>0,open:async()=>({project:()=>new Promise(r=>resolve=r),dispose:()=>closed++})});
  c.hit([0,0,0],[0,1,0]);await flush();c.advance(.025);await flush();c.reset();resolve(new Float32Array([0,.1,0,0]));await flush();assert.equal(c.stats().maxDisplacement,0);assert.equal(closed,1);c.dispose();
 });
+
+
+test('additive combo poses distinguish three strikes and recover to neutral',async()=>{
+ const {comboStrikePose}=await import('../assets/avatar.mjs');
+ const neutral={pitch:0,yaw:0,roll:0,head:0};
+ for(const index of [1,2,3]){
+  assert.deepEqual(comboStrikePose(.28,index),neutral);
+  assert.deepEqual(comboStrikePose(0,index),neutral);
+  for(let i=1;i<280;i++){
+   const p=comboStrikePose(i/1000,index);
+   assert.ok(Object.values(p).every(Number.isFinite));
+   assert.ok(Math.abs(p.yaw)<=.27&&Math.abs(p.pitch)<=.16&&Math.abs(p.roll)<=.102);
+  }
+ }
+ assert.deepEqual(comboStrikePose(NaN,1),neutral);
+ assert.deepEqual(comboStrikePose(.14,0),neutral);
+ assert.ok(comboStrikePose(.21,1).yaw*comboStrikePose(.21,2).yaw<0);
+ assert.ok(comboStrikePose(.14,3).pitch>comboStrikePose(.14,1).pitch);
+});

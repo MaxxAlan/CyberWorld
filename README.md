@@ -147,3 +147,12 @@ telemetry exposes the actual animated blade and target positions. The live
 case selects the CPU fragment solver to separate animation/contact correctness
 from GPU adapter availability; GPU physics execution is covered by its separate
 workflow. A failing target search is a failed case, not a successful fallback.
+
+### Additive combat animation review
+
+Use `?comboReview=1&combatReview=1` on the play page to combine the existing
+three-strike input chain with bounded torso anticipation, alternating twist,
+follow-through and a heavier third-strike pose. The authored sword clip and
+mounted weapon remain in use. The layer restores original bone rotations each
+frame and returns to neutral at either end of the strike. Damage, timings and
+quest progression are unchanged; visual quality still requires browser review.
