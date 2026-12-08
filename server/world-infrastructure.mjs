@@ -3,7 +3,7 @@ import {parsePopulationAddress} from './world-population.mjs';
 const minor=r=>r.born===true&&r.age_hours<18*8760;
 const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 export function serviceInfrastructure(input,buildings,day){
- if(!Array.isArray(input)||input.length>200||!Array.isArray(buildings)||buildings.length>68||!Number.isSafeInteger(day)||day<0)throw new RangeError('invalid infrastructure batch');
+ if(!Array.isArray(input)||input.length>200||!Array.isArray(buildings)||buildings.length>72||!Number.isSafeInteger(day)||day<0)throw new RangeError('invalid infrastructure batch');
  const ids=new Set(),slots=new Set();
  const rows=input.map(r=>{
   if(!parsePopulationAddress(r.npc_id)||ids.has(r.npc_id)||!int(r.material,0,1000)||!int(r.health,0,100)||!int(r.age_hours,0,1051200))throw new TypeError('invalid resident');
@@ -45,7 +45,7 @@ export function allocateInfrastructure(rows,assets,hour){
  return {capacity,shelter:new Set(shelter.map(r=>r.npc_id)),water:new Set(water.map(r=>r.npc_id)),farm:new Set(farm.map(r=>r.npc_id)),workshop:new Set(workshop.map(r=>r.npc_id))};
 }
 export async function prepareInfrastructure(db,shard,hour,rows){
- const {rows:buildings}=await db.query('SELECT kind,slot,built_day,condition,serviced_day FROM world_settlement_building WHERE shard=$1 ORDER BY kind,slot LIMIT 69',[shard]);
+ const {rows:buildings}=await db.query('SELECT kind,slot,built_day,condition,serviced_day FROM world_settlement_building WHERE shard=$1 ORDER BY kind,slot LIMIT 73',[shard]);
  const service=serviceInfrastructure(rows,buildings,Math.floor(hour/24));
  for(const b of service.changed){
   const written=await db.query('UPDATE world_settlement_building SET condition=$4,serviced_day=$5 WHERE shard=$1 AND kind=$2 AND slot=$3 AND (serviced_day IS NULL OR serviced_day<$5)',[shard,b.kind,b.slot,b.condition,b.serviced_day]);
