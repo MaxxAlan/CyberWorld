@@ -1,3 +1,13 @@
+// One-shot animation durations match rules.mjs, not the original FBX FPS.
+export function avatarMotion(run,moving){
+ if(run.dodge>.0)return {name:'Roll',duration:.55};
+ if(run.attack>.0)return {name:'Run_swordAttack',duration:.28};
+ return {name:moving?'Run':'Idle',duration:null};
+}
+export function capePoint(u,v,time,drive){
+ const flutter=(Math.sin(u*8+v*3-time*4.2)*(.023+.06*v)+drive*.14)*v;
+ return [u*(.285+.18*v),1.284-.83*v+.08*u*u*v,-.21-.20*v+flutter];
+}
 function smoothFabric(T,geo){
  const p=geo.attributes.position,n=geo.attributes.normal,table=new Map(),keys=[];
  if(!n)return;
@@ -57,23 +67,43 @@ export async function loadAvatar(T,GLTFLoader){
  g.beginPath();g.moveTo(64,61);g.lineTo(78,83);g.lineTo(64,104);g.lineTo(50,83);g.closePath();g.stroke();
  const weave=new T.CanvasTexture(canvas);weave.colorSpace=T.SRGBColorSpace;weave.anisotropy=4;
  const cloak=new T.Mesh(new T.PlaneGeometry(1,1,16,20),new T.MeshStandardMaterial({map:weave,roughness:.91,side:T.DoubleSide}));
- const trim=new T.Mesh(new T.PlaneGeometry(1,1,16,20),new T.MeshStandardMaterial({color:0x8d3d32,roughness:.88,side:T.DoubleSide}));
- cloak.castShadow=true;cloak.receiveShadow=true;root.add(cloak,trim);
+ const trim=new T.Mesh(new T.PlaneGeometry(1,1,16,2),new T.MeshStandardMaterial({color:0x8d3d32,roughness:.88,side:T.DoubleSide}));
+ cloak.castShadow=true;cloak.receiveShadow=true;trim.castShadow=true;trim.receiveShadow=true;
+ // The animated surface extends outside the initial flat plane bounds.
+ cloak.frustumCulled=trim.frustumCulled=false;root.add(cloak,trim);
  // Keep the fabric on the moving torso rather than the fixed camera-facing root.
  root.updateMatrixWorld(true);const carrier=new T.Group();root.add(carrier);
  model.getObjectByName('Torso').attach(carrier);carrier.add(cloak,trim);
  const a=cloak.geometry.attributes.position, b=trim.geometry.attributes.position;
+ a.setUsage(T.DynamicDrawUsage);b.setUsage(T.DynamicDrawUsage);
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
- let current=null;
- function anim(name,dt){const next=actions.get(name)??actions.get('Idle');if(next!==current){current?.fadeOut(.12);next.reset().fadeIn(.12).play();current=next;}if(next)next.timeScale=name==='Run'?1.35:1;mixer.update(dt);}
+ let current=null,drive=0,lastAttack=0,lastDodge=0;
+ function anim(motion,dt,restart){
+  const {name,duration}=motion,next=actions.get(name)??actions.get('Idle');
+  if(!next)return;
+  if(next!==current||restart){
+   if(next!==current)current?.fadeOut(.10);
+   next.reset();next.enabled=true;next.setEffectiveWeight(1);
+   next.setLoop(duration?T.LoopOnce:T.LoopRepeat,duration?1:Infinity);
+   next.clampWhenFinished=Boolean(duration);
+   if(duration)next.setDuration(duration);else next.setEffectiveTimeScale(name==='Run'?1.35:1);
+   next.fadeIn(duration?.045:.12).play();current=next;
+  }
+  mixer.update(dt);
+ }
  function step(time,dt,moving,run){
-  anim(run.dodge>.06?'Roll':run.attack>.02?'Run_swordAttack':moving?'Run':'Idle',dt);
+  const motion=avatarMotion(run,moving);
+  const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
+  anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
   weapon.visible=run.blade;
+  drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++){
-   const index=j*17+i,v=j/20,u=(i/16-.5)*2;
-   const flutter=Math.sin(u*8+v*3-time*4.2)*(.023+.06*v)+(moving?.14:0)*v;
-   a.setXYZ(index,u*(.285+.18*v),1.284-.83*v+.08*u*u*v,-.21-.20*v+flutter);
-   b.setXYZ(index,u*(.285+.18*(.91+v*.09)),.55-.084*v+.08*u*u,-.395+Math.sin(u*8+2.85-time*4.2)*.075+(moving?.14:0)-.013);
+   a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
+  }
+  // Trim samples the same deformed fabric rows, with a small depth offset.
+  for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){
+   const [x,y,z]=capePoint((i/16-.5)*2,.9+j*.05,time,drive);
+   b.setXYZ(j*17+i,x,y,z-.003);
   }
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }

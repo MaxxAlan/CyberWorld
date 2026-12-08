@@ -133,3 +133,18 @@ test('verge vegetation is deterministic and stays off the playable corridor',asy
   assert.ok(p.size>=.35&&p.size<=1.1);
  }
 });
+
+test('avatar one-shot animation priorities and timing match combat rules',async()=>{
+ const {avatarMotion}=await import('../assets/avatar.mjs');
+ const r=makeRun();assert.deepEqual(avatarMotion(r,false),{name:'Idle',duration:null});
+ assert.equal(avatarMotion(r,true).name,'Run');
+ r.blade=true;action(r,'attack');assert.deepEqual(avatarMotion(r,true),{name:'Run_swordAttack',duration:r.attack});
+ action(r,'dodge');assert.deepEqual(avatarMotion(r,true),{name:'Roll',duration:r.dodge});
+ tick(r,.6);assert.equal(avatarMotion(r,false).name,'Idle');
+});
+test('cape shoulders stay anchored while the hem responds to movement',async()=>{
+ const {capePoint}=await import('../assets/avatar.mjs');
+ assert.deepEqual(capePoint(.5,0,0,0),capePoint(.5,0,2,1));
+ assert.ok(capePoint(.5,1,0,1)[2]>capePoint(.5,1,0,0)[2]);
+ for(let i=0;i<=20;i++)assert.ok(capePoint(.5,i/20,10,.5).every(Number.isFinite));
+});
