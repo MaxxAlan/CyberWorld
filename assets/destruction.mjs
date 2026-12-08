@@ -29,8 +29,8 @@ export function createDurability(ids,max=3){
  }
  return {hit,reset(){for(const [id,n] of initial)health.set(id,n);},alive:id=>!health.has(id)||health.get(id)>0,stats:()=>({targets:health.size,destroyed:[...health.values()].filter(v=>v===0).length,health:Object.fromEntries(health)})};
 }
-export function createDestruction(T,scene,entries,materialMode=false,fractureMode=false){
- const fracture=fractureMode?createFractureReview(T,scene):null;
+export function createDestruction(T,scene,entries,materialMode=false,fractureMode=false,volumetric=false){
+ const fracture=fractureMode?createFractureReview(T,scene,48,volumetric):null;
  const anchors=entries.filter(({o})=>/^(Drill dummy \| torso|Practice target \| (straw effigy|body))$/.test(o.name));
  const groups=new Map(anchors.map(({id,o})=>[id,{origin:o.position.clone(),members:[],kind:contactMaterial(o.name)}]));
  const membership=new Map();

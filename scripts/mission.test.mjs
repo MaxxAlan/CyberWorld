@@ -617,3 +617,22 @@ test('surface fracture rejects invalid indices and handles degenerate bounds',as
  const parts=partitionTriangles(v,[0,1,2],100);
  assert.equal(parts.length,1);assert.deepEqual(parts[0].center,[0,1,0]);
 });
+
+const cubeV=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+const cubeI=[0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,3,7,6,3,6,2,0,4,7,0,7,3,1,2,6,1,6,5];
+test('convex planar fracture closes both halves and preserves volume',async()=>{
+ const {splitConvex}=await import('../assets/fracture.mjs');
+ for(const axis of [0,1,2]){
+  const s=splitConvex(cubeV,cubeI,axis);
+  assert.ok(s);assert.ok(s.audits.every(a=>a.closed&&a.volume>0));
+  assert.ok(Math.abs(s.originalVolume-8)<1e-9);
+  assert.ok(Math.abs(s.audits.reduce((sum,a)=>sum+a.volume,0)-8)<1e-9);
+  assert.ok(s.capTriangles>0);
+ }
+});
+test('convex planar fracture rejects open surfaces and invalid cuts',async()=>{
+ const {splitConvex}=await import('../assets/fracture.mjs');
+ assert.equal(splitConvex(cubeV,cubeI.slice(3)),null);
+ assert.equal(splitConvex(cubeV,cubeI,3),null);
+ assert.equal(splitConvex(cubeV,cubeI,0,0),null);
+});
