@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -324,4 +324,22 @@ test('XPBD tether projection and sustained cloth stability',async()=>{
  const out=clothMetrics(f,clothReference(f,120,5,1,[0,0,0],true));
  assert.ok(out.finite&&out.anchorError===0&&out.maxStretch<1.5);
  assert.equal((await probeClothGPU({gpu:null,xpbd:true})).backend,'cpu');
+});
+
+test('cloth hash point separation matches brute force including collisions and negative cells',()=>{
+ const f=makeGPUCloth(9,9),b=f.state.slice();
+ for(let i=9;i<81;i++){b[i*8]=-(i%3)*.003;b[i*8+1]=1.1+(i%5)*.001;b[i*8+2]=-.3;}
+ const expected=clothSelfReference(f,b),h=clothHashSeparation(f,b,1);
+ assert.ok(h.contacts>0);assert.deepEqual(h.state,expected);
+ assert.deepEqual(h.state.slice(0,9*8),b.slice(0,9*8));
+});
+test('hashed XPBD matches full brute force pipeline at both cape resolutions',()=>{
+ for(const [c,r] of [[17,21],[33,41]]){
+  const f=makeGPUCloth(c,r),a=clothReference(f,12,5,.6,[0,0,0],true),b=clothReference(f,12,5,.6,[0,0,0],true,true);
+  assert.deepEqual(a,b);
+  const h=clothHashSeparation(f,b);assert.ok(h.checks<h.bruteChecks/10);
+ }
+});
+test('hashed self collision retains explicit unavailable fallback',async()=>{
+ assert.equal((await probeClothGPU({gpu:null,hashed:true})).backend,'cpu');
 });

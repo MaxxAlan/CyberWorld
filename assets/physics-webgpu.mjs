@@ -1354,7 +1354,7 @@ fn clearance(@builtin(global_invocation_id) id:vec3<u32>){
  var a=nodes[id.x];if(a.p.w>0.0){a.p.z=min(a.p.z,-0.17);nodes[id.x]=a;}
 }
 `;
-export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[0,0,0],xpbd=false){
+export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[0,0,0],xpbd=false,hashed=false){
  if(!Number.isInteger(steps)||steps<1||steps>120||!Number.isInteger(passes)||passes<1||passes>12||![drive,...acceleration].every(Number.isFinite)||drive<0||drive>1)throw Error('invalid cloth controls');
  const a=fixture.state.slice(),n=a.length/8;
  for(let step=1;step<=steps;step++){
@@ -1372,7 +1372,7 @@ export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[
     if(xpbd){const alpha=clothCompliance(e.stiff)*14400,old=multipliers.get(e)??0,delta=(len-e.len-alpha*old)/(wa+wb+alpha);multipliers.set(e,Math.fround(old+delta));s=delta/len;}
     for(let k=0;k<3;k++){a[i+k]+=d[k]*s*wa;a[j+k]-=d[k]*s*wb;}
    }
-   if(xpbd){clothTetherReference(fixture,a);a.set(clothSelfReference(fixture,a));}
+   if(xpbd){clothTetherReference(fixture,a);a.set(hashed?clothHashSeparation(fixture,a).state:clothSelfReference(fixture,a));}
    for(let i=0;i<n;i++)if(a[i*8+3])a[i*8+2]=Math.min(-.17,a[i*8+2]);
   }
  }
@@ -1388,8 +1388,9 @@ export function clothMetrics(fixture,state){
  }
  return {finite:state.every(Number.isFinite),maxStretch,anchorError,maxBackPenetration,maxDisplacement};
 }
-export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,grids=[[17,21],[33,41]],steps=12,passes=5,samples=3,xpbd=false}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:xpbd?'colored XPBD cape, tethers and nonlocal point separation':'colored PBD cape; fixed anchors and back-plane proxy, no self collision',rows:[]};
+export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,grids=[[17,21],[33,41]],steps=12,passes=5,samples=3,xpbd=false,hashed=false}={}){
+ if(hashed)xpbd=true;
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:hashed?'colored XPBD cape, tethers and hashed point separation':xpbd?'colored XPBD cape, tethers and nonlocal point separation':'colored PBD cape; fixed anchors and back-plane proxy, no self collision',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -1398,10 +1399,11 @@ export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>perfo
   if(signal?.aborted)return {...report,status:'cancelled'};
   device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
-  const module=device.createShaderModule({code:xpbd?XPBD_CLOTH_WGSL:CLOTH_WGSL});
+  const module=device.createShaderModule({code:hashed?HASH_CLOTH_WGSL:xpbd?XPBD_CLOTH_WGSL:CLOTH_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('cloth WGSL compilation failed: '+info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
   const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
-  const advance=await compile('advance'),tick=await compile('tick'),constrain=await compile(xpbd?'xpbd':'constrain'),clearance=await compile('clearance'),tether=xpbd?await compile('tether'):null,separate=xpbd?await compile('separate'):null;
+  const advance=await compile('advance'),tick=await compile('tick'),constrain=await compile(xpbd?'xpbd':'constrain'),clearance=await compile('clearance'),tether=xpbd?await compile('tether'):null,separate=xpbd?await compile(hashed?'separateHash':'separate'):null;
+  const clearHash=hashed?await compile('clearHash'):null,insertHash=hashed?await compile('insertHash'):null;
   for(const [cols,rows] of grids){
    if(signal?.aborted)return {...report,status:'cancelled'};
    const fixture=makeGPUCloth(cols,rows),expected=clothReference(fixture,steps,passes,.6,[0,0,0],xpbd),size=fixture.state.byteLength,buffers=[],groups=Math.ceil(cols*rows/64);
@@ -1413,7 +1415,10 @@ export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>perfo
     const ab=bind(advance,[[0,state],[2,clock],[3,config]]),tb=bind(tick,[[2,clock]]),cb=bind(clearance,[[0,state]]);
     const scratch=xpbd?alloc(size,U.STORAGE|U.COPY_SRC):null,tethers=xpbd?alloc(fixture.tethers.byteLength,U.STORAGE|U.COPY_DST):null;
     if(xpbd)device.queue.writeBuffer(tethers,0,fixture.tethers);
-    const tetherBind=xpbd?bind(tether,[[0,state],[3,config],[6,tethers]]):null,selfBind=xpbd?bind(separate,[[0,state],[3,config],[5,scratch]]):null;
+    const buckets=hashed?Math.max(64,2**Math.ceil(Math.log2(cols*rows*4))):0;
+    const heads=hashed?alloc(buckets*4,U.STORAGE):null,links=hashed?alloc(cols*rows*4,U.STORAGE):null;
+    const clearBind=hashed?bind(clearHash,[[7,heads]]):null,insertBind=hashed?bind(insertHash,[[0,state],[3,config],[7,heads],[8,links]]):null;
+    const tetherBind=xpbd?bind(tether,[[0,state],[3,config],[6,tethers]]):null,selfBind=xpbd?bind(separate,hashed?[[0,state],[3,config],[5,scratch],[7,heads],[8,links]]:[[0,state],[3,config],[5,scratch]]):null;
     const colorBinds=fixture.colors.map(color=>{
      const data=new ArrayBuffer(color.length*16),v=new DataView(data);
      color.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setFloat32(o+12,e.stiff,true);});
@@ -1428,7 +1433,7 @@ export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>perfo
      for(let s=0;s<steps;s++){
       if(xpbd)for(const color of colorBinds)encoder.clearBuffer(color.lambda);
       pass(advance,ab,groups);pass(tick,tb,1);
-      for(let k=0;k<passes;k++){for(const color of colorBinds)pass(constrain,color.bind,color.groups);if(xpbd){pass(tether,tetherBind,groups);pass(separate,selfBind,groups);encoder.copyBufferToBuffer(scratch,0,state,0,size);}pass(clearance,cb,groups);}
+      for(let k=0;k<passes;k++){for(const color of colorBinds)pass(constrain,color.bind,color.groups);if(xpbd){pass(tether,tetherBind,groups);if(hashed){pass(clearHash,clearBind,Math.ceil(buckets/64));pass(insertHash,insertBind,groups);}pass(separate,selfBind,groups);encoder.copyBufferToBuffer(scratch,0,state,0,size);}pass(clearance,cb,groups);}
      }
      encoder.copyBufferToBuffer(state,0,read,0,size);device.queue.submit([encoder.finish()]);
      await read.mapAsync(M.READ);try{return new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
@@ -1437,12 +1442,12 @@ export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>perfo
     const n=Math.max(1,Math.min(10,Math.floor(samples)||1));
     for(let i=0;i<n;i++){
      if(signal?.aborted)return {...report,status:'cancelled'};
-     let start=now();clothReference(fixture,steps,passes,.6,[0,0,0],xpbd);cpu+=now()-start;
+     let start=now();clothReference(fixture,steps,passes,.6,[0,0,0],xpbd,hashed);cpu+=now()-start;
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,1e-3);if(!cmp.pass)parity=cmp;
      metrics=clothMetrics(fixture,actual);if(!metrics.finite||metrics.anchorError>1e-6||metrics.maxBackPenetration>1e-6)parity={...parity,pass:false};
     }
-    report.rows.push({cols,rows,vertices:cols*rows,constraints:fixture.edges.length,colors:fixture.colors.length,steps,passes,xpbd,dispatches:steps*(2+passes*(fixture.colors.length+(xpbd?3:1))),cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({cols,rows,vertices:cols*rows,constraints:fixture.edges.length,colors:fixture.colors.length,steps,passes,xpbd,hashed,dispatches:steps*(2+passes*(fixture.colors.length+(hashed?5:xpbd?3:1))),cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
@@ -1522,6 +1527,99 @@ fn separate(@builtin(global_invocation_id) id:vec3<u32>){
    var dir=vec3<f32>(select(1.0,-1.0,i<j),0.0,0.0);
    if(len>1e-8){dir=d/len;}
    dp+=dir*s;hits++;
+  }
+  if(hits>0u){a.p=vec4<f32>(a.p.xyz+dp/f32(hits),a.p.w);}
+ }
+ scratch[i]=a;
+}
+`;
+
+// Hashed nonlocal point collision: one vertex per bucket-chain entry,
+// exact cell filtering, sorted CPU candidate traversal for reference parity.
+export function clothHashSeparation(fixture,state,bucketOverride){
+ const n=state.length/8,cols=fixture.cols,thickness=Math.min(.015,.25/(cols-1),.4/(fixture.rows-1)),cellSize=thickness*2;
+ if(n!==cols*fixture.rows||!state.every(Number.isFinite))throw Error('invalid cloth state');
+ const buckets=bucketOverride??Math.max(64,2**Math.ceil(Math.log2(n*4)));
+ if(!Number.isInteger(buckets)||buckets<1||buckets>16384)throw Error('invalid bucket count');
+ const heads=new Uint32Array(buckets),links=new Uint32Array(n),cells=new Int32Array(n*3);
+ const hash=(x,y,z)=>((Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791))>>>0)%buckets;
+ for(let i=0;i<n;i++){
+  for(let k=0;k<3;k++){const c=Math.floor(state[i*8+k]/cellSize);if(Math.abs(c)>1e6)throw Error('cloth cell out of range');cells[i*3+k]=c;}
+  const c=i*3,h=hash(cells[c],cells[c+1],cells[c+2]);links[i]=heads[h];heads[h]=i+1;
+ }
+ const out=state.slice();let visits=0,checks=0,contacts=0,bruteChecks=0;
+ for(let i=0;i<n;i++){
+  const a=i*8,c=i*3;if(!state[a+3])continue;
+  bruteChecks+=n;
+  const candidates=[];
+  for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+   const tx=cells[c]+x,ty=cells[c+1]+y,tz=cells[c+2]+z;
+   for(let l=heads[hash(tx,ty,tz)];l;l=links[l-1]){
+    visits++;const j=l-1,jc=j*3;
+    if(cells[jc]!==tx||cells[jc+1]!==ty||cells[jc+2]!==tz)continue;
+    if(Math.abs(i%cols-j%cols)<=2&&Math.abs(Math.floor(i/cols)-Math.floor(j/cols))<=2)continue;
+    candidates.push(j);
+   }
+  }
+  candidates.sort((a,b)=>a-b);
+  const dp=[0,0,0];let hits=0;
+  for(const j of candidates){
+   checks++;const b=j*8,dx=state[a]-state[b],dy=state[a+1]-state[b+1],dz=state[a+2]-state[b+2],d2=dx*dx+dy*dy+dz*dz;
+   if(d2>=thickness*thickness)continue;
+   const len=Math.sqrt(d2),s=(thickness-len)/(1+state[b+3]);
+   if(len>1e-8){dp[0]+=dx/len*s;dp[1]+=dy/len*s;dp[2]+=dz/len*s;}else dp[0]+=(i<j?-1:1)*s;
+   hits++;contacts++;
+  }
+  if(hits)for(let k=0;k<3;k++)out[a+k]+=dp[k]/hits;
+ }
+ return {state:out,visits,checks,contacts,bruteChecks,buckets};
+}
+export const HASH_CLOTH_WGSL=XPBD_CLOTH_WGSL+`
+@group(0) @binding(7) var<storage,read_write> heads:array<atomic<u32>>;
+@group(0) @binding(8) var<storage,read_write> links:array<u32>;
+fn thickness()->f32 {
+ let cols=u32(config.pad);let rows=arrayLength(&nodes)/cols;
+ return min(0.015,min(0.25/f32(cols-1u),0.4/f32(rows-1u)));
+}
+fn cell(p:vec3<f32>)->vec3<i32>{return vec3<i32>(floor(p/(2.0*thickness())));}
+fn bucket(c:vec3<i32>)->u32{
+ let u=bitcast<vec3<u32>>(c);
+ return ((u.x*73856093u)^(u.y*19349663u)^(u.z*83492791u))%arrayLength(&heads);
+}
+@compute @workgroup_size(64)
+fn clearHash(@builtin(global_invocation_id) id:vec3<u32>){
+ if(id.x<arrayLength(&heads)){atomicStore(&heads[id.x],0u);}
+}
+@compute @workgroup_size(64)
+fn insertHash(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=arrayLength(&nodes)){return;}
+ links[i]=atomicExchange(&heads[bucket(cell(nodes[i].p.xyz))],i+1u);
+}
+@compute @workgroup_size(64)
+fn separateHash(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;let count=arrayLength(&nodes);if(i>=count){return;}
+ let cols=u32(config.pad);let thick=thickness();
+ var a=nodes[i];var dp=vec3<f32>(0.0);var hits=0u;
+ if(a.p.w>0.0){
+  let c=cell(a.p.xyz);
+  for(var x=-1;x<=1;x++){
+   for(var y=-1;y<=1;y++){
+    for(var z=-1;z<=1;z++){
+     let cellKey=c+vec3<i32>(x,y,z);
+     var link=atomicLoad(&heads[bucket(cellKey)]);
+     while(link!=0u){
+      let j=link-1u;link=links[j];
+      if(abs(i32(i%cols)-i32(j%cols))<=2 && abs(i32(i/cols)-i32(j/cols))<=2){continue;}
+      let b=nodes[j];if(any(cell(b.p.xyz)!=cellKey)){continue;}
+      let d=a.p.xyz-b.p.xyz;let d2=dot(d,d);
+      if(d2>=thick*thick){continue;}
+      let len=sqrt(d2);let s=(thick-len)/(1.0+b.p.w);
+      var dir=vec3<f32>(select(1.0,-1.0,i<j),0.0,0.0);
+      if(len>1e-8){dir=d/len;}
+      dp+=dir*s;hits++;
+     }
+    }
+   }
   }
   if(hits>0u){a.p=vec4<f32>(a.p.xyz+dp/f32(hits),a.p.w);}
  }
