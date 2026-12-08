@@ -1,0 +1,96 @@
+const validMinute=m=>Number.isSafeInteger(m)&&m>=0;
+const id=/^cw:npc:[0-9]{8}$/;
+const bounded=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
+export const FOOD_PRICE=2;
+export const GOODS_PRICE=3;
+export const MAX_TRADES=32;
+export function initialEconomy(){return {coin:20,food:4,goods:0,hunger:0};}
+const sum=(rows,k)=>rows.reduce((n,r)=>n+r[k],0);
+// One economic hour; no replay of missed hours. Initial endowment and
+// occupational production are explicit sources; consumption is a sink.
+export function stepEconomy(input){
+  if(!Array.isArray(input)||input.length>200)throw new RangeError('invalid shard batch');
+  const seen=new Set();
+  const rows=input.map(row=>{
+    if(!id.test(row.npc_id||'')||seen.has(row.npc_id)||
+      !bounded(row.coin,1000000)||!bounded(row.food,1000)||!bounded(row.goods,1000)||!bounded(row.hunger,100))
+      throw new TypeError('invalid economy row');
+    seen.add(row.npc_id);return {...row};
+  }).sort((a,b)=>a.npc_id.localeCompare(b.npc_id));
+  const before={coin:sum(rows,'coin'),food:sum(rows,'food'),goods:sum(rows,'goods')};
+  let producedFood=0,producedGoods=0,consumedFood=0;
+  const trades=[];
+  for(const row of rows){
+    if(row.action==='work'){
+      if(row.occupation==='farmer'||row.occupation==='cook'){
+        const n=Math.min(3,1000-row.food);row.food+=n;producedFood+=n;
+      }else if(['smith','carpenter','weaver','herbalist','scribe'].includes(row.occupation)){
+        const n=Math.min(2,1000-row.goods);row.goods+=n;producedGoods+=n;
+      }
+    }
+    row.hunger=Math.min(100,row.hunger+5);
+    if(row.hunger>=15&&row.food>0){row.food--;row.hunger=Math.max(0,row.hunger-15);consumedFood++;}
+  }
+  // A fixed-price shard-wide abstract market, not proximity-based trading.
+  // Every transfer preserves total coin and the traded item count.
+  for(const buyer of rows){
+    if(trades.length>=MAX_TRADES)break;
+    const item=buyer.food<2?'food':buyer.occupation==='merchant'&&buyer.goods<2?'goods':null;
+    if(!item)continue;
+    const price=item==='food'?FOOD_PRICE:GOODS_PRICE;
+    if(buyer.coin<price)continue;
+    const seller=rows.find(s=>s.npc_id!==buyer.npc_id&&s[item]>(item==='food'?3:1)&&s.coin<=1000000-price);
+    if(!seller)continue;
+    seller[item]--;buyer[item]++;seller.coin+=price;buyer.coin-=price;
+    trades.push({buyer:buyer.npc_id,seller:seller.npc_id,item,quantity:1,price});
+  }
+  const after={coin:sum(rows,'coin'),food:sum(rows,'food'),goods:sum(rows,'goods')};
+  if(after.coin!==before.coin||after.food!==before.food+producedFood-consumedFood||
+     after.goods!==before.goods+producedGoods)throw Error('ECONOMY_CONSERVATION');
+  return {rows,trades,ledger:{before,after,producedFood,producedGoods,consumedFood}};
+}
+export function createNPCEconomy(pool){
+  if(typeof pool?.connect!=='function')throw new TypeError('database pool required');
+  return {async tickShard(shard,minute){
+    if(!Number.isInteger(shard)||shard<1||shard>=120000||!validMinute(minute))throw new RangeError('invalid tick');
+    const hour=Math.floor(minute/60),db=await pool.connect();
+    try{
+      await db.query('BEGIN');
+      await db.query('SELECT pg_advisory_xact_lock($1::integer,$2::integer)',[1616,shard]);
+      const tick=await db.query(`INSERT INTO world_economy_tick(shard,last_hour) VALUES($1,$2)
+        ON CONFLICT(shard) DO UPDATE SET last_hour=EXCLUDED.last_hour
+        WHERE world_economy_tick.last_hour<EXCLUDED.last_hour`,[shard,hour]);
+      if(!tick.rowCount){await db.query('COMMIT');return {shard,hour,updated:0,trades:0};}
+      const {rows}=await db.query(`SELECT e.entity_id AS npc_id,e.profile->>'occupation' AS occupation,s.action,
+        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger
+        FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
+        LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id
+        WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1'
+        AND s.world_minute=$2 AND (a.last_hour IS NULL OR a.last_hour<$3)
+        ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute,hour]);
+      const next=stepEconomy(rows);
+      let updated=0;
+      if(next.rows.length){
+        const values=next.rows.map(({npc_id,coin,food,goods,hunger})=>({npc_id,coin,food,goods,hunger,last_hour:hour}));
+        const result=await db.query(`INSERT INTO world_npc_economy(npc_id,coin,food,goods,hunger,last_hour)
+          SELECT npc_id,coin,food,goods,hunger,last_hour FROM jsonb_to_recordset($1::jsonb)
+          AS r(npc_id text,coin integer,food integer,goods integer,hunger integer,last_hour bigint)
+          ON CONFLICT(npc_id) DO UPDATE SET coin=EXCLUDED.coin,food=EXCLUDED.food,goods=EXCLUDED.goods,
+          hunger=EXCLUDED.hunger,last_hour=EXCLUDED.last_hour,revision=world_npc_economy.revision+1
+          WHERE world_npc_economy.last_hour<EXCLUDED.last_hour`,[JSON.stringify(values)]);
+        updated=result.rowCount;
+        if(updated!==values.length)throw Error('ECONOMY_WRITE_CONFLICT');
+      }
+      await db.query('COMMIT');
+      return {shard,hour,updated,trades:next.trades.length,ledger:next.ledger};
+    }catch(e){try{await db.query('ROLLBACK')}catch{}throw e;}
+    finally{db.release();}
+  }};
+}
+export function withNPCEconomy(simulation,economy){
+  return {async tickShard(shard,minute){
+    const world=await simulation.tickShard(shard,minute);
+    const market=await economy.tickShard(shard,minute);
+    return {world,market};
+  }};
+}
