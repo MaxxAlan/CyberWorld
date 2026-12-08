@@ -1134,3 +1134,27 @@ a prototype fiscal policy, not an election, legal system, treasury-funded
 construction, judicial enforcement or real political simulation.
 Relief is money, not guaranteed food delivery. Browser gameplay and
 the authored Entry Mission are unchanged.
+
+### Evidence-gated justice and restitution (V1.27)
+
+Apply `server/schema/world-justice.sql` after the governance migration.
+Enable WORLD_NPC_JUSTICE=1 with WORLD_NPC_GOVERNANCE=1 and its dependencies.
+The justice phase examines up to eight previously undecided trusted
+server-recorded NPC-on-NPC attack events per shard per tick. Cases need
+a healthy adult steward and an independent healthy adult guard, neither
+of whom is a party to the case. Missing officials defer the case. Direct
+victim memory is required for liability; hearsay alone does not suffice.
+Unavailable parties and minor offenders do not incur monetary penalties.
+Restitution is at most ten coins per event, preserving five coins for
+the liable NPC and respecting the victim's wallet limit. The event UUID
+is the unique case key; restitution and verdict commit atomically under
+the shared shard lock, with checked balance writes.
+
+Seven justice and twelve governance/social regression contracts passed
+in a JavaScript assertion harness with mock SQL against committed source.
+Native Node CI and real PostgreSQL migration/concurrency checks remain
+unverified. This is rule-based adjudication, not an independent investigation,
+trial, arrest, combat or player moderation system. Expired direct memory
+can lead to dismissal; cases involving the incumbent steward can remain
+deferred until replacement. No appeals, persistent unpaid debts or new
+gameplay attack ingestion are implemented. Browser gameplay is unchanged.
