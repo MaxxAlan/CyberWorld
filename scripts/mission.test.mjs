@@ -175,3 +175,19 @@ test('unmasked head blockout has closed, finite indexed geometry and human-scale
  const ys=m.positions.filter((_,i)=>i%3===1);
  assert.ok(Math.min(...ys)>1.2&&Math.max(...ys)<1.75);
 });
+
+test('facial channels remain bounded and react to combat state',async()=>{
+ const {faceChannels,smoothFace}=await import('../assets/avatar.mjs');
+ const neutral=faceChannels(0);
+ assert.equal(neutral.tension,0);assert.equal(faceChannels(2.1).blink,1);
+ assert.equal(faceChannels(0,{attack:.1}).tension,1);
+ assert.equal(faceChannels(0,{dodge:.2}).blink,.65);
+ for(let i=0;i<500;i++){
+  const f=faceChannels(i/60,{},true);
+  assert.ok(f.blink>=0&&f.blink<=1&&Math.abs(f.gazeX)<=.0035&&Math.abs(f.gazeY)<=.0015);
+  assert.ok(Object.values(f).every(Number.isFinite));
+ }
+ const target=faceChannels(2.1),mid=smoothFace(neutral,target,.016);
+ assert.ok(mid.blink>0&&mid.blink<1);
+ assert.deepEqual(smoothFace(neutral,target,0),neutral);
+});

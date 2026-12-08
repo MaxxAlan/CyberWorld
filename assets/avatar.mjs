@@ -1,3 +1,19 @@
+// Deterministic facial channels for the QA head; no dependency on frame rate.
+export function faceChannels(time,run={},moving=false){
+ const t=Number.isFinite(time)?Math.max(0,time):0;
+ const cycle=t%4.7,blink=Math.max(0,1-Math.abs(cycle-2.1)/.105);
+ const threat=run.fight?.phase==='warn'||run.attack>0;
+ const exertion=run.dodge>0||run.guard>0;
+ return {blink:Math.max(blink,exertion?.65:0),
+  gazeX:threat?0:Math.sin(t*.72)*.0035,
+  gazeY:threat?.001:Math.sin(t*.49)*.0015,
+  tension:threat?1:exertion?.7:moving?.3:0,
+  breath:moving?.5+.5*Math.sin(t*7):.5+.5*Math.sin(t*2.2)};
+}
+export function smoothFace(current,target,dt){
+ const alpha=1-Math.exp(-Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0))*24);
+ return Object.fromEntries(Object.keys(target).map(k=>[k,(current[k]??target[k])+((target[k])-(current[k]??target[k]))*alpha]));
+}
 // Experimental unmasked head blockout. Not a production facial rig.
 export function faceBlockout(){
  const rings=[
@@ -50,22 +66,41 @@ function makeHeadCandidate(T){
  const oval=(name,material,x,y,z,sx,sy,sz)=>{
   const o=new T.Mesh(sphere,material);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);head.add(o);return o;
  };
+ const eyes=[];
  for(const s of [-1,1]){
   oval('Ear',skin,s*.107,1.484,-.006,.017,.034,.021);
-  oval('Eye',white,s*.045,1.514,.092,.027,.009,.012);
-  oval('Iris',iris,s*.045,1.514,.103,.007,.007,.003);
-  oval('Pupil',pupil,s*.045,1.514,.105,.003,.004,.0015);
+  const globe=oval('Eye',white,s*.045,1.514,.092,.027,.009,.012);
+  const eyeIris=oval('Iris',iris,s*.045,1.514,.103,.007,.007,.003);
+  const eyePupil=oval('Pupil',pupil,s*.045,1.514,.105,.003,.004,.0015);
   const brow=oval('Brow',dark,s*.048,1.539,.097,.031,.004,.009);brow.rotation.z=s*.13;
+  const lid=oval('Eyelid',skin,s*.045,1.514,.108,.027,.009,.003);
+  lid.visible=false;eyes.push({s,globe,eyeIris,eyePupil,brow,lid});
   oval('Nostril',dark,s*.013,1.469,.119,.006,.003,.004);
  }
- oval('Upper lip',lips,0,1.425,.104,.030,.004,.006);
- oval('Lower lip',lips,0,1.418,.104,.028,.004,.006);
+ const upper=oval('Upper lip',lips,0,1.425,.104,.030,.004,.006);
+ const lower=oval('Lower lip',lips,0,1.418,.104,.028,.004,.006);
  oval('Scalp',hair,0,1.627,-.028,.110,.081,.111);
  for(let i=0;i<8;i++){
   const lock=oval('Swept hair volume',hair,-.074+i*.019,1.658+(i%3)*.008,.014-i*.003,.029,.041,.104);
   lock.rotation.y=-.53;lock.rotation.z=-.35;
  }
  head.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+ let state=faceChannels(0);
+ head.userData.stepFace=(time,dt,run,moving)=>{
+  state=smoothFace(state,faceChannels(time,run,moving),dt);
+  const {blink,gazeX,gazeY,tension,breath}=state;
+  for(const {s,globe,eyeIris,eyePupil,brow,lid} of eyes){
+   const aperture=Math.max(.05,1-blink);
+   globe.scale.y=.009*aperture;
+   eyeIris.scale.y=.007*aperture;eyePupil.scale.y=.004*aperture;
+   for(const o of [eyeIris,eyePupil]){o.position.x=s*.045+gazeX;o.position.y=1.514+gazeY*aperture;o.visible=blink<.82;}
+   lid.visible=blink>.12;lid.scale.y=.009*blink;lid.position.y=1.523-.009*blink;
+   brow.rotation.z=s*(.13+.15*tension);brow.position.y=1.539-.003*tension;
+  }
+  upper.scale.x=.030*(1-.08*tension);
+  lower.scale.x=.028*(1-.08*tension);
+  lower.position.y=1.418-.002*breath-.002*tension;
+ };
  return head;
 }
 // PBR tuning for each material in the original wardrobe export.
@@ -157,11 +192,11 @@ export async function loadAvatar(T,GLTFLoader){
  if(mounts.size!==14)throw new Error('Incomplete wardrobe');
  // Default gameplay retains the approved existing helmet silhouette. Opt-in
  // QA only, until visual comparison and deformation review approve replacement.
- let headCandidate=false;
+ let headCandidate=false,faceStep=null,faceTime=0;
  if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
   const candidate=makeHeadCandidate(T),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
-   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;}
+   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;faceStep=candidate.userData.stepFace;}
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
@@ -209,6 +244,7 @@ export async function loadAvatar(T,GLTFLoader){
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
   weapon.visible=run.blade;
+  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++){
    a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
