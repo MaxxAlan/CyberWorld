@@ -331,7 +331,34 @@ export function handDigits(side,grip=0){
  ].map(([y,len,r])=>({radius:r,points:[[0,y,0],[sign*len*.43,y,-curl*.008],[sign*len*(.76-.20*curl),y,-curl*len*.39],[sign*len*(1-.54*curl),y,-curl*len*.60]]}))
  .concat([{radius:.012,points:[[0,-.034,0],[sign*.019,-.049,-.009],[sign*(.044-.013*curl),-.052+.019*curl,-.018-.023*curl]]}]);
 }
-function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false){
+// Bounded rigid-part translation against sampled capsule proxies.
+// Evaluate candidates at the original pose; accept only non-worsening samples.
+export function armorOffset(points,capsules,budget=.025){
+ const cap=Math.max(0,Math.min(.025,Number.isFinite(budget)?budget:0));
+ function measure(offset){
+  let count=0,depth=0,total=0,worst=null;
+  for(const p of points)for(const {a,b,ra,rb} of capsules){
+   const q=vadd(p,offset),axis=vsub(b,a),den=axis.reduce((s,x)=>s+x*x,0);
+   const u=den>1e-12?Math.max(0,Math.min(1,vsub(q,a).reduce((s,x,i)=>s+x*axis[i],0)/den)):0;
+   const delta=vsub(q,lerp(a,b,u)),penetration=ra+(rb-ra)*u-vlen(delta);
+   if(penetration<=.008)continue;
+   count++;total+=penetration;
+   if(penetration>depth){depth=penetration;worst=unit(delta)??unit(cross(axis,[0,0,1]))??[1,0,0];}
+  }
+  return {count,depth,total,worst};
+ }
+ const zero=[0,0,0],before=measure(zero);
+ let offset=zero,best=before;
+ if(before.count&&cap>0){
+  const directions=[before.worst,[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  for(const dir of directions)for(const distance of [cap*.5,cap]){
+   const candidate=vmul(dir,distance),after=measure(candidate);
+   if(after.count<=before.count&&after.depth<=before.depth+1e-9&&after.total<best.total-1e-8){offset=candidate;best=after;}
+  }
+ }
+ return {offset,before:{count:before.count,depth:before.depth},after:{count:best.count,depth:best.depth}};
+}
+function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -369,7 +396,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
  }
  root.add(group);
- const vec=new T.Vector3(),stats={anatomyDetail,frames:0};
+ const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
  const samples=[];
  if(armorReview){
   for(const [key,gear] of mounts){
@@ -378,7 +405,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
    gear.traverse(o=>{if(!o.isMesh||o.isSkinnedMesh||!o.geometry?.attributes.position)return;
     const p=o.geometry.attributes.position,step=Math.max(1,Math.ceil(p.count/96));
     const points=[];for(let i=0;i<p.count;i+=step)points.push(new T.Vector3().fromBufferAttribute(p,i));
-    samples.push({key,own,mesh:o,points});
+    samples.push({key,own,mesh:o,points,restPosition:o.position.clone()});
    });
   }
   // Collision review keeps armor and overlays the QA body in wireframe.
@@ -414,6 +441,29 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   elapsed+=Math.max(0,dt);
   if(armorReview&&elapsed>=.2){
    elapsed=0;let checked=0,penetrating=0,maxDepth=0;const pairs=new Set();
+   if(armorResponse){
+    const response={frames:stats.armorResponse.frames+1,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0};
+    for(const {mesh,restPosition} of samples)mesh.position.copy(restPosition);
+    root.updateMatrixWorld(true);
+    for(const {own,mesh,points,restPosition} of samples){
+     const capsules=[];
+     for(const other of proxies){if(own===other.name)continue;
+      const [a,b,c]=other.points,[r0,r1,r2,r3]=other.radii;
+      capsules.push({a,b,ra:r0,rb:r1},{a:b,b:c,ra:r2,rb:r3});
+     }
+     const world=points.map(p=>root.worldToLocal(mesh.localToWorld(p.clone())).toArray());
+     const correction=armorOffset(world,capsules),distance=vlen(correction.offset);
+     response.beforePairs+=correction.before.count;response.afterPairs+=correction.after.count;
+     response.beforeDepth=Math.max(response.beforeDepth,correction.before.depth);response.afterDepth=Math.max(response.afterDepth,correction.after.depth);
+     if(distance>0){
+      const origin=root.worldToLocal(mesh.getWorldPosition(new T.Vector3()));
+      origin.add(new T.Vector3(...correction.offset));
+      mesh.position.copy(mesh.parent.worldToLocal(root.localToWorld(origin)));
+      response.correctedMeshes++;response.maxOffset=Math.max(response.maxOffset,distance);
+     }else mesh.position.copy(restPosition);
+    }
+    stats.armorResponse=response;
+   }
    root.updateMatrixWorld(true);
    for(const {key,own,mesh,points} of samples)for(const p of points){
     const world=root.worldToLocal(mesh.localToWorld(vec.copy(p))).toArray();checked++;
@@ -1144,7 +1194,7 @@ export async function loadAvatar(T,GLTFLoader){
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const jointCorrection=reviewParams.get('jointCorrection')==='1'?makeJointCorrection(T,model,root,1.77/height):null;
- const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1'):null;
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1'):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);

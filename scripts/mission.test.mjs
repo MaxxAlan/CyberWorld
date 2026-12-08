@@ -1144,3 +1144,16 @@ test('rig resolver accepts authored and GLTFLoader-sanitized bone names',async()
  assert.equal(findRigBone(model,'Neck'),n);
  assert.equal(findRigBone(model,'LowerLeg.L'),null);
 });
+
+
+test('armor response caps rigid translations and never increases sampled penetration',async()=>{
+ const {armorOffset}=await import('../assets/avatar.mjs');
+ const capsule={a:[0,0,0],b:[0,1,0],ra:.1,rb:.1};
+ const r=armorOffset([[.09,.5,0],[.085,.55,0]],[capsule]);
+ assert.ok(Math.hypot(...r.offset)<=.025+1e-9);
+ assert.ok(r.after.count<r.before.count&&r.after.depth<r.before.depth);
+ assert.deepEqual(armorOffset([[1,.5,0]],[capsule]).offset,[0,0,0]);
+ const conflict=armorOffset([[0,.5,0]],[capsule,{a:[.15,0,0],b:[.15,1,0],ra:.1,rb:.1}]);
+ assert.ok(conflict.after.count<=conflict.before.count&&conflict.after.depth<=conflict.before.depth+1e-9);
+ assert.deepEqual(armorOffset([[.09,.5,0]],[capsule],0).offset,[0,0,0]);
+});

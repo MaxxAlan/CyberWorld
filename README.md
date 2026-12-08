@@ -345,3 +345,16 @@ mesh/proxy counts and audit frames; integrated browser QA requires nonempty
 armor coverage. Cross-limb penetration candidates are diagnostics, not a
 physical collision correction. No mesh displacement or combat constraints
 were added in this hotfix. Full CI acceptance remains required.
+
+### Bounded rigid armor response (V0.81)
+
+The opt-in `armorReview=1&armorResponse=1` mode evaluates rigid armor mesh
+translations against sampled opposing limb capsules every 0.2 simulation
+seconds. A candidate must reduce total sampled penetration without increasing
+sample count or maximum depth; displacement is limited to 25 mm. Each audit
+starts from the original local attachment position, preventing accumulation.
+Weapon, skeleton, gameplay and source mesh topology are untouched. This is
+sampled visual correction only; it may miss unsampled intersections, can
+leave residual penetration, and does not model armor-to-armor or torso contact.
+Browser acceptance checks bounded/non-worsening metrics, while a controlled
+unit fixture requires actual improvement. Visual acceptance is still pending.
