@@ -267,3 +267,13 @@ parts. The original helmet and combat rig remain unchanged by default.
 Manifold topology and dimensions are checked in unit tests; the integrated
 browser case verifies the mounted candidate. This is not a scanned or
 artist-sculpted production face and is not AAA visual acceptance.
+
+### Face material lookdev (V0.73)
+
+Enable `headReview=1&highDetailHead=1&faceLookdev=1` for procedural skin/hair
+micro-height textures and transparent corneal highlights following the existing
+blink and gaze animation. Face UVs are planar review projections and hair
+ribbons have explicit UVs. These are local material approximations, not a
+photographic skin scan, subsurface scattering solver or strand groom.
+The boss browser QA now confirms the recovery generation and restarted warning
+phase before waiting for actual lethal ragdoll simulation; no damage is injected.

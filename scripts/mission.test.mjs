@@ -1056,3 +1056,14 @@ test('refined head has closed manifold topology and bounded anatomical dimension
  const ys=hi.positions.filter((_,i)=>i%3===1);
  assert.equal(Math.min(...ys),1.235);assert.equal(Math.max(...ys),1.701);
 });
+
+
+test('face microdetail maps are bounded, periodic and material-specific',async()=>{
+ const {faceMicroHeight}=await import('../assets/avatar.mjs');
+ for(const kind of ['skin','hair'])for(let i=0;i<128;i++){
+  const u=i/128,v=(i*17%128)/128,h=faceMicroHeight(kind,u,v);
+  assert.ok(Number.isFinite(h)&&h>=0&&h<=1);
+  assert.ok(Math.abs(h-faceMicroHeight(kind,u+1,v+1))<1e-9);
+ }
+ assert.notEqual(faceMicroHeight('skin',.03,.06),faceMicroHeight('hair',.03,.06));
+});

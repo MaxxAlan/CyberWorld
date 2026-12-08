@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -148,9 +148,13 @@ def main():
                                 case["hit_stop_evidence"] = state()["hitStop"]
                                 check("boss_camera_impulse", state()["impactCamera"]["events"] > 0)
                                 # Deliberately take damage in a new encounter, without state injection.
+                                recovery_count = state()["recoveries"]
                                 page.keyboard.press("r")
-                                page.wait_for_function("!window.__cwQA.phase && !window.__cwQA.ragdoll.active", timeout=30000)
+                                page.wait_for_function("n => window.__cwQA.recoveries > n && !window.__cwQA.phase && !window.__cwQA.ragdoll.active && Math.abs(window.__cwQA.z - 79) < .1", arg=recovery_count, timeout=30000)
+                                page.locator("#mapStage").focus()
                                 page.keyboard.press("e")
+                                page.wait_for_function("window.__cwQA.phase === 'warn'", timeout=60000)
+                                check("lethal_encounter_restarted", True)
                                 page.wait_for_function("window.__cwQA.ragdoll.active && window.__cwQA.ragdoll.steps > 0", timeout=120000)
                                 check("lethal_hit_activates_ragdoll", True)
                                 case["ragdoll_evidence"] = state()["ragdoll"]
@@ -322,6 +326,7 @@ def main():
                                 check("warrior_microdetail_loaded", material["enabled"] and material["meshes"] > 0 and material["uvGenerated"] > 0 and material["textureCount"] == 3)
                                 head = start["headMesh"]
                                 check("refined_head_loaded", head is not None and head["highDetail"] and head["vertices"] == 8322 and head["triangles"] == 16640)
+                                check("face_materials_loaded", head["lookdev"] and head["textureCount"] == 2 and head["corneas"] == 2)
                                 check("integrated_modules", all(start.get(k) is not None for k in
                                       ["combo", "fullBodyCombat", "combatReview", "handIK", "footIK", "weaponTrail",
                                        "weaponContact", "destruction", "softBody", "ragdoll"]))

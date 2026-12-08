@@ -458,7 +458,24 @@ export function skinTone(x,y,z){
  const grain=Math.sin(x*931+y*653+z*347)*.012;
  return [1+grain+.025*cheek-.045*beard,1+grain-.080*cheek-.035*beard,1+grain-.055*cheek-.015*beard];
 }
-function makeHeadCandidate(T,highDetail=false){
+// Small deterministic data maps: no external assets or shader injection.
+export function faceMicroHeight(kind,u,v){
+ const tau=2*Math.PI;
+ const grain=Math.sin(tau*(17*u+23*v))*.5+Math.cos(tau*(31*u-13*v))*.5;
+ const value=kind==='skin'?.5+.09*grain:kind==='hair'?.5+.17*Math.cos(tau*(23*u+v))+.04*grain:.5+.08*grain;
+ return Math.max(0,Math.min(1,value));
+}
+function faceDetailTexture(T,kind){
+ const size=128,data=new Uint8Array(size*size*4);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const h=Math.round(255*faceMicroHeight(kind,x/size,y/size)),i=(y*size+x)*4;
+  data[i]=data[i+1]=data[i+2]=h;data[i+3]=255;
+ }
+ const map=new T.DataTexture(data,size,size,T.RGBAFormat);
+ map.wrapS=map.wrapT=T.RepeatWrapping;map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;map.needsUpdate=true;
+ return map;
+}
+function makeHeadCandidate(T,highDetail=false,lookdev=false){
  const head=new T.Group();head.name=highDetail?'QA / refined anatomical head':'QA / unmasked anatomy blockout';
  const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
  const lips=new T.MeshStandardMaterial({color:0x8a4d44,roughness:.72});
@@ -466,10 +483,14 @@ function makeHeadCandidate(T,highDetail=false){
  const hair=new T.MeshStandardMaterial({color:0x52281d,roughness:.72});
  const white=new T.MeshStandardMaterial({color:0xe5d6cb,roughness:.45});
  const iris=new T.MeshStandardMaterial({color:0x703b27,roughness:.35});
+ const cornea=lookdev?new T.MeshPhysicalMaterial({color:0xffffff,metalness:0,roughness:.12,transparent:true,opacity:.13,depthWrite:false,clearcoat:1,clearcoatRoughness:.08}):null;
+ const skinMap=lookdev?faceDetailTexture(T,'skin'):null,hairMap=lookdev?faceDetailTexture(T,'hair'):null;
+ if(lookdev){skin.bumpMap=skinMap;skin.bumpScale=.0012;hair.bumpMap=hairMap;hair.bumpScale=.0018;white.roughness=.31;iris.roughness=.24;lips.roughness=.48;}
  const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
  const {positions,indices}=faceBlockout(highDetail),geo=new T.BufferGeometry();
- head.userData.meshStats={highDetail,vertices:positions.length/3,triangles:indices.length/3};
+ head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3};
  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
+ if(lookdev){const uv=[];for(let i=0;i<positions.length;i+=3)uv.push(positions[i]*22,positions[i+1]*22);geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));}
  const colors=[];
  for(let k=0;k<positions.length;k+=3)colors.push(...skinTone(positions[k],positions[k+1],positions[k+2]));
  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
@@ -487,7 +508,9 @@ function makeHeadCandidate(T,highDetail=false){
   const eyePupil=oval('Pupil',pupil,s*.045,1.514,.105,.003,.004,.0015);
   const brow=oval('Brow',dark,s*.048,1.539,.097,.031,.004,.009);brow.rotation.z=s*.13;
   const lid=oval('Eyelid',skin,s*.045,1.514,.108,.027,.009,.003);
-  lid.visible=false;eyes.push({s,globe,eyeIris,eyePupil,brow,lid});
+  const gloss=cornea?oval('Corneal reflection',cornea,s*.045,1.514,.105,.010,.008,.004):null;
+  if(gloss){gloss.castShadow=false;head.userData.meshStats.corneas++;}
+  lid.visible=false;eyes.push({s,globe,eyeIris,eyePupil,brow,lid,gloss});
   oval('Nostril',dark,s*.013,1.469,.119,.006,.003,.004);
  }
  const upper=oval('Upper lip',lips,0,1.425,.104,.030,.004,.006);
@@ -496,7 +519,8 @@ function makeHeadCandidate(T,highDetail=false){
  const locks=[],strandMat=hair.clone();strandMat.side=T.DoubleSide;strandMat.roughness=.55;
  for(let i=0;i<9;i++){
   const g=new T.BufferGeometry(),p=[],indices=[];
-  for(let j=0;j<=12;j++)for(let k=0;k<=4;k++)p.push(...hairLockPoint(i,k/2-1,j/12,0));
+  const uv=[];for(let j=0;j<=12;j++)for(let k=0;k<=4;k++){p.push(...hairLockPoint(i,k/2-1,j/12,0));uv.push(k/4,j/12);}
+  if(lookdev)g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   for(let j=0;j<12;j++)for(let k=0;k<4;k++){const a=j*5+k;indices.push(a,a+1,a+5,a+1,a+6,a+5);}
   g.setAttribute('position',new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));g.setIndex(indices);g.computeVertexNormals();
   const lock=new T.Mesh(g,strandMat);lock.name='QA / swept hair ribbon '+i;lock.frustumCulled=false;head.add(lock);locks.push(lock);
@@ -511,11 +535,12 @@ function makeHeadCandidate(T,highDetail=false){
    p.needsUpdate=true;g.computeVertexNormals();
   }
   const {blink,gazeX,gazeY,tension,breath}=state;
-  for(const {s,globe,eyeIris,eyePupil,brow,lid} of eyes){
+  for(const {s,globe,eyeIris,eyePupil,brow,lid,gloss} of eyes){
    const aperture=Math.max(.05,1-blink);
    globe.scale.y=.009*aperture;
    eyeIris.scale.y=.007*aperture;eyePupil.scale.y=.004*aperture;
    for(const o of [eyeIris,eyePupil]){o.position.x=s*.045+gazeX;o.position.y=1.514+gazeY*aperture;o.visible=blink<.82;}
+   if(gloss){gloss.position.x=eyeIris.position.x;gloss.position.y=eyeIris.position.y;gloss.scale.y=.008*aperture;gloss.visible=blink<.82;}
    lid.visible=blink>.12;lid.scale.y=.009*blink;lid.position.y=1.523-.009*blink;
    brow.rotation.z=s*(.13+.15*tension);brow.position.y=1.539-.003*tension;
   }
@@ -865,7 +890,8 @@ export async function loadAvatar(T,GLTFLoader){
  // QA only, until visual comparison and deformation review approve replacement.
  let headCandidate=false,faceStep=null,faceTime=0,headMeshStats=null;
  if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
-  const candidate=makeHeadCandidate(T,new URLSearchParams(globalThis.location?.search??'').get('highDetailHead')==='1'),bone=model.getObjectByName('Head');
+  const headParams=new URLSearchParams(globalThis.location?.search??'');
+  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1'),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
    const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;faceStep=candidate.userData.stepFace;}
  }
