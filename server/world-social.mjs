@@ -1,13 +1,14 @@
+import {parsePopulationAddress} from './world-population.mjs';
 // Trusted simulation boundary; never accept an unverified event from a client.
 const weights=Object.freeze({help:8,trade:2,insult:-4,attack:-15});
-const npc=/^cw:npc:[0-9]{8}$/;
+
 const entity=/^cw:(npc|player):[A-Za-z0-9_-]{1,96}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SOCIAL_MEMORY_LIMIT=64;
 export const SOCIAL_FANOUT=4;
 export function validateSocialEvent(event){
   if(!event||typeof event.eventId!=='string'||!uuid.test(event.eventId)||
-    typeof event.npcId!=='string'||!npc.test(event.npcId)||
+    typeof event.npcId!=='string'||!parsePopulationAddress(event.npcId)||
     typeof event.subjectId!=='string'||!entity.test(event.subjectId)||event.subjectId===event.npcId||
     !Object.hasOwn(weights,event.action)||!Number.isSafeInteger(event.minute)||event.minute<0)
     throw new TypeError('invalid social event');
@@ -18,7 +19,7 @@ export function socialDisposition(score){
   return score>=40?'trusted':score>=10?'friendly':score<=-40?'hostile':score<=-10?'wary':'neutral';
 }
 export function chooseWitnesses(npcId,subjectId,neighbors){
-  return [...new Set(neighbors.filter(x=>typeof x==='string'&&npc.test(x)&&x!==npcId&&x!==subjectId))]
+  return [...new Set(neighbors.filter(x=>typeof x==='string'&&parsePopulationAddress(x)!==null&&x!==npcId&&x!==subjectId))]
     .sort().slice(0,SOCIAL_FANOUT);
 }
 export function createWorldSocial(pool){
