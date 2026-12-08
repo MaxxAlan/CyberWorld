@@ -4,12 +4,13 @@ export const BUILDINGS=Object.freeze({
  farm:Object.freeze({material:6,goods:2,capacity:20,max:10}),
  workshop:Object.freeze({material:10,goods:4,capacity:20,max:10}),
  well:Object.freeze({material:5,goods:2,capacity:25,max:8}),
- hall:Object.freeze({material:12,goods:6,capacity:100,max:2})
+ hall:Object.freeze({material:12,goods:6,capacity:100,max:2}),
+ clinic:Object.freeze({material:10,goods:5,capacity:10,max:4})
 });
 const kinds=Object.keys(BUILDINGS);
 const minor=r=>r.born===true&&r.age_hours<18*8760;
-export function settlementNeeds(rows,buildings){
- if(!Array.isArray(rows)||rows.length>200||!Array.isArray(buildings)||buildings.length>64)throw new RangeError('invalid settlement snapshot');
+export function settlementNeeds(rows,buildings,{healthcare=false}={}){
+ if(!Array.isArray(rows)||rows.length>200||!Array.isArray(buildings)||buildings.length>68)throw new RangeError('invalid settlement snapshot');
  const count=Object.fromEntries(kinds.map(k=>[k,0])),slots=new Set(),ids=new Set();
  for(const b of buildings){
   if(!Object.hasOwn(BUILDINGS,b.kind)||!Number.isInteger(b.slot)||b.slot<1||b.slot>BUILDINGS[b.kind].max||slots.has(b.kind+':'+b.slot))throw new TypeError('invalid building');
@@ -24,16 +25,16 @@ export function settlementNeeds(rows,buildings){
  const residents=rows.length,adults=rows.filter(r=>!minor(r));
  const farmers=adults.filter(r=>['farmer','cook'].includes(r.occupation)).length;
  const crafts=adults.filter(r=>['smith','carpenter','weaver','scribe'].includes(r.occupation)).length;
- const demand={house:residents,farm:farmers,workshop:crafts,well:residents,hall:residents};
+ const demand={house:residents,farm:farmers,workshop:crafts,well:residents,hall:residents,clinic:healthcare?Math.min(40,Math.ceil(residents/5)):0};
  return Object.fromEntries(kinds.map(k=>[k,{count:count[k],capacity:count[k]*BUILDINGS[k].capacity,
   demand:demand[k],deficit:Math.max(0,demand[k]-count[k]*BUILDINGS[k].capacity)}]));
 }
 // At most one completed construction per observed day. Contributions are
 // deterministic and preserve each adult's reserves; no money is minted.
-export function planConstruction(input,buildings){
- const before=settlementNeeds(input,buildings),rows=input.map(r=>({...r})).sort((a,b)=>a.npc_id.localeCompare(b.npc_id));
+export function planConstruction(input,buildings,{healthcare=false}={}){
+ const before=settlementNeeds(input,buildings,{healthcare}),rows=input.map(r=>({...r})).sort((a,b)=>a.npc_id.localeCompare(b.npc_id));
  const workers=rows.filter(r=>!minor(r)&&r.health>=60);
- const priority=['well','house','farm','workshop','hall'];
+ const priority=healthcare?['well','house','clinic','farm','workshop','hall']:['well','house','farm','workshop','hall'];
  for(const kind of priority){
   const spec=BUILDINGS[kind];
   if(before[kind].deficit===0||before[kind].count>=spec.max)continue;
@@ -55,11 +56,11 @@ export function planConstruction(input,buildings){
   const building={kind,slot};
   const spent=Object.fromEntries(['material','goods'].map(k=>[k,input.reduce((s,r)=>s+r[k],0)-rows.reduce((s,r)=>s+r[k],0)]));
   if(spent.material!==spec.material||spent.goods!==spec.goods)throw Error('CONSTRUCTION_CONSERVATION');
-  return {building,contributions:[...contributions.values()],spent,before,after:settlementNeeds(rows,[...buildings,building])};
+  return {building,contributions:[...contributions.values()],spent,before,after:settlementNeeds(rows,[...buildings,building],{healthcare})};
  }
  return {building:null,contributions:[],spent:{material:0,goods:0},before,after:before};
 }
-export function createConstructionEngine(pool){
+export function createConstructionEngine(pool,{healthcare=false}={}){
  if(typeof pool?.connect!=='function')throw new TypeError('pool required');
  return {async tickShard(shard,minute){
   if(!Number.isInteger(shard)||shard<1||shard>=120000||!Number.isSafeInteger(minute)||minute<0)throw new RangeError('invalid tick');
@@ -73,8 +74,8 @@ export function createConstructionEngine(pool){
     a.age_hours,a.health,a.material,a.goods FROM world_entity e JOIN world_npc_economy a ON a.npc_id=e.entity_id
     WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead'
     ORDER BY e.npc_ordinal LIMIT 200`,[shard]);
-   const {rows:buildings}=await db.query('SELECT kind,slot FROM world_settlement_building WHERE shard=$1 ORDER BY kind,slot LIMIT 65',[shard]);
-   const report=planConstruction(rows,buildings);
+   const {rows:buildings}=await db.query('SELECT kind,slot FROM world_settlement_building WHERE shard=$1 ORDER BY kind,slot LIMIT 69',[shard]);
+   const report=planConstruction(rows,buildings,{healthcare});
    if(report.building){
     const debit=await db.query(`UPDATE world_npc_economy a SET material=a.material-c.material,goods=a.goods-c.goods,revision=a.revision+1
       FROM jsonb_to_recordset($1::jsonb) AS c(npc_id text,material integer,goods integer)
