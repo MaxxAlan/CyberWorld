@@ -643,3 +643,18 @@ tracker shows the current errand. Unit tests cover issuer checks,
 location, duplicate claims and rewards. Integrated browser QA verifies
 availability, not a complete manual quest traversal. No persistence,
 material collection, quest economy, or LLM-generated objectives yet.
+
+### Persistent local entry world (V1.05)
+
+Opt-in `crowdPersist=1` (with crowd knowledge/dialogue/quests enabled)
+saves a versioned snapshot of graph memories, quest ledger and monotonic
+simulation minute to a separate localStorage key. It saves every five
+simulation seconds, after quest transitions and greetings, and on mission
+stop. Restore validates size, schema, identity, event time, quest target,
+status and reward against a scratch graph before loading. Reputation is
+rederived from claimed quests rather than trusting a saved total. Unit
+coverage tests round-trip, corrupted data and repeat claims after reload.
+Profiles are regenerated deterministically; NPC positions are not saved.
+This is client-local, not tamper-resistant or multi-tab transactional,
+not a server database. Storage failure retains the in-memory session.
+Integrated browser QA checks initialization, not a real reload traversal.

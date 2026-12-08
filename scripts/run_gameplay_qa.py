@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1&crowdReview=1&gpuCrowd=1&crowdNavigation=1&crowdPathfinding=1&crowdKnowledge=1&crowdDecisions=1&crowdDialogue=1&crowdQuests=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1&crowdReview=1&gpuCrowd=1&crowdNavigation=1&crowdPathfinding=1&crowdKnowledge=1&crowdDecisions=1&crowdDialogue=1&crowdQuests=1&crowdPersist=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -352,6 +352,8 @@ def main():
                                 check("runtime_npc_dialogue_available", dialogue is not None and dialogue["turns"] >= dialogue["sessions"] and page.locator(".cwNpcDialogue").count() == 1)
                                 quests = crowd["quests"]
                                 check("runtime_npc_quest_engine", quests is not None and quests["reputation"] == quests["claimed"] and quests["issued"] <= 200 and page.locator(".cwNpcQuest").count() == 1)
+                                persistence = crowd["persistence"]
+                                check("runtime_npc_world_persistence", persistence is not None and persistence["status"] in ["empty", "saved", "restored", "invalid", "unavailable"] and persistence["writes"] >= 0)
                                 sampling = first["strikeSampling"]
                                 check("integrated_strike_sampling", sampling["frames"] > 0 and sampling["frames"] <= sampling["samples"] <= 6 * sampling["frames"] and 1 <= sampling["maxPerFrame"] <= 6)
                                 check("facial_rig_animated", first["headMesh"]["rigFrames"] > 0 and 0 < first["headMesh"]["maxJawOpen"] <= 1)

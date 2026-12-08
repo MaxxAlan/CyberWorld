@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -7,7 +7,7 @@ import {missionTerrainHeight,missionBaseTerrainHeight} from './physics-worker-cl
 import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU,probeDestructionGPU,gameplayGPUStats,getGameplayGPUManager,makeCrowdActors,makeCrowdNavigation,advanceCrowdNavigation,createCrowdNavGrid,placeCrowdOnGrid,crowdActorPose,packCrowdActors,armorCrowdReference,createCrowdPhysicsSession,compareGPUResult} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
-function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled){
+function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
  const boxes=[];
  if(pathfinding){scene.updateMatrixWorld(true);scene.traverse(o=>{
@@ -23,14 +23,22 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   const actor=actors[c];color.setHex(i===2||i===3?0xb98c70:i===12||i===15?0x34332c:actor.role==='guard'?0x3e6256:0x70614b);
   mesh.setColorAt(c*16+i,color);
  }
+ let worldMinute=480,saveElapsed=0,lastSaved=null;
+ const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
+ if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  let time=0,elapsed=.2,navElapsed=0,previous=null,correction=new Float32Array(count*64),session=null,pending=false,disposed=false,generation=0;
- const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:480,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
+ const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,persistence,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:worldMinute,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
+ function saveWorld(){
+  if(!persistence)return;
+  try{const data=encodeEntryWorld(graph,quests,worldMinute+Math.floor(time));if(data===lastSaved)return;localStorage.setItem(ENTRY_WORLD_SAVE_KEY,data);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
+ }
  function step(dt,player){
   if(disposed)return;
   time+=dt;elapsed+=dt;
-  if(quests){quests.observe(player);stats.quests=quests.stats();}
-  if(graph){graphElapsed+=dt;if(graphElapsed>=.5){graphElapsed=0;const minute=480+Math.floor(time),prior=stats.knowledge;let nearest=null,distance=3;
+  if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
+  if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
+  if(graph){graphElapsed+=dt;if(graphElapsed>=.5){graphElapsed=0;const minute=worldMinute+Math.floor(time),prior=stats.knowledge;let nearest=null,distance=3;
    for(const a of actors){if(nav&&!a.navActive)continue;const r=player?Math.hypot(a.x-player.x,a.z-player.z):Infinity;
     if(r<distance){distance=r;nearest=a.id;}if(r<2.5&&minute-(encounters.get(a.id)??-100)>=15){graph.remember(a.id,{kind:'encounter',subject:'player:local',minute});encounters.set(a.id,minute);}}
    if(decisionEngine){const result=updateEntryDecisions(graph,actors,player,minute);stats.decisions={...result,ticks:stats.decisions.ticks+1,changed:stats.decisions.changed+result.changed};}
@@ -68,19 +76,19 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  function nearby(player){return dialogueEnabled&&graph?nearestEntryNPC(actors,player,3):null;}
  function talk(player,topic,locale,id=null){
   const a=nearby(player);if(!a||id&&a.id!==id)return null;
-  const minute=480+Math.floor(time);
+  const minute=worldMinute+Math.floor(time);
   if(quests&&['quest','questAccept','questClaim'].includes(topic)){
    const context=graph.context(a.id,minute),base=entryNPCDialogue(context,'greet',locale);
    let quest=topic==='questAccept'?quests.accept(a.id,minute):topic==='questClaim'?quests.claim(a.id,minute):quests.offer(a.id,minute);
-   stats.quests=quests.stats();if(!quest)quest=quests.offer(a.id,minute);
+   stats.quests=quests.stats();if(quest&&(topic==='questAccept'||topic==='questClaim'))saveWorld();if(!quest)quest=quests.offer(a.id,minute);
    const busy=stats.quests.active&&stats.quests.active.issuer!==a.id;
    return {...base,topic,quest:busy?null:quest,line:busy?(locale==='vi'?'Hãy hoàn thành việc đang nhận trước.':'Finish your current errand first.'):entryQuestLine(quest,locale)};
   }
   const line=entryNPCDialogue(graph.context(a.id,minute),topic,locale);if(!line)return null;
-  if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});}
+  if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
- return {step,nearby,talk,stats:()=>({...stats}),dispose(){disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,stats:()=>({...stats}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
@@ -120,7 +128,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const strikeCue=()=>combatFX&&comboReview&&combo.index>1?'strike'+combo.index:'strike';
   const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
  const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
- const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdQuests')==='1'):null;
+ const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdQuests')==='1',params.get('crowdPersist')==='1'):null;
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;

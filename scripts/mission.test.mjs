@@ -1352,3 +1352,18 @@ test('NPC errands enforce issuer, observed location, one active quest and one re
  assert.equal(quests.stats().reputation,1);assert.equal(quests.stats().claimed,1);assert.ok(graph.context('a',482).memories.some(e=>e.kind==='quest'));
  assert.match(entryQuestLine(q,'vi'),/24 m/);assert.ok(quests.accept('b',482));
 });
+
+
+test('entry world snapshot restores memories, claimed rewards and active errands without duplicate rewards',async()=>{
+ const {createEntryKnowledgeGraph,createEntryQuestEngine,encodeEntryWorld,restoreEntryWorld}=await import('../assets/rules.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:30}];
+ const graph=createEntryKnowledgeGraph(actors),quests=createEntryQuestEngine(graph);
+ graph.remember('a',{kind:'dialogue',subject:'player:local',minute:480});quests.accept('a',480);quests.observe({x:0,z:24});quests.claim('a',481);quests.accept('b',482);
+ const raw=encodeEntryWorld(graph,quests,483),fresh=createEntryKnowledgeGraph(actors),ledger=createEntryQuestEngine(fresh);
+ assert.equal(restoreEntryWorld(raw,actors,fresh,ledger),483);assert.equal(ledger.stats().reputation,1);assert.equal(ledger.stats().active.issuer,'b');assert.equal(ledger.accept('a',484),null);assert.equal(ledger.claim('a',484),null);
+ assert.ok(fresh.context('a',484).memories.some(e=>e.kind==='dialogue'));
+ assert.equal(encodeEntryWorld(fresh,ledger,483),raw);
+ const invalid=JSON.parse(raw);invalid.quests[0].reward=99;assert.equal(restoreEntryWorld(JSON.stringify(invalid),actors,fresh,ledger),null);assert.equal(ledger.stats().reputation,1);
+ invalid.quests[0].reward=1;invalid.memories[0].events[0].subject='missing';assert.equal(restoreEntryWorld(JSON.stringify(invalid),actors,fresh,ledger),null);assert.equal(encodeEntryWorld(fresh,ledger,483),raw);
+ assert.equal(restoreEntryWorld('broken',actors,fresh,ledger),null);
+});

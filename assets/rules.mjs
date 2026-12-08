@@ -265,7 +265,20 @@ export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
   for(const list of memories.values()){memoryCount+=list.length;maxMemory=Math.max(maxMemory,list.length);}
   return {npcs:actors.length,nodes:nodes.size,edges:edgeCount,districts:byDistrict.size,memories:memoryCount,maxMemory,memoryLimit};
  }
- return {context,schedule,remember,stats};
+ function snapshot(){return Array.from(memories,([id,list])=>({id,events:list.map(e=>({...e}))})).filter(x=>x.events.length);}
+ function restore(rows,minute){
+  if(!Array.isArray(rows)||rows.length>actors.length||!Number.isSafeInteger(minute)||minute<480)return false;
+  const seen=new Set();
+  for(const row of rows){
+   if(!row||!memories.has(row.id)||seen.has(row.id)||!Array.isArray(row.events)||row.events.length>memoryLimit)return false;
+   seen.add(row.id);let last=-Infinity;
+   for(const e of row.events){if(!e||!['encounter','behavior','dialogue','quest'].includes(e.kind)||!nodes.has(e.subject)||!Number.isSafeInteger(e.minute)||e.minute<480||e.minute<last||e.minute>minute)return false;last=e.minute;}
+  }
+  for(const list of memories.values())list.length=0;
+  for(const row of rows)for(const e of row.events)remember(row.id,e);
+  return true;
+ }
+ return {context,schedule,remember,stats,snapshot,restore};
 }
 
 // Rule-based decision layer consuming explicit graph context, not an LLM.
@@ -358,7 +371,24 @@ export function createEntryQuestEngine(graph){
  function stats(){let claimed=0;for(const q of ledger.values())if(q.status==='claimed')claimed++;
   return {issued:ledger.size,claimed,reputation,active:view(active)};
  }
- return {offer,accept,observe,claim,stats};
+ function snapshot(){return Array.from(ledger.values(),view);}
+ function restore(rows){
+  if(!Array.isArray(rows)||rows.length>graph.stats().npcs)return false;
+  const next=new Map();let pending=null,earned=0;
+  for(const row of rows){
+   if(!row||next.has(row.issuer)||!['active','ready','claimed'].includes(row.status))return false;
+   const p=graph.context(row.issuer,480)?.profile;if(!p)return false;
+   const type=p.occupation==='guard'?'route-inspection':p.occupation==='merchant'||p.occupation==='cook'?'supply-check':'district-survey';
+   const target=[0,Math.max(22,Math.min(138,Math.round(p.home[1])))];
+   if(row.id!=='entry-errand:'+row.issuer||row.type!==type||row.reward!==1||!Array.isArray(row.target)||row.target.length!==2||row.target.some((v,i)=>v!==target[i]))return false;
+   const entry={id:row.id,issuer:row.issuer,type,target,status:row.status,reward:1};
+   if(entry.status==='claimed')earned++;else{if(pending)return false;pending=entry;}
+   next.set(entry.issuer,entry);
+  }
+  ledger.clear();for(const [id,row] of next)ledger.set(id,row);
+  active=pending;reputation=earned;return true;
+ }
+ return {offer,accept,observe,claim,stats,snapshot,restore};
 }
 export function entryQuestLine(quest,locale='en'){
  if(!quest)return locale==='vi'?'Chưa có việc phù hợp.':'No errand available.';
@@ -366,4 +396,24 @@ export function entryQuestLine(quest,locale='en'){
  if(quest.status==='claimed')return vi?'Đã hoàn thành. Danh vọng +1.':'Completed. Reputation +1.';
  if(quest.status==='ready')return vi?'Đã khảo sát. Hãy báo cáo với người giao việc.':'Survey complete. Report to the issuer.';
  return names[quest.type]+(vi?': đến điểm trên đường chính, tọa độ Z = ':': visit the main route at Z = ')+quest.target[1]+(vi?' m, sau đó quay lại.':' m, then return.');
+}
+
+// Versioned local save; derived profiles and reward totals are rebuilt.
+// Entire snapshot is validated against independent scratch state first.
+export const ENTRY_WORLD_SAVE_KEY='cyberworld-entry-world-v1';
+export function encodeEntryWorld(graph,quests,minute){
+ if(!Number.isSafeInteger(minute)||minute<480||minute>1e9)throw Error('invalid world minute');
+ return JSON.stringify({version:1,minute,memories:graph.snapshot(),quests:quests.snapshot()});
+}
+export function restoreEntryWorld(raw,actors,graph,quests){
+ if(typeof raw!=='string'||raw.length>512000)return null;
+ try{
+  const data=JSON.parse(raw);
+  if(data?.version!==1||!Number.isSafeInteger(data.minute)||data.minute<480||data.minute>1e9)return null;
+  const scratch=createEntryKnowledgeGraph(actors,{memoryLimit:graph.stats().memoryLimit}),ledger=createEntryQuestEngine(scratch);
+  if(!scratch.restore(data.memories,data.minute)||!ledger.restore(data.quests))return null;
+  // Both use the same deterministic identity and profile definitions.
+  if(!graph.restore(data.memories,data.minute)||!quests.restore(data.quests))return null;
+  return data.minute;
+ }catch{return null;}
 }
