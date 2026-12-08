@@ -2783,3 +2783,83 @@ export async function probeGameplayFragmentsGPU({gpu=globalThis.navigator?.gpu}=
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{session?.dispose();}
 }
+
+// Surface displacement projection: four CPU-managed elastic modes, one GPU
+// invocation per mesh vertex. Not the tetrahedral volume solver.
+export function packSurfaceModes(rest,modes){
+ if(!Array.isArray(rest)||rest.length<1||rest.length>65536||!rest.every(p=>p.length===3&&p.every(Number.isFinite))||modes.length>4)throw Error('invalid elastic surface');
+ const weights=new Float32Array(rest.length*4),amplitudes=new Float32Array(16);
+ modes.forEach((m,j)=>{
+  if(m.dir.length!==3||m.weights.length!==rest.length||![...m.dir,m.x].every(Number.isFinite)||!m.weights.every(w=>Number.isFinite(w)&&w>=0&&w<=1))throw Error('invalid surface mode');
+  amplitudes.set([...m.dir,m.x],j*4);for(let i=0;i<rest.length;i++)weights[i*4+j]=m.weights[i];
+ });
+ return {weights,amplitudes};
+}
+export function surfaceProjectionReference(rest,modes){
+ const {weights,amplitudes}=packSurfaceModes(rest,modes),out=new Float32Array(rest.length*4);
+ for(let i=0;i<rest.length;i++){
+  const d=[0,0,0];for(let j=0;j<4;j++)for(let k=0;k<3;k++)d[k]+=amplitudes[j*4+k]*amplitudes[j*4+3]*weights[i*4+j];
+  const scale=Math.min(1,.16/(Math.hypot(...d)||1));
+  out.set([...rest[i].map((x,k)=>x+d[k]*scale),0],i*4);
+ }
+ return out;
+}
+export const SURFACE_PROJECTION_WGSL=`
+struct Modes { values:array<vec4<f32>,4> }
+@group(0) @binding(0) var<storage,read> rest:array<vec4<f32>>;
+@group(0) @binding(1) var<storage,read> weights:array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> modes:Modes;
+@group(0) @binding(3) var<storage,read_write> output:array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=arrayLength(&rest)){return;}
+ var d=vec3<f32>(0.0);
+ for(var j=0u;j<4u;j++){let m=modes.values[j];d+=m.xyz*(m.w*weights[i][j]);}
+ let len=length(d);if(len>0.16){d*=0.16/len;}
+ output[i]=vec4<f32>(rest[i].xyz+d,0.0);
+}
+`;
+export async function createSurfaceGPUSession(rest,{gpu=globalThis.navigator?.gpu}={}){
+ if(!gpuCapability(gpu).available)return null;
+ packSurfaceModes(rest,[]);
+ const size=rest.length*16,buffers=[];let device=null,disposed=false,lost=false,busy=false;
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return null;
+  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  if(size>device.limits.maxStorageBufferBindingSize||Math.ceil(rest.length/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('surface device limits exceeded');
+  const module=device.createShaderModule({code:SURFACE_PROJECTION_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('surface WGSL compilation failed');}
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const base=alloc(size,U.STORAGE|U.COPY_DST),weights=alloc(size,U.STORAGE|U.COPY_DST),modes=alloc(64,U.UNIFORM|U.COPY_DST),out=alloc(size,U.STORAGE|U.COPY_SRC),read=alloc(size,U.COPY_DST|U.MAP_READ);
+  const data=new Float32Array(rest.length*4);rest.forEach((p,i)=>data.set(p,i*4));device.queue.writeBuffer(base,0,data);
+  const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[base,weights,modes,out].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  async function project(input){
+   if(disposed||lost||busy)throw Error('surface GPU unavailable or busy');
+   const packed=packSurfaceModes(rest,input);busy=true;
+   try{
+    device.queue.writeBuffer(weights,0,packed.weights);device.queue.writeBuffer(modes,0,packed.amplitudes);
+    const encoder=device.createCommandEncoder(),p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(rest.length/64));p.end();
+    encoder.copyBufferToBuffer(out,0,read,0,size);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let state;try{state=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    if(disposed||lost||!state.every(Number.isFinite)||rest.some((p,i)=>Math.hypot(...p.map((x,k)=>state[i*4+k]-x))>.16001))throw Error('surface GPU safety gate failed');
+    return state;
+   }finally{busy=false;}
+  }
+  return {project,dispose};
+ }catch(e){dispose();throw e;}
+}
+export async function probeGameplaySurfaceGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let session;
+ try{
+  const rest=Array.from({length:357},(_,i)=>[(i%17)*.02,Math.floor(i/17)*.03,0]),weights=rest.map((_,i)=>i/356);
+  session=await createSurfaceGPUSession(rest,{gpu});if(!session)return report;
+  const cases=[[{dir:[1,0,0],x:.3,weights}],[{dir:[1,0,0],x:.1,weights},{dir:[0,-1,0],x:.2,weights}],[]];
+  const rows=[];
+  for(const modes of cases){const actual=await session.project(modes),parity=compareGPUResult(actual,surfaceProjectionReference(rest,modes),1e-5);rows.push({...parity,vertices:rest.length,modes:modes.length});}
+  return {...report,status:rows.every(r=>r.pass)?'verified':'parity-failed',rows};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{session?.dispose();}
+}

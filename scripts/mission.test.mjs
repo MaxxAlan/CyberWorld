@@ -885,3 +885,16 @@ test('fragment GPU transport reports missing adapter to CPU fallback bridge',asy
  const {createFragmentGPUTransport}=await import('../assets/fracture.mjs');
  let errors=0;const w=createFragmentGPUTransport(async()=>null);w.onerror=()=>errors++;w.postMessage({id:2,bodies:[],dt:1/120});await new Promise(r=>setTimeout(r,0));assert.equal(errors,1);w.terminate();
 });
+
+test('hybrid elastic surface falls back on missing GPU and returns to rest',async()=>{
+ const {createHybridElasticSurface}=await import('../assets/softbody.mjs');
+ const c=createHybridElasticSurface([[0,0,0],[.2,0,0]],{open:async()=>null});
+ assert.ok(c.hit([0,0,0],[0,1,0]));await new Promise(r=>setTimeout(r,0));assert.equal(c.stats().backend,'cpu');
+ c.advance(.025);assert.ok(c.stats().maxDisplacement>0);c.reset();assert.equal(c.stats().maxDisplacement,0);c.dispose();
+});
+test('hybrid elastic surface retires pending GPU projection on reset',async()=>{
+ const {createHybridElasticSurface}=await import('../assets/softbody.mjs');
+ let resolve,closed=0;const flush=()=>new Promise(r=>setTimeout(r,0));
+ const c=createHybridElasticSurface([[0,0,0]],{clock:()=>0,open:async()=>({project:()=>new Promise(r=>resolve=r),dispose:()=>closed++})});
+ c.hit([0,0,0],[0,1,0]);await flush();c.advance(.025);await flush();c.reset();resolve(new Float32Array([0,.1,0,0]));await flush();assert.equal(c.stats().maxDisplacement,0);assert.equal(closed,1);c.dispose();
+});
