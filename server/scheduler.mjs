@@ -17,7 +17,9 @@ const controller=new AbortController();
 process.on('SIGINT',()=>controller.abort());process.on('SIGTERM',()=>controller.abort());
 pool.on('error',()=>console.error('Scheduler database pool error'));
 try{
-  const baseSimulation=createWorldSimulation(pool);
+  const survival=process.env.WORLD_NPC_SURVIVAL==='1';
+  if(survival&&(process.env.WORLD_DYNAMIC_ECONOMY!=='1'||process.env.WORLD_NPC_ECONOMY!=='1'))throw new Error('Survival requires dynamic NPC economy');
+  const baseSimulation=createWorldSimulation(pool,{survival});
   const execute=process.env.WORLD_NPC_EXECUTION==='1';
   const social=process.env.WORLD_SOCIAL_DECISIONS==='1';
   if(execute&&!social)throw new Error('NPC execution requires social decisions');
@@ -29,7 +31,7 @@ try{
   const economy=process.env.WORLD_NPC_ECONOMY==='1';
   const dynamic=process.env.WORLD_DYNAMIC_ECONOMY==='1';
   if(dynamic&&!economy)throw new Error('Dynamic economy requires NPC economy');
-  const simulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic})):socialSimulation;
+  const simulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival})):socialSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
