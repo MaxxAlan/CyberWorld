@@ -223,3 +223,12 @@ calibration source, vertex count and physical span in read-only QA telemetry.
 The live destruction case checks calibration before attempting a real strike.
 Missing blade geometry disables the contact segment rather than silently
 inventing reach. The live target destruction gate remains unchanged.
+
+### Bounded strike pose sampling review
+
+Enable `strikeSampling=1` to evaluate intermediate animated blade poses at
+up to 60 Hz of simulated time, capped at six pose evaluations per render frame.
+IK layers are restored and reapplied for each sample. Collision consumes the
+same swing ID across all samples; mission time and damage are not multiplied.
+The default remains unchanged pending browser acceptance. This improves active
+strike sampling but does not reconstruct movement or poses for dropped time.

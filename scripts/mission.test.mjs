@@ -1014,3 +1014,16 @@ test('blade calibration uses only the actual edge endpoints and rejects degenera
  assert.equal(bladeEdgeEndpoints([[0,0,0]],[0,0,0]),null);
  assert.equal(bladeEdgeEndpoints([[.1,0,0],[.1,0,0]],[0,0,0]),null);
 });
+
+
+test('bounded strike sampling preserves elapsed time and caps pose evaluations',async()=>{
+ const {strikeSampleSteps}=await import('../assets/avatar.mjs');
+ for(const dt of [0,.005,1/60,.033,.071,.1]){
+  const pieces=strikeSampleSteps(dt);
+  assert.ok(pieces.length>=1&&pieces.length<=6);
+  assert.ok(pieces.every(p=>p<=1/60+1e-9));
+  assert.ok(Math.abs(pieces.reduce((a,b)=>a+b,0)-dt)<1e-9);
+ }
+ assert.equal(strikeSampleSteps(.1,false).length,1);
+ assert.deepEqual(strikeSampleSteps(NaN),[0]);
+});

@@ -624,6 +624,13 @@ function makeCombatReview(T,root,model){
  }
  return {restore,update,stats};
 }
+// Split a long render frame into bounded animation samples, preserving its
+// total elapsed time. This is a pose sampling budget, not extra game ticks.
+export function strikeSampleSteps(dt,enabled=true){
+ const elapsed=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ const count=enabled?Math.max(1,Math.min(6,Math.ceil(elapsed*60-1e-9))):1;
+ return Array(count).fill(elapsed/count);
+}
 // Speed-based playback of existing Run clip; no new clip or motion database.
 export function locomotionRate(speed){
  return Math.max(.35,Math.min(1.35,.35+Math.max(0,Number.isFinite(speed)?speed:0)/6));
@@ -881,6 +888,7 @@ export async function loadAvatar(T,GLTFLoader){
  function resetCloth(){clothReview?.reset();previousRoot=previousVelocity=null;}
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
  let current=null,drive=0,lastAttack=0,lastDodge=0,lastSwing=null;
+ let strikeSamples=[]; const sampleReview=reviewParams.get('strikeSampling')==='1';
  function anim(motion,dt,restart,speed){
   const {name,duration}=motion,next=actions.get(name)??actions.get('Idle');
   if(!next)return;
@@ -899,9 +907,20 @@ export async function loadAvatar(T,GLTFLoader){
   restoreRagdoll();handIK?.restore();fullBodyCombat?.restore();combatReview?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&(swingId===null?run.attack>lastAttack:swingId!==lastSwing);
-  anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;lastSwing=swingId;
-  footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt,comboIndex);fullBodyCombat?.update(run,comboIndex,moving);handIK?.update(run,dt);
+  strikeSamples=[];
   weapon.visible=run.blade;
+  const active=run.blade&&run.attack>0&&run.dodge<=0&&!run.choice&&!run.complete;
+  const pieces=strikeSampleSteps(dt,sampleReview&&active);
+  let elapsed=0;
+  for(let i=0;i<pieces.length;i++){
+   const piece=pieces[i];elapsed+=piece;
+   if(i>0){handIK?.restore();fullBodyCombat?.restore();combatReview?.restore();footIK?.restore();}
+   const sampleRun=pieces.length>1?{...run,attack:active?Math.min(.28,run.attack+Math.max(0,dt-elapsed)):run.attack}:run;
+   anim(motion,piece,i===0&&restart,speed);
+   footIK?.update(terrain,moving,sampleRun,piece);combatReview?.update(sampleRun,piece,comboIndex);fullBodyCombat?.update(sampleRun,comboIndex,moving);handIK?.update(sampleRun,piece);
+   if(sampleReview&&active){const points=weaponTrailPoints();if(points)strikeSamples.push({attack:sampleRun.attack,points});}
+  }
+  lastAttack=run.attack;lastDodge=run.dodge;lastSwing=swingId;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   if(clothReview){
@@ -920,5 +939,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }
