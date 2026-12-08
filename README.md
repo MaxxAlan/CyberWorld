@@ -724,3 +724,25 @@ HTTP shard request with a mocked PostgreSQL client. These are wired into CI;
 a live database, migration execution, concurrent claim acceptance, trusted
 progression writer, rate limiting, reverse proxy/TLS, and browser integration
 remain outstanding. The public game remains unchanged.
+
+### Generated NPC shard simulation (V1.10)
+
+Apply `server/schema/world-simulation.sql` after the previous migrations.
+A deterministic versioned generator produces 200 distinct NPC identities
+per shard for shards 1–119999 (23,999,800 possible generated profiles).
+Shard zero is deliberately reserved for the existing entry graph import.
+Materialization is explicitly requested, inserts only missing entities,
+and never overwrites existing profiles. Occupations, districts, faction
+labels and schedule offsets are synthetic placeholders, not authored
+characters or graph relation rows. Daily action state is derived from
+a trusted integer world minute; updates reject older or repeated minutes.
+Each transaction handles one shard. Active batches are sequential and
+limited to at most 64 shards (12,800 identities), with six contract tests.
+
+Development usage after configuring DATABASE_URL and installing server
+dependencies: `node server/simulate.mjs materialize 1 2` then
+`node server/simulate.mjs tick 1 2 600`. These are explicit one-shot
+commands, not a running scheduler. No all-world population, NPC spatial
+movement, economy, relation generation, autonomous dialogue, persistent
+world clock, browser synchronization or database acceptance is claimed.
+The public browser build is unchanged.
