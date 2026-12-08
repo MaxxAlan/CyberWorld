@@ -1,3 +1,73 @@
+// Anatomy QA: continuous limb sleeves sampled from the animated bone chain.
+// This is a geometric blockout, not a replacement skinned production mesh.
+const vsub=(a,b)=>a.map((x,i)=>x-b[i]),vadd=(a,b)=>a.map((x,i)=>x+b[i]);
+const vmul=(a,s)=>a.map(x=>x*s),vlen=a=>Math.hypot(...a);
+const unit=a=>{const l=vlen(a);return l>1e-8?vmul(a,1/l):null;};
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const lerp=(a,b,f)=>vadd(vmul(a,1-f),vmul(b,f));
+export function limbSleeve(points,radii,n=16){
+ const [a,b,c]=points;
+ const d1=unit(vsub(b,a)),d2=unit(vsub(c,b));
+ if(!d1||!d2)return null;
+ const middle=unit(vadd(d1,d2))??d1;
+ // A shared plane normal avoids twisting rings as the joint flexes.
+ const normal=unit(cross(d1,d2))??unit(cross(d1,Math.abs(d1[1])<.9?[0,1,0]:[1,0,0]));
+ const rings=[
+  [a,d1,radii[0]*.82],[lerp(a,b,.25),d1,radii[0]],
+  [lerp(a,b,.70),d1,radii[1]*1.12],
+  [b,middle,radii[1]],[lerp(b,c,.25),d2,radii[2]],
+  [lerp(b,c,.65),d2,radii[2]*.80],[c,d2,radii[3]]
+ ];
+ const positions=[],indices=[];
+ for(const [p,d,r] of rings){
+  const u=unit(cross(d,normal))??[1,0,0],v=unit(cross(d,u))??normal;
+  for(let j=0;j<n;j++){const q=j*2*Math.PI/n;positions.push(...vadd(p,vadd(vmul(u,Math.cos(q)*r),vmul(v,Math.sin(q)*r))));}
+ }
+ for(let i=0;i<rings.length-1;i++)for(let j=0;j<n;j++){
+  const x=i*n+j,y=i*n+(j+1)%n;indices.push(x,y,x+n,y,y+n,x+n);
+ }
+ const first=positions.length/3;positions.push(...a,...c);
+ for(let j=0;j<n;j++){const k=(j+1)%n,last=(rings.length-1)*n;indices.push(first,k,j,first+1,last+j,last+k);}
+ const angle=Math.acos(Math.max(-1,Math.min(1,d1.reduce((s,x,i)=>s+x*d2[i],0))))*180/Math.PI;
+ return {positions,indices,angle,lengths:[vlen(vsub(b,a)),vlen(vsub(c,b))]};
+}
+function makeBodyReview(T,root,model){
+ const group=new T.Group();group.name='QA / joint-following limb blockout';
+ const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
+ const chains=[];
+ for(const side of ['L','R']){
+  for(const [kind,names,radii] of [
+   ['arm',['UpperArm','LowerArm','Palm'],[.071,.045,.055,.032]],
+   ['leg',['UpperLeg','LowerLeg','Foot'],[.092,.060,.066,.040]]
+  ]){
+   const bones=names.map(name=>model.getObjectByName(name+side)??model.getObjectByName(name+'.'+side));
+   if(!bones.every(b=>b?.isBone))continue;
+   const g=new T.BufferGeometry(),mesh=new T.Mesh(g,cloth);
+   mesh.name=kind+side+' / continuous QA sleeve';mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
+   group.add(mesh);chains.push({name:kind+side,bones,radii,mesh});
+  }
+ }
+ if(chains.length!==4)return null;
+ root.add(group);
+ const vec=new T.Vector3(),stats={};
+ function update(){
+  root.updateMatrixWorld(true);
+  for(const {name,bones,radii,mesh} of chains){
+   const points=bones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray()),data=limbSleeve(points,radii);
+   if(!data){mesh.visible=false;stats[name]={valid:false};continue;}
+   mesh.visible=true;
+   const g=mesh.geometry;
+   if(!g.attributes.position){
+    g.setAttribute('position',new T.Float32BufferAttribute(data.positions,3).setUsage(T.DynamicDrawUsage));
+    g.setIndex(data.indices);
+   }else{g.attributes.position.array.set(data.positions);g.attributes.position.needsUpdate=true;}
+   g.computeVertexNormals();
+   stats[name]={valid:true,angle:data.angle,lengths:data.lengths};
+  }
+ }
+ update();
+ return {group,update,stats};
+}
 // Deterministic facial channels for the QA head; no dependency on frame rate.
 export function faceChannels(time,run={},moving=false){
  const t=Number.isFinite(time)?Math.max(0,time):0;
@@ -200,6 +270,8 @@ export async function loadAvatar(T,GLTFLoader){
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
+ const bodyReview=new URLSearchParams(globalThis.location?.search??'').get('bodyReview')==='1'?makeBodyReview(T,root,model):null;
+ if(bodyReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);
  let s=51731;const rand=()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);
@@ -244,7 +316,7 @@ export async function loadAvatar(T,GLTFLoader){
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
   weapon.visible=run.blade;
-  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);
+  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update();
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++){
    a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
@@ -257,5 +329,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview};
 }

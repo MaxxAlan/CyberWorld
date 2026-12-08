@@ -191,3 +191,22 @@ test('facial channels remain bounded and react to combat state',async()=>{
  assert.ok(mid.blink>0&&mid.blink<1);
  assert.deepEqual(smoothFace(neutral,target,0),neutral);
 });
+
+test('continuous limb blockout handles straight and bent anatomical joints',async()=>{
+ const {limbSleeve}=await import('../assets/avatar.mjs');
+ const radii=[.08,.05,.06,.04];
+ for(const end of [[0,2,0],[1,1,0],[0,.1,0],[.01,1,.5]]){
+  const m=limbSleeve([[0,0,0],[0,1,0],end],radii);
+  assert.equal(m.positions.length/3,114);assert.equal(m.indices.length/3,224);
+  assert.ok(m.positions.every(Number.isFinite));
+  assert.ok(m.angle>=0&&m.angle<=180);
+  const edges=new Map();
+  for(let i=0;i<m.indices.length;i+=3){
+   const tri=m.indices.slice(i,i+3);assert.equal(new Set(tri).size,3);
+   for(let j=0;j<3;j++){const k=[tri[j],tri[(j+1)%3]].sort((a,b)=>a-b).join(':');edges.set(k,(edges.get(k)||0)+1);}
+  }
+  assert.ok([...edges.values()].every(v=>v===2));
+ }
+ assert.equal(limbSleeve([[0,0,0],[0,0,0],[0,1,0]],radii),null);
+ assert.ok(Math.abs(limbSleeve([[0,0,0],[0,1,0],[1,1,0]],radii).angle-90)<1e-6);
+});
