@@ -46,6 +46,8 @@ export function createSound(){
   interact:()=>{tone(430,570,.17,.16,'sine');tone(680,540,.27,.075,'sine',.06);},
   dodge:()=>noise(.24,.35,990,'highpass'),
   strike:()=>{noise(.17,.34,1650);tone(260,95,.14,.075,'triangle');},
+  strike2:()=>{noise(.14,.29,2250);tone(340,125,.12,.065,'triangle');},
+  strike3:()=>{noise(.23,.39,1150);tone(190,55,.20,.10,'triangle');},
   warn:()=>{tone(118,69,.48,.25,'triangle');tone(148,95,.35,.11,'sine',.14);},
   damage:()=>{noise(.22,.31,240,'lowpass');tone(88,42,.24,.20,'triangle');},
   impactStraw:()=>noise(.12,.18,850,'lowpass'),
@@ -121,7 +123,8 @@ export function createWeaponTrail(T,scene){
  });
  const mesh=new T.Mesh(geometry,material);mesh.name='Sword motion ribbon';mesh.frustumCulled=false;mesh.visible=false;scene.add(mesh);
  function reset(){state={samples:[],active:false};mesh.visible=false;geometry.setDrawRange(0,0);}
- function step(time,points,active){
+ function step(time,points,active,comboIndex=0){
+  if(active)material.uniforms.tint.value.set(comboIndex===3?0xffd28b:comboIndex===2?0xb4ddff:0x8affda);
   state=trailHistory(state,time,points,active);
   const n=state.samples.length;
   for(let i=0;i<n;i++){
@@ -206,4 +209,21 @@ export function createHitStop(enabled=true){
  }
  function reset(){remaining=0;cooldown=0;lastKind=null;}
  return {trigger,advance,reset,stats:()=>({enabled,remaining,cooldown,count,slowed,lastKind})};
+}
+
+// Bounded presentation-only impulse, measured in unscaled seconds.
+export function createImpactCamera(enabled=true){
+ const strengths={straw:.009,wood:.018,stone:.028,metal:.022,break:.038,boss:.045};
+ let age=0,amplitude=0,events=0;
+ function trigger(kind){
+  if(!enabled||!Object.hasOwn(strengths,kind))return false;
+  amplitude=Math.max(amplitude*(1-age/.16)**2,strengths[kind]);age=0;events++;return true;
+ }
+ function advance(dt){
+  age=Math.min(.16,age+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)));
+  const a=amplitude*(1-age/.16)**2;
+  return [a*Math.sin(age*145),a*.55*Math.sin(age*193)];
+ }
+ function reset(){age=.16;amplitude=0;}
+ return {trigger,advance,reset,stats:()=>({enabled,events,amplitude:amplitude*(1-age/.16)**2})};
 }

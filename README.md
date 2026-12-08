@@ -174,3 +174,13 @@ trajectory are the targets; joint reach is clamped and grip orientation is
 preserved. This is a prototype layer, not ground locking or a production
 motion-capture replacement. No controller position or damage is modified.
 The training browser case records applied frames and IK residuals.
+
+### Combat presentation review
+
+`combatFX=1` enables a sword ribbon sampled from the animated weapon,
+combo-specific ribbon colors and procedural strike sounds (with combo review),
+and a bounded camera impulse on confirmed material contacts, fractures and
+boss hits. The camera offset is applied after follow-camera smoothing and is
+never fed back into the player controller. Reduced motion disables the impulse
+and ribbon. Live destruction acceptance now tries both approach directions and
+logs per-swing evidence; it still fails if the authored target is not destroyed.

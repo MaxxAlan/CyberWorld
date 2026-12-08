@@ -955,3 +955,16 @@ test('combat weight transfer is bounded, alternating and neutral at clip endpoin
  assert.ok(combatWeightTransfer(.14,1).x*combatWeightTransfer(.14,2).x<0);
  assert.ok(combatWeightTransfer(.14,3).z>combatWeightTransfer(.14,1).z);
 });
+
+
+test('impact camera is bounded, non-stacking and respects reduced motion',async()=>{
+ const {createImpactCamera}=await import('../assets/feedback.mjs');
+ const c=createImpactCamera();assert.equal(c.trigger('terrain'),false);
+ assert.equal(c.trigger('boss'),true);assert.equal(c.trigger('straw'),true);
+ assert.ok(c.stats().amplitude<=.045);
+ for(let i=0;i<20;i++){const p=c.advance(.01);assert.ok(p.every(Number.isFinite));assert.ok(Math.abs(p[0])<=.045&&Math.abs(p[1])<=.025);}
+ assert.ok(c.advance(.1).every(x=>Math.abs(x)<1e-9));
+ c.trigger('break');c.reset();assert.equal(c.stats().amplitude,0);
+ const disabled=createImpactCamera(false);assert.equal(disabled.trigger('boss'),false);
+ assert.equal(disabled.stats().events,0);
+});

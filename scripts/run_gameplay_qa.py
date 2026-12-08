@@ -71,7 +71,7 @@ def main():
                         try:
                             case_url = url if name != "desktop-destruction" else url.replace("gpuFragments=1", "gpuFragments=0&voronoiPhysics=1")
                             if name == "desktop-boss":
-                                case_url += "&hitStopReview=1"
+                                case_url += "&hitStopReview=1&combatFX=1"
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
@@ -141,6 +141,7 @@ def main():
                                 page.wait_for_function("window.__cwQA.hitStop.count > 0 && window.__cwQA.hitStop.slowed > 0", timeout=30000)
                                 check("boss_hit_stop_consumes_time", state()["hitStop"]["enabled"])
                                 case["hit_stop_evidence"] = state()["hitStop"]
+                                check("boss_camera_impulse", state()["impactCamera"]["events"] > 0)
                                 # Deliberately take damage in a new encounter, without state injection.
                                 page.keyboard.press("r")
                                 page.wait_for_function("!window.__cwQA.phase && !window.__cwQA.ragdoll.active", timeout=30000)
@@ -269,20 +270,25 @@ def main():
                                     return after
                                 initial_hp = health(start)
                                 check("authored_straw_durability", initial_hp == 2)
-                                # Face the authored center straw target from the north.
-                                # Search a bounded set of reachable attack positions using only real keys.
-                                for offset in (0, -.65, .65):
+                                # Approach from either side of the target; keep actual
+                                # input and damage checks, never inject a successful hit.
+                                for side in (1, -1):
                                     if health(state()) == 0:
                                         break
-                                    move_axis("z", tz + 2.5)
-                                    move_axis("x", tx + offset)
-                                    for distance in (1.2, .65, .15):
-                                        move_axis("z", tz + distance)
-                                        after = swing()
-                                        if health(after) < initial_hp and health(after) > 0:
-                                            after = swing()
-                                        if health(after) == 0:
+                                    for offset in (0, -.65, .65):
+                                        if health(state()) == 0:
                                             break
+                                        move_axis("z", tz + side * 2.8)
+                                        move_axis("x", tx + offset)
+                                        for distance in (1.2, .65, .15):
+                                            move_axis("z", tz + side * distance)
+                                            after = swing()
+                                            if health(after) < initial_hp and health(after) > 0:
+                                                after = swing()
+                                            if health(after) == 0:
+                                                break
+                                print(json.dumps({"live_destruction_swings": case.get("swings", []),
+                                                  "target": target}, ensure_ascii=False), flush=True)
                                 broken = state()
                                 case["live_destruction_evidence"] = broken["destruction"]
                                 check("actual_animated_weapon_contact", broken["weaponContact"]["total"] > start["weaponContact"]["total"])
