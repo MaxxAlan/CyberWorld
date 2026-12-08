@@ -631,3 +631,125 @@ export async function probeAngularSolverGPU({gpu=globalThis.navigator?.gpu,now=(
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+// Resident fixed-graph pipeline: gravity/translation, angular contacts,
+// orientation, repeated without CPU readback between steps. No terrain/CCD.
+export const PIPELINE_SOLVER_WGSL=ANGULAR_SOLVER_WGSL.replace(
+ 'w: vec4<f32> }','w: vec4<f32>, q: vec4<f32> }');
+export const PIPELINE_INTEGRATE_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32>, q: vec4<f32> }
+@group(0) @binding(0) var<storage,read_write> bodies: array<Body>;
+@compute @workgroup_size(64)
+fn translate(@builtin(global_invocation_id) id: vec3<u32>) {
+ if(id.x>=arrayLength(&bodies)){return;}
+ var a=bodies[id.x];
+ if(a.v.w>0.0){
+  a.v.y-=9.81/120.0;
+  a.p=vec4<f32>(a.p.xyz+a.v.xyz/120.0,a.p.w);
+ }
+ bodies[id.x]=a;
+}
+@compute @workgroup_size(64)
+fn orient(@builtin(global_invocation_id) id: vec3<u32>) {
+ if(id.x>=arrayLength(&bodies)){return;}
+ var a=bodies[id.x];
+ if(a.v.w>0.0){
+  let speed=length(a.w.xyz);
+  var r=vec4<f32>(0.0,0.0,0.0,1.0);
+  if(speed>1e-8){r=vec4<f32>(a.w.xyz*(sin(speed/240.0)/speed),cos(speed/240.0));}
+  let q=a.q;
+  a.q=normalize(vec4<f32>(r.w*q.xyz+q.w*r.xyz+cross(r.xyz,q.xyz),r.w*q.w-dot(r.xyz,q.xyz)));
+ }
+ bodies[id.x]=a;
+}
+`;
+export function integrateQuaternion(q,omega,dt=GPU_DT){
+ if(q.length!==4||omega.length!==3||![...q,...omega,dt].every(Number.isFinite)||dt<0||Math.hypot(...q)<1e-8)throw Error('invalid quaternion input');
+ const speed=Math.hypot(...omega),h=speed*dt*.5,r=speed>1e-8?scale3(omega,Math.sin(h)/speed):[0,0,0],c=Math.cos(h),v=q.slice(0,3),cross=cross3(r,v);
+ const out=[...v.map((x,i)=>c*x+q[3]*r[i]+cross[i]),c*q[3]-dot3(r,v)],len=Math.hypot(...out);
+ return out.map(x=>x/len);
+}
+export function makeResidentFixture(count,dense=true){
+ const f=makeAngularSolverFixture(count,dense),bodies=new Float32Array(count*16);
+ for(let i=0;i<count;i++){bodies.set(f.bodies.subarray(i*12,i*12+12),i*16);bodies.set([0,0,0,1],i*16+12);}
+ return {...f,bodies};
+}
+export function residentPipelineReference(input,graph,steps=4,iterations=4){
+ if(!(input instanceof Float32Array)||input.length%16||input.length/16+1!==graph.offsets.length||!input.every(Number.isFinite)||!Number.isInteger(steps)||steps<1||steps>16||!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid pipeline input');
+ const out=input.slice(),angular=new Float32Array(out.length/16*12);
+ for(let step=0;step<steps;step++){
+  for(let i=0;i<out.length;i+=16){
+   if(out[i+7]>0){out[i+5]-=9.81*GPU_DT;for(let k=0;k<3;k++)out[i+k]+=out[i+4+k]*GPU_DT;}
+   angular.set(out.subarray(i,i+12),i/16*12);
+  }
+  const solved=angularJacobiReference(angular,graph,iterations);
+  for(let i=0;i<out.length;i+=16){
+   out.set(solved.subarray(i/16*12,i/16*12+12),i);
+   if(out[i+7]>0)out.set(integrateQuaternion(Array.from(out.subarray(i+12,i+16)),Array.from(out.subarray(i+8,i+11))),i+12);
+  }
+ }
+ return out;
+}
+export function residentMetrics(input){
+ let maxQuaternionError=0,maxSpin=0;
+ for(let i=0;i<input.length;i+=16){
+  maxQuaternionError=Math.max(maxQuaternionError,Math.abs(Math.hypot(...input.subarray(i+12,i+16))-1));
+  maxSpin=Math.max(maxSpin,Math.hypot(...input.subarray(i+8,i+11)));
+ }
+ return {maxQuaternionError,maxSpin,finite:input.every(Number.isFinite)};
+}
+export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3,steps=4,iterations=4}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'resident fixed-graph gravity, angular solver, orientation; no dynamic broadphase, terrain or CCD',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const compile=async(code,entryPoint)=>{
+   const module=device.createShaderModule({code});
+   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('WGSL compilation failed: '+entryPoint);}
+   return device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  };
+  const solve=await compile(PIPELINE_SOLVER_WGSL,'main'),translate=await compile(PIPELINE_INTEGRATE_WGSL,'translate'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient');
+  for(const count of counts){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const {bodies,graph,pairs}=makeResidentFixture(count),expected=residentPipelineReference(bodies,graph,steps,iterations);
+   const size=bodies.byteLength,groups=Math.ceil(count/64),buffers=[];
+   if(Math.max(size,graph.offsets.byteLength,graph.neighbors.byteLength)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),offsets=alloc(graph.offsets.byteLength,U.STORAGE|U.COPY_DST),neighbors=alloc(Math.max(4,graph.neighbors.byteLength),U.STORAGE|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
+    device.queue.writeBuffer(offsets,0,graph.offsets);if(graph.neighbors.length)device.queue.writeBuffer(neighbors,0,graph.neighbors);
+    const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const sb=[bind(solve,[a,offsets,neighbors,b]),bind(solve,[b,offsets,neighbors,a])],tb=[bind(translate,[a]),bind(translate,[b])],qb=[bind(orient,[a]),bind(orient,[b])];
+    const dispatch=async()=>{
+     device.queue.writeBuffer(a,0,bodies);const encoder=device.createCommandEncoder();let slot=0;
+     const pass=(pipeline,bind)=>{const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(groups);p.end();};
+     for(let step=0;step<steps;step++){
+      pass(translate,tb[slot]);
+      for(let i=0;i<iterations;i++){pass(solve,sb[slot]);slot=1-slot;}
+      pass(orient,qb[slot]);
+     }
+     encoder.copyBufferToBuffer(slot?b:a,0,readback,0,size);device.queue.submit([encoder.finish()]);
+     await readback.mapAsync(M.READ);try{return new Float32Array(readback.getMappedRange()).slice();}finally{readback.unmap();}
+    };
+    let parity=compareGPUResult(await dispatch(),expected,8e-4),cpu=0,gpuTime=0,metrics=null;
+    const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();residentPipelineReference(bodies,graph,steps,iterations);cpu+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareGPUResult(actual,expected,8e-4);if(!cmp.pass)parity=cmp;
+     metrics=residentMetrics(actual);if(!metrics.finite||metrics.maxQuaternionError>1e-5)parity={...parity,pass:false};
+    }
+    report.rows.push({count,steps,iterations,pairs:pairs.length/2,dispatches:steps*(iterations+2),stateUploadBytes:size,stateReadbackBytes:size,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}

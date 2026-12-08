@@ -4,7 +4,7 @@ import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
 import {createDestruction,materialProfile,contactMaterial} from './destruction.mjs';
 import {missionTerrainHeight} from './physics-worker-client.mjs';
-import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU} from './physics-webgpu.mjs';
+import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
 export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
@@ -40,13 +40,15 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
  const solverReview=params.get('gpuSolverReview')==='1';let gpuSolver=solverReview?{status:'pending',backend:'cpu'}:null;
  const angularSolverReview=params.get('gpuAngularReview')==='1';let gpuAngular=angularSolverReview?{status:'pending',backend:'cpu'}:null;
+ const residentReview=params.get('gpuPipelineReview')==='1';let gpuPipeline=residentReview?{status:'pending',backend:'cpu'}:null;
  // Avoid simultaneous diagnostic GPU device workloads.
- if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview)(async()=>{
+ if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview||residentReview)(async()=>{
   if(gpuReview){const r=await probePhysicsGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuReport=r;}
   if(broadphaseReview&&!gpuAbort.signal.aborted){const r=await probeBroadphaseGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuBroadphase=r;}
   if(narrowphaseReview&&!gpuAbort.signal.aborted){const r=await probeNarrowphaseGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuNarrowphase=r;}
   if(solverReview&&!gpuAbort.signal.aborted){const r=await probeSolverGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSolver=r;}
   if(angularSolverReview&&!gpuAbort.signal.aborted){const r=await probeAngularSolverGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuAngular=r;}
+  if(residentReview&&!gpuAbort.signal.aborted){const r=await probeResidentGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuPipeline=r;}
  })();
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
@@ -225,7 +227,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);

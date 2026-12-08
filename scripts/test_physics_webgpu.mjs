@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -141,4 +141,26 @@ test('angular Jacobi dense fixtures preserve energy bounds and momentum',async()
   assert.ok(z.momentum.every((v,i)=>Math.abs(v-a.momentum[i])<1e-4));
  }
  assert.equal((await probeAngularSolverGPU({gpu:null})).backend,'cpu');
+});
+
+test('quaternion integrates known half-turn and remains normalized',()=>{
+ let q=[0,0,0,1];for(let i=0;i<120;i++)q=integrateQuaternion(q,[0,0,Math.PI]);
+ assert.ok(Math.abs(q[2]-1)<1e-9&&Math.abs(q[3])<1e-9);
+ assert.ok(Math.abs(Math.hypot(...q)-1)<1e-12);
+ assert.throws(()=>integrateQuaternion([0,0,0,0],[0,0,1]));
+});
+test('resident pipeline preserves static state and applies gravity to free bodies',()=>{
+ const b=new Float32Array([0,0,0,.5,0,0,0,0,0,0,0,.5,0,0,0,1,5,3,0,.5,1,0,0,1,0,0,Math.PI,.5,0,0,0,1]);
+ const out=residentPipelineReference(b,buildContactGraph(2,new Uint32Array()),4,3);
+ assert.deepEqual(Array.from(out.slice(0,16)),Array.from(b.slice(0,16)));
+ assert.ok(Math.abs(out[20]-1)<1e-6&&Math.abs(out[21]+9.81*4/120)<1e-6);
+ assert.ok(Math.abs(out[30]-Math.sin(Math.PI*4/240))<1e-6);
+});
+test('resident pipeline runs dense multi-step fixtures without invalid orientation',async()=>{
+ for(const n of [48,512,2048]){
+  const f=makeResidentFixture(n),out=residentPipelineReference(f.bodies,f.graph,4,4),metrics=residentMetrics(out);
+  assert.ok(metrics.finite&&metrics.maxQuaternionError<1e-6&&metrics.maxSpin>0);
+  assert.ok(out.some((v,i)=>v!==f.bodies[i]));
+ }
+ assert.equal((await probeResidentGPU({gpu:null})).backend,'cpu');
 });
