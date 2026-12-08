@@ -672,3 +672,19 @@ faction entities, relation indexes, revision fields, event IDs and unique
 quest claims. It is not deployed or executed, and needs server-side
 transactions, authorization, shard loading, and performance tests.
 The reserved address range is not 24 million created characters.
+
+### Transactional world repository (V1.07)
+
+The server-only `server/world-repository.mjs` introduces bounded shard reads,
+profile revision compare-and-swap, and a quest claim ledger transaction.
+A PostgreSQL row lock serializes claims per player; retries return the prior
+event, and a failed insert rolls back the transaction. Authorization and
+server-owned quest verification are mandatory injected dependencies, not
+implemented authentication or quest services. The authenticated server must
+derive the player ID, and no external inventory reward is granted here.
+The public browser package remains unchanged.
+
+Run `node --test scripts/world-repository.test.mjs` for nine mock-client
+contract tests (also wired into PR CI). Actual PostgreSQL migration,
+concurrent database integration, HTTP service, server-side reward ledger,
+and browser synchronization are not yet verified or deployed.
