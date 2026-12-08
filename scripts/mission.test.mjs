@@ -1157,3 +1157,17 @@ test('armor response caps rigid translations and never increases sampled penetra
  assert.ok(conflict.after.count<=conflict.before.count&&conflict.after.depth<=conflict.before.depth+1e-9);
  assert.deepEqual(armorOffset([[.09,.5,0]],[capsule],0).offset,[0,0,0]);
 });
+
+
+test('trunk proxies follow animated landmarks and exclude mounted shoulder plates',async()=>{
+ const {armorTrunkCapsules,armorUsesTrunk,armorOffset}=await import('../assets/avatar.mjs');
+ const hips=[0,0,0],chest=[0,.3,0],neck=[.05,.5,0];
+ const capsules=armorTrunkCapsules(hips,chest,neck,.48);
+ assert.equal(capsules.length,2);assert.deepEqual(capsules[0].a,hips);assert.deepEqual(capsules[0].b,chest);
+ assert.ok(capsules.every(c=>c.ra>0&&c.rb>0&&c.ra<=.14&&c.rb<=.14));
+ assert.equal(armorTrunkCapsules(hips,chest,neck,NaN).length,0);
+ for(const k of ['LowerArmL','Palm.R','LowerLegR'])assert.equal(armorUsesTrunk(k),true);
+ for(const k of ['UpperArmL','Torso','PalmR__Weapon'])assert.equal(armorUsesTrunk(k),false);
+ const result=armorOffset([[.115,.3,0],[.11,.28,0]],capsules);
+ assert.ok(result.before.count>0&&result.after.depth<result.before.depth&&result.after.count<=result.before.count);
+});

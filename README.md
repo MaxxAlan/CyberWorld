@@ -358,3 +358,15 @@ sampled visual correction only; it may miss unsampled intersections, can
 leave residual penetration, and does not model armor-to-armor or torso contact.
 Browser acceptance checks bounded/non-worsening metrics, while a controlled
 unit fixture requires actual improvement. Visual acceptance is still pending.
+
+### Torso-aware armor response (V0.82)
+
+Opt-in `armorReview=1&armorResponse=1&armorTrunk=1` adds two conservative
+trunk-core capsules from animated pelvis, chest and neck landmarks. Forearm,
+hand and lower-leg armor samples include these capsules in the existing
+bounded translation search; shoulder plates and weapon are excluded to
+avoid correcting intentional attachment overlap. Post-response torso coverage,
+penetration counts and maximum depth are recorded separately. The existing
+25 mm cap and non-worsening candidate requirement are retained.
+This is approximate sampled collision against limb and trunk proxies, not
+full mesh/mesh collision, armor-to-armor contact or a rigid-body solver.

@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -349,6 +349,8 @@ def main():
                                 check("refined_body_anatomy", body is not None and body["anatomyDetail"] and body["frames"] > 1 and body["torso"]["valid"] and all(body[k]["valid"] and body[k]["vertices"] == 802 for k in ["armL", "armR", "legL", "legR"]))
                                 armor = body["armor"]
                                 check("armor_cross_limb_audit", armor["proxyCount"] == 4 and armor["meshCount"] > 0 and armor["sampledVertices"] > 0 and armor["frames"] > 0)
+                                trunk_armor = body["armorTrunk"]
+                                check("armor_trunk_coverage", trunk_armor is not None and trunk_armor["proxyCount"] == 2 and trunk_armor["meshCount"] > 0 and trunk_armor["sampledVertices"] > 0 and trunk_armor["frames"] > 0)
                                 response = body["armorResponse"]
                                 check("bounded_armor_response", response is not None and response["frames"] > 0 and response["maxOffset"] <= .0250001 and response["afterPairs"] <= response["beforePairs"] and response["afterDepth"] <= response["beforeDepth"] + 1e-8)
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)
