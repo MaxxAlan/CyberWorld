@@ -948,3 +948,34 @@ Seven V1.19 contracts and 57 related regression contracts passed in
 a JavaScript assertion harness against committed source with mock SQL.
 Native Node CI, real PostgreSQL migration/concurrency acceptance and
 public gameplay are not yet verified.
+
+### Family, ancestry and bounded birth allocation (V1.20)
+
+Apply `server/schema/world-family.sql` after the life migration.
+For a new, empty generated shard only, run `node server/seed-family.mjs 1`
+with DATABASE_URL (replace 1 with an unused shard ID). This explicitly
+allocates 180 founders and reserves 20 unused historical NPC addresses.
+Do not use normal full-shard materialization on these shards: a database
+trigger guards reserved slots. Existing fully populated shards are not
+converted. Enable WORLD_NPC_FAMILY=1 with the life, survival, dynamic
+economy and economy flags. Keep those flags enabled for family worlds.
+
+A daily, bounded family phase matches healthy adult founders with mutual
+trust into exclusive partnerships (at most four per day), and after
+30 world days may allocate at most two children per shard per day.
+Each union can produce one child. Parents fund the child's initial coin,
+food and water by transfers, and the child's identity, parent links,
+inheritance links and assets commit atomically. Newborn age zero is
+preserved; under survival scheduling children do not perform routine
+work before adulthood. The original 24-million historical ID capacity
+is unchanged: dead addresses are never recycled and births stop when
+reserved slots are exhausted. This is not a sustainable 24-million
+living population allocator. Partnerships are permanent in this prototype,
+descendants cannot form new unions, and there is no pregnancy model,
+caregiver provisioning, physical family housing, or multi-generation
+population replacement yet.
+
+Eight new family contracts and 50 related regression contracts passed
+in the JavaScript assertion harness with mock SQL. Native Node CI,
+PostgreSQL trigger/migration/concurrency acceptance and public game
+integration are unverified. Shard zero is unchanged.
