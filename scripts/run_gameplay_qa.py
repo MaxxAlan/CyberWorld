@@ -72,6 +72,8 @@ def main():
                             case_url = url if name != "desktop-destruction" else url.replace("gpuFragments=1", "gpuFragments=0&voronoiPhysics=1")
                             if name == "desktop-boss":
                                 case_url += "&hitStopReview=1"
+                            elif name == "desktop-training":
+                                case_url += "&fullBodyCombat=1&combatReview=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -112,6 +114,12 @@ def main():
                             elif name == "desktop-training":
                                 check("training_checkpoint", start["step"] == 3 and start["weapon"])
                                 page.locator("#mapStage").focus()
+                                page.keyboard.press("j")
+                                page.wait_for_function("window.__cwQA.attack === 0 && window.__cwQA.fullBodyCombat?.frames > 0", timeout=30000)
+                                body = state()["fullBodyCombat"]
+                                check("combat_weight_transfer_applied", body["frames"] > 0 and not body["active"])
+                                check("combat_ik_residual_bounded", 0 <= body["maxResidual"] < .05)
+                                case["full_body_evidence"] = body
                                 page.keyboard.press("e")
                                 page.keyboard.press("j")
                                 page.keyboard.press("Space")

@@ -164,3 +164,13 @@ fracture or boss damage (42–65 ms at 15% speed). A 120 ms cooldown prevents
 stacking, dodge and checkpoint recovery clear the effect, and reduced-motion
 preferences disable it. The GPU scheduler still receives unscaled frame time.
 The boss browser case checks the effect separately from damage correctness.
+
+### Full-body combat review
+
+Enable `fullBodyCombat=1` to add reversible pelvis weight transfer and
+analytic two-bone IK for both legs and the sword arm while standing and
+striking. The original animated foot positions and partly retained sword-hand
+trajectory are the targets; joint reach is clamped and grip orientation is
+preserved. This is a prototype layer, not ground locking or a production
+motion-capture replacement. No controller position or damage is modified.
+The training browser case records applied frames and IK residuals.

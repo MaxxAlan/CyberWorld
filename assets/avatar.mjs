@@ -533,6 +533,60 @@ export function comboStrikePose(remaining,index=1){
   yaw:direction*.20*heavy*sweep,roll:direction*.075*heavy*envelope,
   head:-direction*.055*envelope};
 }
+// Local-space weight transfer, in metres/radians; zero at clip boundaries.
+export function combatWeightTransfer(remaining,index=1){
+ const zero={x:0,y:0,z:0,yaw:0,roll:0};
+ if(!Number.isFinite(remaining)||remaining<=0||remaining>=.28||![1,2,3].includes(index))return zero;
+ const u=1-remaining/.28, w=Math.sin(Math.PI*u)**2;
+ const sign=index===2?-1:1, heavy=index===3?1.35:1;
+ return {x:sign*.024*w,y:-.027*heavy*w,z:.035*heavy*w,
+  yaw:sign*.11*w,roll:-sign*.035*w};
+}
+function makeFullBodyCombat(T,root,model){
+ const hips=model.getObjectByName('Hips');
+ const chain=(names,side)=>names.map(n=>model.getObjectByName(n+side)??model.getObjectByName(n+'.'+side));
+ const limbs=[chain(['UpperLeg','LowerLeg','Foot'],'L'),chain(['UpperLeg','LowerLeg','Foot'],'R'),
+  chain(['UpperArm','LowerArm','Palm'],'R')];
+ if(!hips?.isBone||!limbs.every(c=>c.every(b=>b?.isBone)))return null;
+ const bones=[...new Set([hips,...limbs.flat()])];
+ let saved=null;
+ const stats={active:false,frames:0,maxResidual:0};
+ const world=b=>b.getWorldPosition(new T.Vector3());
+ function restore(){
+  if(!saved)return;
+  for(const [b,p,q] of saved){b.position.copy(p);b.quaternion.copy(q);}
+  saved=null;root.updateMatrixWorld(true);
+ }
+ function update(run,index,moving){
+  const pose=run.dodge>0||run.guard>0||!run.blade||moving?combatWeightTransfer(0):combatWeightTransfer(run.attack,index||1);
+  stats.active=false;stats.pose=pose;stats.limbs=[];
+  if(!Object.values(pose).some(v=>Math.abs(v)>1e-7))return;
+  root.updateMatrixWorld(true);
+  const targets=limbs.map(c=>({p:world(c[2]),q:c[2].getWorldQuaternion(new T.Quaternion())}));
+  saved=bones.map(b=>[b,b.position.clone(),b.quaternion.clone()]);
+  const origin=hips.parent.worldToLocal(root.localToWorld(new T.Vector3()));
+  const shifted=hips.parent.worldToLocal(root.localToWorld(new T.Vector3(pose.x,pose.y,pose.z)));
+  hips.position.add(shifted.sub(origin));
+  hips.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(0,pose.yaw,pose.roll))).normalize();
+  root.updateMatrixWorld(true);
+  for(let i=0;i<limbs.length;i++){
+   const [upper,lower,end]=limbs[i],before=targets[i];
+   // Preserve authored foot positions, and partially retain the authored
+   // sword-hand trajectory. This is not a ground-lock or two-hand solver.
+   const target=i===2?world(end).lerp(before.p,.65):before.p.clone();
+   const solved=solveTwoBone(...limbs[i].map(b=>world(b).toArray()),target.toArray());
+   if(!solved)continue;
+   alignBone(T,upper,lower,solved.knee);alignBone(T,lower,end,solved.ankle);
+   end.quaternion.copy(end.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(before.q)).normalize();
+   end.updateWorldMatrix(false,true);
+   const residual=world(end).distanceTo(new T.Vector3(...solved.ankle));
+   stats.limbs.push({name:['leftFoot','rightFoot','swordHand'][i],clamped:solved.clamped,residual});
+   stats.maxResidual=Math.max(stats.maxResidual,residual);
+  }
+  stats.active=true;stats.frames++;
+ }
+ return {restore,update,stats};
+}
 function makeCombatReview(T,root,model){
  const chest=model.getObjectByName('Torso'),head=model.getObjectByName('Head');
  if(!chest?.isBone||!head?.isBone)return null;
@@ -778,6 +832,7 @@ export async function loadAvatar(T,GLTFLoader){
  const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
  const balanceReview=reviewParams.get('balanceReview')==='1';
  const combatReview=reviewParams.get('combatReview')==='1'?makeCombatReview(T,root,model):null;
+ const fullBodyCombat=reviewParams.get('fullBodyCombat')==='1'?makeFullBodyCombat(T,root,model):null;
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
@@ -826,11 +881,11 @@ export async function loadAvatar(T,GLTFLoader){
   mixer.update(dt);
  }
  function step(time,dt,moving,run,terrain,speed=null,comboIndex=0){
-  restoreRagdoll();handIK?.restore();combatReview?.restore();footIK?.restore();
+  restoreRagdoll();handIK?.restore();fullBodyCombat?.restore();combatReview?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;
-  footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt,comboIndex);handIK?.update(run,dt);
+  footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt,comboIndex);fullBodyCombat?.update(run,comboIndex,moving);handIK?.update(run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
@@ -850,5 +905,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }

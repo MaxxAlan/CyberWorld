@@ -937,3 +937,21 @@ test('hit stop consumes real time, preserves frame remainder and cannot stack',a
  const off=createHitStop(false);assert.equal(off.trigger('boss'),false);
  assert.equal(off.advance(.016),.016);
 });
+
+
+test('combat weight transfer is bounded, alternating and neutral at clip endpoints',async()=>{
+ const {combatWeightTransfer}=await import('../assets/avatar.mjs');
+ const neutral={x:0,y:0,z:0,yaw:0,roll:0};
+ for(const n of [1,2,3]){
+  assert.deepEqual(combatWeightTransfer(0,n),neutral);
+  assert.deepEqual(combatWeightTransfer(.28,n),neutral);
+  for(let i=1;i<280;i++){
+   const p=combatWeightTransfer(i/1000,n);
+   assert.ok(Object.values(p).every(Number.isFinite));
+   assert.ok(Math.abs(p.x)<=.024&&Math.abs(p.y)<=.037&&Math.abs(p.z)<=.048&&Math.abs(p.yaw)<=.11&&Math.abs(p.roll)<=.035);
+  }
+ }
+ assert.deepEqual(combatWeightTransfer(Infinity),neutral);
+ assert.ok(combatWeightTransfer(.14,1).x*combatWeightTransfer(.14,2).x<0);
+ assert.ok(combatWeightTransfer(.14,3).z>combatWeightTransfer(.14,1).z);
+});
