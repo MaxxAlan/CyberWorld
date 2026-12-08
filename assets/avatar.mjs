@@ -24,6 +24,63 @@ export function bladeEdgeEndpoints(vertices,grip){
  const mean=ps=>vmul(ps.reduce((s,p)=>vadd(s,p),[0,0,0]),1/ps.length);
  return {base:mean(points.filter(p=>project(p)<=low+span*.06)),tip:mean(points.filter(p=>project(p)>=high-span*.06))};
 }
+// Corrective morph mask is derived from existing normalized skin weights.
+// A single-bone vertex receives no bulge; the strongest effect is at a
+// shared upper/lower joint influence. Original weights are never modified.
+export function jointBlendMask(indices,weights,upper,lower){
+ let a=0,b=0;
+ for(let i=0;i<indices.length;i++){
+  const w=Number.isFinite(weights[i])?Math.max(0,Math.min(1,weights[i])):0;
+  if(indices[i]===upper)a+=w;if(indices[i]===lower)b+=w;
+ }
+ return Math.max(0,Math.min(1,4*a*b));
+}
+export function jointFlexWeight(a,b,c){
+ const u=unit(vsub(b,a)),v=unit(vsub(c,b));
+ if(!u||!v)return 0;
+ const dot=Math.max(-1,Math.min(1,u.reduce((s,x,i)=>s+x*v[i],0)));
+ return (1-dot)*.5;
+}
+function makeJointCorrection(T,model,root,scale){
+ const bindings=[],stats={meshes:0,targets:0,affectedVertices:0,frames:0,maxWeight:0,maxDisplacement:0};
+ const pairs=[];
+ for(const side of ['L','R'])for(const type of ['Arm','Leg']){
+  const bones=[`Upper${type}.${side}`,`Lower${type}.${side}`,`${type==='Arm'?'Palm':'Foot'}.${side}`].map(n=>model.getObjectByName(n));
+  if(bones.every(b=>b?.isBone))pairs.push({name:type+side,bones});
+ }
+ model.traverse(mesh=>{
+  if(!mesh.isSkinnedMesh||!['Armor','Boots'].includes(mesh.material?.name))return;
+  const original=mesh.geometry,attr=original.attributes;
+  if(!attr.skinIndex||!attr.skinWeight||!attr.normal||Object.keys(original.morphAttributes).length)return;
+  const geom=original.clone(),p=geom.attributes.position,n=geom.attributes.normal,ji=geom.attributes.skinIndex,sw=geom.attributes.skinWeight;
+  const targets=[],used=new Set(),limit=.012/scale;
+  for(const {name,bones} of pairs){
+   const upper=mesh.skeleton.bones.indexOf(bones[0]),lower=mesh.skeleton.bones.indexOf(bones[1]);
+   if(upper<0||lower<0)continue;
+   const delta=new Float32Array(p.count*3);let count=0;
+   for(let i=0;i<p.count;i++){
+    const mask=jointBlendMask([ji.getX(i),ji.getY(i),ji.getZ(i),ji.getW(i)],[sw.getX(i),sw.getY(i),sw.getZ(i),sw.getW(i)],upper,lower);
+    if(mask<.01)continue;
+    const normal=unit([n.getX(i),n.getY(i),n.getZ(i)]);if(!normal)continue;
+    delta.set(vmul(normal,mask*limit),i*3);used.add(i);count++;
+   }
+   if(count){const attribute=new T.BufferAttribute(delta,3);attribute.name='joint_'+name;targets.push({attribute,bones});}
+  }
+  if(!targets.length){geom.dispose();return;}
+  geom.morphTargetsRelative=true;geom.morphAttributes.position=targets.map(x=>x.attribute);
+  mesh.geometry=geom;mesh.updateMorphTargets();
+  bindings.push({mesh,targets});stats.meshes++;stats.targets+=targets.length;stats.affectedVertices+=used.size;
+ });
+ function update(){
+  root.updateMatrixWorld(true);stats.frames++;
+  for(const {mesh,targets} of bindings)for(let i=0;i<targets.length;i++){
+   const weight=jointFlexWeight(...targets[i].bones.map(b=>b.getWorldPosition(new T.Vector3()).toArray()));
+   mesh.morphTargetInfluences[i]=weight;stats.maxWeight=Math.max(stats.maxWeight,weight);
+   stats.maxDisplacement=Math.max(stats.maxDisplacement,weight*.012);
+  }
+ }
+ return {update,stats};
+}
 export function muscleRadii(radii,angle,lengths,rest=lengths,effort=0){
  const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
  const flex=Math.sin(clamp(angle,0,180)*Math.PI/360)**2;
@@ -1076,6 +1133,7 @@ export async function loadAvatar(T,GLTFLoader){
  const fullBodyCombat=reviewParams.get('fullBodyCombat')==='1'?makeFullBodyCombat(T,root,model):null;
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
+ const jointCorrection=reviewParams.get('jointCorrection')==='1'?makeJointCorrection(T,model,root,1.77/height):null;
  const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1'):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
@@ -1140,7 +1198,7 @@ export async function loadAvatar(T,GLTFLoader){
    if(sampleReview&&active){const points=weaponTrailPoints();if(points)strikeSamples.push({attack:sampleRun.attack,points});}
   }
   lastAttack=run.attack;lastDodge=run.dodge;lastSwing=swingId;
-  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
+  jointCorrection?.update();faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   if(clothReview){
    const pos=root.position.clone(),delta=previousRoot?pos.clone().sub(previousRoot):new T.Vector3();
@@ -1158,5 +1216,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,headMeshStats,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,headMeshStats,jointCorrection,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }

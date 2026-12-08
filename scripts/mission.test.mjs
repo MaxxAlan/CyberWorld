@@ -1120,3 +1120,15 @@ test('refined limb sleeves preserve endpoints and closed topology across joint p
   assert.ok([...edges.values()].every(x=>x===2));
  }
 });
+
+
+test('joint corrective masks preserve rigid areas and bounded flex weights',async()=>{
+ const {jointBlendMask,jointFlexWeight}=await import('../assets/avatar.mjs');
+ assert.equal(jointBlendMask([1,2,3,4],[.5,.5,0,0],1,2),1);
+ assert.equal(jointBlendMask([1,2,3,4],[1,0,0,0],1,2),0);
+ assert.equal(jointBlendMask([1,2,3,4],[.2,.3,.5,0],1,2),.24);
+ assert.equal(jointFlexWeight([0,0,0],[0,1,0],[0,2,0]),0);
+ assert.equal(jointFlexWeight([0,0,0],[0,1,0],[1,1,0]),.5);
+ assert.equal(jointFlexWeight([0,0,0],[0,1,0],[0,0,0]),1);
+ assert.equal(jointFlexWeight([0,0,0],[0,0,0],[0,1,0]),0);
+});

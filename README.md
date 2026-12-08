@@ -323,3 +323,14 @@ elliptical cross sections approximate muscle belly and joint compression;
 the original skeleton and gameplay remain authoritative. Armor review keeps
 existing garments and overlays the diagnostic surface. This is not a
 production skin-weighted body or biomechanical muscle simulation.
+
+### Weighted joint corrective morphs (V0.79)
+
+The existing GLB contains 2,046 weighted vertices with valid normalized weights.
+`jointCorrection=1` derives six optional corrective targets from the actual
+upper/lower arm and leg weight overlap on Armor and Boots. The morph offsets
+follow bind-space vertex normals, are capped at 12 mm per target at avatar
+scale, and driven by the animated bend angle. The source skin weights, mesh
+connectivity, and skeleton are preserved. This is a limited volume-loss
+correction prototype, not dual-quaternion skinning, a collision solver or
+artist-authored corrective shapes. Browser QA checks target counts and motion.
