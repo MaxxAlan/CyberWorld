@@ -1030,3 +1030,30 @@ unverified. The kinship check is limited to three recorded generations,
 not a complete genetic model. Population replacement is not guaranteed;
 there is no remarriage, adoption, cross-shard migration, or calibrated
 demographic balance yet. Shard zero remains unchanged.
+
+### Community statistics and district relocation (V1.23)
+
+Apply `server/schema/world-community.sql` after the multigeneration migration.
+Set WORLD_NPC_COMMUNITY=1 together with the multigeneration family and
+economic flags. The daily community phase runs after family settlement.
+It aggregates residents, children, workers, hunger and inventory across
+six administrative districts. Up to four eligible adults can relocate
+per shard per day according to occupational suitability, crowding and
+food availability. Moves require a utility improvement, destination
+occupancy below 40, and a 30-day cooldown. Minors, family-bound residents
+and residents with low health are excluded. The daily occupancy limit
+is a destination admission rule, not a guarantee that previously
+generated districts are below that threshold.
+
+The NPC ID, shard, assets and relationship history remain unchanged.
+District changes, move history and daily statistics settle atomically
+under the shared shard lock. Old or replayed daily ticks are skipped.
+A separate read-only helper ranks regional destinations with vacancies;
+actual cross-shard movement is not implemented. The district is an
+administrative profile field rather than physical map relocation.
+No real construction, settlement resource pool, cross-shard migration,
+new village maps or global demographic balance is claimed.
+
+Seven community tests and 21 family/population regression tests passed
+in the JavaScript assertion harness with mock SQL. Real PostgreSQL,
+native CI, scheduler throughput and browser gameplay remain unverified.
