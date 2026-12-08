@@ -1353,3 +1353,31 @@ distribution and browser gameplay remain unverified. No physical
 school classroom, professional requalification, curriculum, independent
 teacher occupation, or explicit parent-to-child knowledge transfer
 is implemented. Education is an abstract literacy and experience model.
+
+### Research and civilization technology (V1.35)
+
+Apply `server/schema/world-research.sql` after education with writers
+stopped. Enable WORLD_NPC_RESEARCH=1 with education and its prerequisites.
+The persistent shard technology tree has three ordered discoveries:
+crop rotation (100 points), water management (150), and precision
+crafting (200). Operational hall capacity limits research, with at most
+four participating adult scribes per observed hour. Healthy experienced
+scribes who are not teaching spend one surplus material per research
+action for two or three points, retaining two units. Experienced adult
+scribes lacking literacy can instead study, spending one surplus
+material for up to two literacy points toward 60. Research and study
+replace ordinary goods production during that hour.
+
+Unlocks become effective in subsequent hours: crop rotation adds one
+farm production unit, water management adds one unit to supported well
+collection, and precision crafting adds one unit of potential crafting
+output while consuming the corresponding material. Skill, progress,
+resource deductions and market reports share the hourly economic
+transaction and replay guard. Technology is shared within the shard
+and survives individual NPC deaths. No cross-shard knowledge diffusion
+or autonomous invention of new technology is implemented.
+
+Six research and 28 related regression contracts passed in the
+JavaScript assertion harness using mock SQL against committed source.
+Native Node CI, real PostgreSQL migration/concurrency, long-run
+technology balance and public gameplay remain unverified.
