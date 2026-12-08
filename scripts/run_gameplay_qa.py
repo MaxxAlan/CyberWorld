@@ -39,7 +39,8 @@ def main():
                 report["browser"] = browser.version
                 try:
                     for name, mobile, checkpoint in [("desktop-entry", False, None), ("mobile-water", True, 5),
-                                                       ("desktop-training", False, 3), ("desktop-boss", False, 4)]:
+                                                       ("desktop-training", False, 3), ("desktop-boss", False, 4),
+                                                       ("destruction-fixture", False, 3)]:
                         case = {"name": name, "pass": False, "checks": {}, "errors": [], "warnings": [], "requests_failed": []}
                         report["cases"].append(case)
                         context = browser.new_context(viewport={"width": 420 if mobile else 960, "height": 820 if mobile else 640},
@@ -137,9 +138,88 @@ def main():
                                 page.keyboard.press("r")
                                 page.wait_for_function("!window.__cwQA.ragdoll.active && document.querySelector('#cwHP').value === 100", timeout=30000)
                                 check("recover_clears_ragdoll_and_restores_hp", True)
+                            elif name == "destruction-fixture":
+                                # Controlled blade poses with real packaged modules and Three meshes.
+                                # This is integration coverage, not a player-driven sword animation.
+                                evidence = page.evaluate("""async () => {
+                                    const T = await import('three');
+                                    const {createWeaponContact} = await import('./assets/feedback.mjs');
+                                    const {createDestruction} = await import('./assets/destruction.mjs');
+                                    const {createSoftBodyReview} = await import('./assets/softbody.mjs');
+                                    const scene = new T.Scene();
+                                    const material = new T.MeshStandardMaterial();
+                                    const geometry = new T.SphereGeometry(.32, 18, 12);
+                                    geometry.scale(1, 1.4, .85);
+                                    const straw = new T.Mesh(geometry, material);
+                                    straw.name = 'Practice target | straw effigy';
+                                    straw.position.set(0, 1.38, 0);
+                                    const binding = new T.Mesh(new T.BoxGeometry(.45, .12, .45), material);
+                                    binding.name = 'Practice target | binding';
+                                    binding.position.set(0, 1.25, 0);
+                                    scene.add(straw, binding);
+                                    const entries = [straw, binding].map((o, i) => {
+                                        const b = new T.Box3().setFromObject(o);
+                                        return {o, id: ['straw','binding'][i], min: b.min.toArray(), max: b.max.toArray()};
+                                    });
+                                    const destruction = createDestruction(T, scene, entries, true, true,
+                                        true, true, true, true, true, true, true, false, false);
+                                    const soft = createSoftBodyReview(T, entries, id => destruction.alive(id));
+                                    const contact = createWeaponContact(entries, id => destruction.alive(id),
+                                        id => destruction.groupKey(id));
+                                    const blade = {base: [-.7,1.3,0], tip: [.7,1.3,0]};
+                                    const floor = () => 0;
+                                    try {
+                                        const first = contact.step(blade, .28, floor);
+                                        destruction.hit(first); soft.hit(first);
+                                        soft.step(1/60);
+                                        const afterFirst = destruction.stats();
+                                        const elastic = soft.stats();
+                                        const repeated = contact.step(blade, .14, floor);
+                                        destruction.hit(repeated);
+                                        const afterRepeat = destruction.stats();
+                                        contact.step(blade, 0, floor);
+                                        const second = contact.step(blade, .28, floor);
+                                        const broken = destruction.hit(second);
+                                        soft.hit(second); soft.step(1/60);
+                                        const afterBreak = destruction.stats();
+                                        const hidden = !straw.visible && !binding.visible;
+                                        contact.step(blade, 0, floor);
+                                        const afterDeadHit = contact.step(blade, .28, floor);
+                                        let ground = 0, contacts = 0, peakActive = 0;
+                                        for (let i=0; i<150; i++) {
+                                            destruction.step(1/120, floor, [0,0,0]);
+                                            const f = destruction.stats().fracture;
+                                            ground += f.collision.ground || 0;
+                                            contacts += f.collision.contacts || 0;
+                                            peakActive = Math.max(peakActive, f.active);
+                                        }
+                                        const expired = destruction.stats().fracture.active === 0;
+                                        destruction.reset(); soft.reset(); contact.reset();
+                                        const reset = destruction.stats();
+                                        return {firstHits:first.length, afterFirst, elastic,
+                                            repeatedHits:repeated.length, afterRepeat, broken:broken.length,
+                                            afterBreak, hidden, afterDeadHit:afterDeadHit.length, ground,
+                                            contacts, peakActive, expired, reset, visible:straw.visible && binding.visible};
+                                    } finally {
+                                        soft.dispose(); destruction.dispose();
+                                        geometry.dispose(); binding.geometry.dispose(); material.dispose();
+                                    }
+                                }""")
+                                case["destruction_evidence"] = evidence
+                                check("one_group_hit_per_swing", evidence["firstHits"] == 1 and evidence["afterFirst"]["health"]["straw"] == 1)
+                                check("elastic_surface_deforms", evidence["elastic"]["active"] > 0 and evidence["elastic"]["maxDisplacement"] > 0)
+                                check("repeat_contact_no_extra_damage", evidence["repeatedHits"] == 0 and evidence["afterRepeat"]["health"]["straw"] == 1)
+                                check("second_swing_breaks_straw_group", evidence["broken"] == 1 and evidence["afterBreak"]["destroyed"] == 1 and evidence["hidden"])
+                                check("destroyed_group_ignores_blade", evidence["afterDeadHit"] == 0)
+                                check("fracture_emits_bounded_fragments", 0 < evidence["peakActive"] <= evidence["afterBreak"]["fracture"]["capacity"])
+                                check("fragments_interact_with_ground", evidence["ground"] > 0)
+                                check("fragments_expire", evidence["expired"])
+                                check("reset_restores_target", evidence["visible"] and evidence["reset"]["health"]["straw"] == 2 and evidence["reset"]["fracture"]["active"] == 0)
                             case["final"] = state()
                             # CPU fallback is functional but not evidence of GPU gameplay.
-                            case["gpu_backends"] = {key: case["final"][key].get("backend") for key in ("cloth", "water", "ragdoll", "softBody")}
+                            case["gpu_backends"] = {key: case["final"][key].get("backend") for key in ("cloth", "water", "ragdoll")}
+                            case["gpu_backends"]["softBody"] = case["final"]["softBody"].get("backends", {})
+                            case["gpu_backends"]["fragments"] = (case["final"]["destruction"].get("fracture") or {}).get("gpu")
                             if "ragdoll_evidence" in case:
                                 case["gpu_backends"]["ragdoll"] = case["ragdoll_evidence"].get("backend")
                             check("no_unhandled_js_errors", not case["errors"])
@@ -156,7 +236,7 @@ def main():
                             context.close()
                 finally:
                     browser.close()
-            report["status"] = "verified" if len(report["cases"]) == 4 and all(c["pass"] for c in report["cases"]) else "failed"
+            report["status"] = "verified" if len(report["cases"]) == 5 and all(c["pass"] for c in report["cases"]) else "failed"
             server.shutdown()
             server.server_close()
             server = None
