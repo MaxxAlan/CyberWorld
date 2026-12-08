@@ -31,6 +31,43 @@ export function limbSleeve(points,radii,n=16){
  const angle=Math.acos(Math.max(-1,Math.min(1,d1.reduce((s,x,i)=>s+x*d2[i],0))))*180/Math.PI;
  return {positions,indices,angle,lengths:[vlen(vsub(b,a)),vlen(vsub(c,b))]};
 }
+// Torso surface follows the animated pelvis, rib cage and shoulder frame.
+export function torsoBlockout(hips,chest,neck,left,right,n=32){
+ const up=unit(vsub(neck,hips)),span=vsub(left,right);
+ if(!up)return null;
+ const lateral=unit(vsub(span,vmul(up,span.reduce((s,x,i)=>s+x*up[i],0))));
+ if(!lateral)return null;
+ const front=unit(cross(lateral,up)),width=vlen(span);
+ if(!front||width<.05)return null;
+ const rows=[
+  [hips,.35,.20],[lerp(hips,chest,.35),.37,.23],
+  [lerp(hips,chest,.72),.33,.22],[chest,.43,.27],
+  [lerp(chest,neck,.48),.49,.26],[lerp(chest,neck,.78),.36,.19],
+  [neck,.16,.14]
+ ];
+ const positions=[],indices=[];
+ for(const [p,w,d] of rows)for(let i=0;i<n;i++){
+  const theta=2*Math.PI*i/n;
+  positions.push(...vadd(p,vadd(vmul(lateral,Math.sin(theta)*width*w),vmul(front,Math.cos(theta)*width*d))));
+ }
+ for(let j=0;j<rows.length-1;j++)for(let i=0;i<n;i++){
+  const a=j*n+i,b=j*n+(i+1)%n;indices.push(a,b,a+n,b,b+n,a+n);
+ }
+ const bot=positions.length/3,top=bot+1;positions.push(...hips,...neck);
+ for(let i=0;i<n;i++){
+  const j=(i+1)%n,k=(rows.length-1)*n;
+  indices.push(bot,j,i,top,k+i,k+j);
+ }
+ return {positions,indices,shoulderWidth:width};
+}
+export function handDigits(side,grip=0){
+ const curl=Math.max(0,Math.min(1,Number.isFinite(grip)?grip:0)),sign=side==='L'?1:-1;
+ // Palm-local prototype: X points toward fingertips, Y across palm, Z toward flexion.
+ return [
+  [-.026,.060,.009],[-.009,.078,.010],[.008,.084,.010],[.025,.069,.009]
+ ].map(([y,len,r])=>({radius:r,points:[[0,y,0],[sign*len*.43,y,-curl*.008],[sign*len*(.76-.20*curl),y,-curl*len*.39],[sign*len*(1-.54*curl),y,-curl*len*.60]]}))
+ .concat([{radius:.012,points:[[0,-.034,0],[sign*.019,-.049,-.009],[sign*(.044-.013*curl),-.052+.019*curl,-.018-.023*curl]]}]);
+}
 function makeBodyReview(T,root,model){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
@@ -48,25 +85,53 @@ function makeBodyReview(T,root,model){
   }
  }
  if(chains.length!==4)return null;
+ const find=(name,side)=>model.getObjectByName(name+(side??''))??model.getObjectByName(name+'.'+side);
+ const trunkBones=[find('Hips'),find('Torso'),find('Neck'),find('UpperArm','L'),find('UpperArm','R')];
+ if(!trunkBones.every(b=>b?.isBone))return null;
+ const torso=new T.Mesh(new T.BufferGeometry(),cloth);torso.name='QA / pelvis and thorax';torso.frustumCulled=false;torso.castShadow=torso.receiveShadow=true;group.add(torso);
+ // Build finger prototypes in avatar-rest coordinates; socket to the palm.
+ // Existing gloves are hidden only after both hand prototypes are attached.
+ const hands=[];
+ const fingerGeo=new T.CapsuleGeometry(.01,1,3,8),fingerMat=cloth.clone();
+ const palmGeo=new T.SphereGeometry(1,16,12),axis=new T.Vector3(0,1,0);
+ for(const side of ['L','R']){
+  const arm=chains.find(x=>x.name==='arm'+side),bone=arm.bones[2];
+  const origin=root.worldToLocal(bone.getWorldPosition(new T.Vector3()));
+  const elbow=root.worldToLocal(arm.bones[1].getWorldPosition(new T.Vector3()));
+  const outward=origin.clone().sub(elbow).normalize().multiplyScalar(side==='L'?1:-1);
+  const hand=new T.Group();hand.name='QA / palm '+side;hand.position.copy(origin);
+  hand.quaternion.setFromUnitVectors(new T.Vector3(1,0,0),outward);
+  const palm=new T.Mesh(palmGeo,fingerMat);palm.position.x=(side==='L'?1:-1)*.018;palm.scale.set(.035,.037,.020);hand.add(palm);
+  const digits=handDigits(side),pieces=digits.map(d=>d.points.slice(1).map(()=>{const o=new T.Mesh(fingerGeo,fingerMat);hand.add(o);return o;}));
+  root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
+ }
  root.add(group);
  const vec=new T.Vector3(),stats={};
- function update(){
+ function update(run={}){
   root.updateMatrixWorld(true);
+  const trunk=torsoBlockout(...trunkBones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray()));
+  torso.visible=Boolean(trunk);
+  if(trunk){writeMesh(torso,trunk);stats.torso={valid:true,shoulderWidth:trunk.shoulderWidth};}else stats.torso={valid:false};
+  for(const {side,pieces} of hands){const digits=handDigits(side,side==='R'&&run.blade?1:run.attack>0?.75:.2);for(let d=0;d<digits.length;d++)for(let j=0;j<pieces[d].length;j++){
+   const p=new T.Vector3(...digits[d].points[j]),q=new T.Vector3(...digits[d].points[j+1]),delta=q.clone().sub(p),o=pieces[d][j];
+   o.position.copy(p).add(q).multiplyScalar(.5);o.quaternion.setFromUnitVectors(axis,delta.clone().normalize());o.scale.set(digits[d].radius/.01,delta.length()/1.02,digits[d].radius/.01);
+  }}
   for(const {name,bones,radii,mesh} of chains){
    const points=bones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray()),data=limbSleeve(points,radii);
    if(!data){mesh.visible=false;stats[name]={valid:false};continue;}
    mesh.visible=true;
-   const g=mesh.geometry;
-   if(!g.attributes.position){
-    g.setAttribute('position',new T.Float32BufferAttribute(data.positions,3).setUsage(T.DynamicDrawUsage));
-    g.setIndex(data.indices);
-   }else{g.attributes.position.array.set(data.positions);g.attributes.position.needsUpdate=true;}
-   g.computeVertexNormals();
+   writeMesh(mesh,data);
    stats[name]={valid:true,angle:data.angle,lengths:data.lengths};
   }
  }
+ function writeMesh(mesh,data){
+  const g=mesh.geometry;
+  if(!g.attributes.position){g.setAttribute('position',new T.Float32BufferAttribute(data.positions,3).setUsage(T.DynamicDrawUsage));g.setIndex(data.indices);}
+  else{g.attributes.position.array.set(data.positions);g.attributes.position.needsUpdate=true;}
+  g.computeVertexNormals();
+ }
  update();
- return {group,update,stats};
+ return {group,update,stats,hands:hands.length};
 }
 // Deterministic facial channels for the QA head; no dependency on frame rate.
 export function faceChannels(time,run={},moving=false){
@@ -271,7 +336,7 @@ export async function loadAvatar(T,GLTFLoader){
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
  const bodyReview=new URLSearchParams(globalThis.location?.search??'').get('bodyReview')==='1'?makeBodyReview(T,root,model):null;
- if(bodyReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});}
+ if(bodyReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);
  let s=51731;const rand=()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);
@@ -316,7 +381,7 @@ export async function loadAvatar(T,GLTFLoader){
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
   weapon.visible=run.blade;
-  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update();
+  faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++){
    a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));

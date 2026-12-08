@@ -210,3 +210,20 @@ test('continuous limb blockout handles straight and bent anatomical joints',asyn
  assert.equal(limbSleeve([[0,0,0],[0,0,0],[0,1,0]],radii),null);
  assert.ok(Math.abs(limbSleeve([[0,0,0],[0,1,0],[1,1,0]],radii).angle-90)<1e-6);
 });
+
+test('torso surface follows shoulders and pelvis with valid closed topology',async()=>{
+ const {torsoBlockout}=await import('../assets/avatar.mjs');
+ const m=torsoBlockout([0,.7,0],[0,1,0],[0,1.25,0],[.24,1.14,0],[-.24,1.14,0]);
+ assert.equal(m.positions.length/3,226);assert.equal(m.indices.length/3,448);
+ assert.ok(m.positions.every(Number.isFinite));assert.ok(Math.abs(m.shoulderWidth-.48)<1e-6);
+ const edges=new Map();for(let i=0;i<m.indices.length;i+=3){const tri=m.indices.slice(i,i+3);for(let j=0;j<3;j++){const k=[tri[j],tri[(j+1)%3]].sort((a,b)=>a-b).join(':');edges.set(k,(edges.get(k)||0)+1);}}
+ assert.ok([...edges.values()].every(v=>v===2));
+ assert.equal(torsoBlockout([0,0,0],[0,0,0],[0,0,0],[1,0,0],[-1,0,0]),null);
+});
+test('five prototype digits mirror correctly and curl with grip',async()=>{
+ const {handDigits}=await import('../assets/avatar.mjs');
+ const l=handDigits('L',0),r=handDigits('R',0),g=handDigits('L',1);
+ assert.equal(l.length,5);assert.equal(g.length,5);
+ for(let i=0;i<5;i++){assert.ok(l[i].points.every((p,j)=>p[0]===-r[i].points[j][0]&&p[1]===r[i].points[j][1]&&p[2]===r[i].points[j][2]));assert.ok(g[i].points.at(-1)[2]<l[i].points.at(-1)[2]);}
+ assert.deepEqual(handDigits('L',2),g);
+});
