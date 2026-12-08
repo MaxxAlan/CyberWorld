@@ -11,7 +11,7 @@ function hash(n){
   n=Math.imul(n^(n>>>16),0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);
   return (n^(n>>>16))>>>0;
 }
-export function settleLife(input,hour){
+export function settleLife(input,hour,{effects=null}={}){
   if(!Array.isArray(input)||input.length>200||!Number.isSafeInteger(hour)||hour<0)throw new RangeError('invalid life batch');
   const byId=new Map();
   const rows=input.map(r=>{
@@ -26,7 +26,7 @@ export function settleLife(input,hour){
   for(const r of rows){
     r.age_hours=clamp((r.born===true?r.age_hours:(r.age_hours||initialAge(r.npc_id)))+1,120*YEAR);
     const roll=hash(((parsePopulationAddress(r.npc_id).ordinal+1)^hash(parsePopulationAddress(r.npc_id).generation))^hash(hour%4294967296))%1000;
-    if(r.illness===0&&roll<(r.hunger>=60||r.thirst>=60?20:2))r.illness=20;
+    if(r.illness===0&&roll<((r.hunger>=60||r.thirst>=60?20:2)+(effects?.illnessRiskExtra??0)))r.illness=20;
     else if(r.illness>0)r.illness=clamp(r.illness+(r.action==='rest'&&r.hunger<40&&r.thirst<40?-10:3),100);
     if(r.illness>=60)r.health=clamp(r.health-5,100);
     const cause=r.age_hours>=100*YEAR?'age':r.health===0?r.illness>=60?'illness':'deprivation':null;
