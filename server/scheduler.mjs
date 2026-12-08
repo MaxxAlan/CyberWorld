@@ -40,7 +40,9 @@ try{
   const multigen=process.env.WORLD_NPC_MULTIGEN==='1';
   if(multigen&&!family)throw new Error('Multigeneration requires family');
   if(family&&!life)throw new Error('Family requires NPC life cycle');
-  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen})):socialSimulation;
+  const infrastructure=process.env.WORLD_NPC_INFRASTRUCTURE==='1';
+  if(infrastructure&&process.env.WORLD_NPC_CONSTRUCTION!=='1')throw new Error('Infrastructure requires construction');
+  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen,infrastructure})):socialSimulation;
   const familySimulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard,multigen})):economicSimulation;
   const community=process.env.WORLD_NPC_COMMUNITY==='1';
   if(community&&!multigen)throw new Error('Community requires multigeneration family');
