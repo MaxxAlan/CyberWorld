@@ -589,3 +589,17 @@ obstacle stops. This is a conservative 2D grid, not a full triangle
 navmesh, terrain-slope solver, or complete collision map. The selected
 obstacle list and placement require visual acceptance; not all 200 NPCs
 are guaranteed visible. Browser QA pending.
+
+### Entry NPC knowledge graph (V1.01)
+
+Opt-in `crowdKnowledge=1` creates a shared graph over all 200 entry NPC
+identities, six districts, two factions and a local player entity. Each
+NPC has a deterministic occupation, home, faction, goal, daily schedule,
+explicit acquaintance links and a bounded 12-event memory. Runtime checks
+nearby player encounters twice per simulation second with a per-NPC
+cooldown, and QA exposes the nearest profile and graph counters. The
+schedule uses an accelerated local clock; it is not yet driving tasks or
+navigation. Profiles and relationships are generated placeholders, not
+independently authored biographies. This is an in-memory chapter graph,
+not persistent storage, an LLM, or the centralized 24-million-NPC service.
+Unit and integrated browser tests cover identity, relation and memory bounds.

@@ -1295,3 +1295,17 @@ test('GPU armor application rejects stale, reordered or shifted collider snapsho
  assert.equal(armorGPUFresh([a,b],[a],10),false);
  assert.equal(armorGPUFresh([a,b],[a,b],NaN),false);
 });
+
+
+test('entry NPC graph shares stable identities, symmetric acquaintances and bounded memory',async()=>{
+ const {createEntryKnowledgeGraph}=await import('../assets/rules.mjs');
+ const actors=Array.from({length:200},(_,i)=>({id:'npc-'+i,role:i%5===0?'guard':'resident',x:6,z:23+i*.5}));
+ const graph=createEntryKnowledgeGraph(actors),stats=graph.stats();
+ assert.equal(stats.npcs,200);assert.equal(stats.nodes,209);assert.ok(stats.edges>=400);
+ for(const a of actors){const c=graph.context(a.id,480);assert.ok(c.profile.occupation&&c.profile.goal);for(const e of c.relations.filter(e=>e.relation==='knows'))assert.ok(graph.context(e.to,480).relations.some(x=>x.to===a.id&&x.relation==='knows'));}
+ assert.equal(graph.schedule('npc-0',480),'patrol');assert.equal(graph.schedule('npc-1',480),'work');assert.equal(graph.schedule('npc-1',0),'rest');
+ for(let i=0;i<20;i++)assert.equal(graph.remember('npc-0',{kind:'encounter',subject:'player:local',minute:i}),true);
+ assert.equal(graph.context('npc-0',480).memories.length,12);assert.equal(graph.context('npc-0',480).memories[0].minute,8);
+ assert.equal(graph.remember('npc-0',{kind:'encounter',subject:'unknown',minute:21}),false);assert.equal(graph.stats().maxMemory,12);
+ assert.throws(()=>createEntryKnowledgeGraph([actors[0],actors[0]]));
+});

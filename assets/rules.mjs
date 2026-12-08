@@ -216,3 +216,54 @@ export function missionWalkHeight(x,z,terrain){
  }
  return height;
 }
+
+// Shared deterministic NPC graph for the entry chapter. Profiles are
+// authored/generated game data, not inferred facts or LLM output.
+export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
+ if(!Array.isArray(actors)||actors.length>200||!Number.isInteger(memoryLimit)||memoryLimit<1||memoryLimit>64)throw Error('invalid graph configuration');
+ const nodes=new Map(),edges=new Map(),memories=new Map(),byDistrict=new Map();
+ const professions=['herbalist','smith','merchant','carpenter','farmer','scribe','cook','weaver'];
+ const add=(id,type,data)=>{if(nodes.has(id))throw Error('duplicate entity '+id);nodes.set(id,Object.freeze({id,type,...data}));edges.set(id,[]);};
+ const link=(from,to,relation)=>{if(!nodes.has(from)||!nodes.has(to))throw Error('unknown endpoint');const list=edges.get(from);if(!list.some(e=>e.to===to&&e.relation===relation))list.push(Object.freeze({from,to,relation}));};
+ add('player:local','player',{name:'Traveler'});
+ add('faction:guard','faction',{name:'Jade watch'});add('faction:residents','faction',{name:'Pilgrim settlement'});
+ const districts=['awakening','training','ravine','instructor','garden','gate'];
+ for(const id of districts)add('district:'+id,'place',{name:id});
+ actors.forEach((a,i)=>{
+  if(typeof a.id!=='string'||!a.id||!Number.isFinite(a.x)||!Number.isFinite(a.z))throw Error('invalid NPC identity');
+  const guard=a.role==='guard',district=districts[Math.min(5,Math.max(0,Math.floor((a.z-20)/20)))],occupation=guard?'guard':professions[i%professions.length];
+  add(a.id,'npc',{name:'Resident '+String(i+1).padStart(3,'0'),occupation,district,faction:guard?'faction:guard':'faction:residents',home:Object.freeze([a.x,a.z]),goal:guard?'protect-route':'maintain-livelihood'});
+  link(a.id,'district:'+district,'lives-in');link(a.id,guard?'faction:guard':'faction:residents','member-of');
+  memories.set(a.id,[]);
+  if(!byDistrict.has(district))byDistrict.set(district,[]);byDistrict.get(district).push(a.id);
+ });
+ for(const group of byDistrict.values())for(let i=0;i<group.length;i++){
+  if(group.length>1){link(group[i],group[(i+1)%group.length],'knows');link(group[(i+1)%group.length],group[i],'knows');}
+ }
+ function schedule(id,minute){
+  const n=nodes.get(id);if(n?.type!=='npc'||!Number.isFinite(minute))return null;
+  const hour=((minute%1440+1440)%1440)/60;
+  if(hour<6||hour>=22)return 'rest';
+  if(n.occupation==='guard')return hour<18?'patrol':'watch';
+  return hour<8?'prepare':hour<12?'work':hour<13?'meal':hour<18?'work':'social';
+ }
+ function remember(id,event){
+  const list=memories.get(id);
+  if(!list||!event||!['encounter','behavior','dialogue','quest'].includes(event.kind)||!nodes.has(event.subject)||!Number.isFinite(event.minute))return false;
+  const last=list.at(-1);
+  if(last&&event.minute<last.minute)return false;
+  if(last&&last.kind===event.kind&&last.subject===event.subject&&last.minute===event.minute)return false;
+  list.push(Object.freeze({kind:event.kind,subject:event.subject,minute:event.minute}));
+  if(list.length>memoryLimit)list.shift();return true;
+ }
+ function context(id,minute){
+  const profile=nodes.get(id);if(profile?.type!=='npc')return null;
+  return {profile,schedule:schedule(id,minute),relations:[...edges.get(id)],memories:[...memories.get(id)]};
+ }
+ function stats(){
+  let edgeCount=0,memoryCount=0,maxMemory=0;for(const e of edges.values())edgeCount+=e.length;
+  for(const list of memories.values()){memoryCount+=list.length;maxMemory=Math.max(maxMemory,list.length);}
+  return {npcs:actors.length,nodes:nodes.size,edges:edgeCount,districts:byDistrict.size,memories:memoryCount,maxMemory,memoryLimit};
+ }
+ return {context,schedule,remember,stats};
+}
