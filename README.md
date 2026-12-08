@@ -829,3 +829,27 @@ mock SQL; Node CI and PostgreSQL integration remain unverified.
 These synthetic coordinates are not the authored game map. There is no
 navmesh, collision avoidance, real player tracking, browser synchronization
 or executed interaction yet. Shard zero and the public game remain unchanged.
+
+### NPC contact and memory exchange (V1.15)
+
+Apply `server/schema/world-contact.sql` after the motion migration.
+Enable WORLD_NPC_INTERACTION=1 alongside WORLD_SOCIAL_DECISIONS=1 and
+WORLD_NPC_EXECUTION=1. The scheduler now evaluates same-minute NPC
+positions and intentions after motion. Nearby eligible NPCs greet each
+other, store a direct memory, create mutual acquaintance links and gain
+one bounded reputation point per direction. Direct contact takes
+precedence over casual social contact; threatening or unavailable
+participants are excluded. Each participant can share one recent
+non-greeting direct memory; received information stays hearsay and does
+not alter reputation. Memories remain bounded at 64 per NPC.
+
+Each shard tick attempts at most 32 candidate pairs and completes at most
+eight disjoint contacts, with a 60-world-minute pair cooldown and a
+persistent per-shard replay watermark. The entire contact phase commits
+or rolls back together under the motion advisory lock. Seven new
+contract tests passed using a JavaScript assertion harness against
+committed source and mock SQL. Node CI and real PostgreSQL acceptance
+are not yet verified. The prototype has no real dialogue, completed help,
+economic exchange, player interactions, authored-map collision or
+browser synchronization; social relations and event ledger can grow
+over time and require a retention policy. Shard zero is unchanged.
