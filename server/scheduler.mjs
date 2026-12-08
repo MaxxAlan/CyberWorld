@@ -1,3 +1,4 @@
+import {createJusticeEngine,withJustice} from './world-justice.mjs';
 import {createGovernanceEngine,withGovernance} from './world-governance.mjs';
 import {createConstructionEngine,withConstruction} from './world-construction.mjs';
 import {createCommunityEngine,withCommunity} from './world-community.mjs';
@@ -53,7 +54,10 @@ try{
   const constructionSimulation=construction?withConstruction(communitySimulation,createConstructionEngine(pool)):communitySimulation;
   const governance=process.env.WORLD_NPC_GOVERNANCE==='1';
   if(governance&&!infrastructure)throw new Error('Governance requires active infrastructure');
-  const simulation=governance?withGovernance(constructionSimulation,createGovernanceEngine(pool)):constructionSimulation;
+  const civicSimulation=governance?withGovernance(constructionSimulation,createGovernanceEngine(pool)):constructionSimulation;
+  const justice=process.env.WORLD_NPC_JUSTICE==='1';
+  if(justice&&!governance)throw new Error('Justice requires governance');
+  const simulation=justice?withJustice(civicSimulation,createJusticeEngine(pool)):civicSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
