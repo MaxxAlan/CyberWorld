@@ -1077,3 +1077,33 @@ ownership simulation); there is no multi-day labor, maintenance or decay.
 Seven construction and seven community regression contracts passed in the
 JavaScript assertion harness with mock SQL. Native Node CI, PostgreSQL
 acceptance and browser gameplay remain unverified.
+
+### Active infrastructure and maintenance (V1.25)
+
+Apply `server/schema/world-infrastructure.sql` after construction, with
+writers stopped. Enable WORLD_NPC_INFRASTRUCTURE=1 together with the
+construction and multigeneration economic flags. During hourly economy
+settlement, operating buildings provide condition-scaled capacity.
+Housing prioritizes minors and low-health NPCs; allocation rotates by
+hour for tied priorities. Wells prioritize residents preparing water
+with higher thirst. Supported farms add one unit of food per work hour,
+and workshops permit one additional crafted good while consuming the
+corresponding input material. Residents without shelter recover more
+slowly, and those without well access collect one water unit rather
+than three. Unserved residents retain a baseline means of survival.
+
+Buildings lose two condition points on each observed service day after
+construction. Up to eight repairs per shard per day restore twenty
+points each, costing one material unit from a healthy adult with
+surplus. Capacity is zero below condition 40. Wear, repair contributions,
+production and survival are committed in the same hourly transaction;
+replays cannot double-charge. Missed days are not replayed. Hall
+capacity is reported but has no gameplay effect. Shelter and workplace
+access are hourly allocations, not permanent property assignments.
+Infrastructure remains abstract: no physical buildings, travel to
+facilities, ownership, or labor/maintenance contracts yet.
+
+Seven infrastructure and 35 related regression contracts passed in
+the JavaScript assertion harness with mock SQL. Native Node CI,
+PostgreSQL integration, long-run population stability and browser
+gameplay remain unverified.
