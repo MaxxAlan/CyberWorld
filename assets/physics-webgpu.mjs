@@ -3315,7 +3315,45 @@ export function packArmorSpheres(spheres,capacity=64){
  }
  return data;
 }
-export async function createArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu),capacity=64}={}){
+// Fixed-size contact table consumes the resident broadphase mask without
+// CPU compaction or an intervening readback. Upper triangle only.
+export const ARMOR_CONTACT_WGSL=`
+@group(0) @binding(0) var<storage,read> spheres: array<vec4<f32>>;
+@group(0) @binding(1) var<storage,read> masks: array<u32>;
+@group(0) @binding(2) var<storage,read_write> contacts: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+ let n=arrayLength(&spheres);
+ if(id.x>=n*n){return;}
+ let i=id.x/n;
+ let j=id.x%n;
+ var c=vec4<f32>(0.0);
+ if(j>i){
+  let words=(n+31u)/32u;
+  if((masks[i*words+j/32u] & (1u<<(j%32u)))!=0u){
+   let a=spheres[i];
+   let b=spheres[j];
+   let delta=b.xyz-a.xyz;
+   let dist=length(delta);
+   let r=a.w+b.w;
+   if(dist<r){
+    var normal=vec3<f32>(1.0,0.0,0.0);
+    if(dist>1e-8){normal=delta/dist;}
+    c=vec4<f32>(normal,r-dist);
+   }
+  }
+ }
+ contacts[id.x]=c;
+}
+`;
+export function armorContactTableReference(data){
+ const n=data.length/4;
+ const {pairs}=compactBroadphase(broadphaseReference(data),n,n*(n-1)/2);
+ const values=narrowphaseReference(data,pairs),out=new Float32Array(n*n*4);
+ for(let k=0;k<pairs.length;k+=2)out.set(values.subarray(k*2,k*2+4),(pairs[k]*n+pairs[k+1])*4);
+ return out;
+}
+export async function createArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu),capacity=64,contacts=false}={}){
  if(!gpuCapability(gpu).available)return null;
  packArmorSpheres([],capacity);
  let lease=null,disposed=false,busy=false;const buffers=[];
@@ -3323,13 +3361,20 @@ export async function createArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu,ma
  try{
   lease=await manager?.acquire();if(!lease)return null;
   const device=lease.device,U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;
-  const words=Math.ceil(capacity/32),size=capacity*words*4,groups=Math.ceil(capacity*words/64);
-  if(!U||!M||Math.max(size,capacity*16)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('armor GPU limits exceeded');
+  const words=Math.ceil(capacity/32),size=capacity*words*4,groups=Math.ceil(capacity*words/64),contactBytes=contacts?capacity*capacity*16:0,contactGroups=contacts?Math.ceil(capacity*capacity/64):0;
+  if(!U||!M||Math.max(size,capacity*16,contactBytes)>device.limits.maxStorageBufferBindingSize||Math.max(groups,contactGroups)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('armor GPU limits exceeded');
   const module=device.createShaderModule({code:BROADPHASE_WGSL});
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
   const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
-  const input=alloc(capacity*16,U.STORAGE|U.COPY_DST),output=alloc(size,U.STORAGE|U.COPY_SRC),read=alloc(size,U.COPY_DST|U.MAP_READ);
+  const input=alloc(capacity*16,U.STORAGE|U.COPY_DST),output=alloc(size,U.STORAGE|U.COPY_SRC),read=alloc(size+contactBytes,U.COPY_DST|U.MAP_READ);
   const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[input,output].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  let narrow=null,narrowBind=null,contactBuffer=null;
+  if(contacts){
+   const shader=device.createShaderModule({code:ARMOR_CONTACT_WGSL});
+   narrow=await device.createComputePipelineAsync({layout:'auto',compute:{module:shader,entryPoint:'main'}});
+   contactBuffer=alloc(contactBytes,U.STORAGE|U.COPY_SRC);
+   narrowBind=device.createBindGroup({layout:narrow.getBindGroupLayout(0),entries:[input,output,contactBuffer].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  }
   async function execute(data){
    if(disposed||lease.isLost()||busy)throw Error('armor GPU unavailable');
    busy=true;
@@ -3337,13 +3382,14 @@ export async function createArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu,ma
     device.queue.writeBuffer(input,0,data);
     const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();
     pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
+    if(narrow){const p=encoder.beginComputePass();p.setPipeline(narrow);p.setBindGroup(0,narrowBind);p.dispatchWorkgroups(contactGroups);p.end();encoder.copyBufferToBuffer(contactBuffer,0,read,size,contactBytes);}
     encoder.copyBufferToBuffer(output,0,read,0,size);device.queue.submit([encoder.finish()]);
-    await read.mapAsync(M.READ);let mask;try{mask=new Uint32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    await read.mapAsync(M.READ);let mask,table;try{const mapped=read.getMappedRange();mask=new Uint32Array(mapped,0,size/4).slice();if(contacts)table=new Float32Array(mapped,size,contactBytes/4).slice();}finally{read.unmap();}
     if(disposed||lease.isLost())throw Error('armor GPU lost');
-    return mask;
+    return contacts?{mask,table}:mask;
    }finally{busy=false;}
   }
-  return {audit:spheres=>{const data=packArmorSpheres(spheres,capacity);return lease.run('armor',groups,()=>execute(data));},dispose};
+  return {audit:spheres=>{const data=packArmorSpheres(spheres,capacity);return lease.run('armor',groups+contactGroups,()=>execute(data));},dispose};
  }catch(e){dispose();throw e;}
 }
 export async function probeArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu}={}){
@@ -3353,6 +3399,20 @@ export async function probeArmorBroadphaseGPU({gpu=globalThis.navigator?.gpu}={}
   for(const spheres of [[],[[0,0,0,.05],[.07,0,0,.05],[.3,0,0,.04]],Array.from({length:64},(_,i)=>[(i%8)*.04,Math.floor(i/8)*.04,0,.035])]){
    const result=compareBroadphase(await session.audit(spheres),broadphaseReference(packArmorSpheres(spheres)));
    report.rows.push({...result,count:spheres.length});
+  }
+  return {...report,status:report.rows.every(r=>r.pass)?'verified':'parity-failed'};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{session?.dispose();}
+}
+
+export async function probeArmorContactsGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let session;
+ try{
+  session=await createArmorBroadphaseGPU({gpu,contacts:true});if(!session)return report;
+  for(const spheres of [[],[[0,0,0,.05],[0,0,0,.03],[.07,0,0,.05],[.08,.08,0,.05]],Array.from({length:64},(_,i)=>[(i%8)*.04,Math.floor(i/8)*.04,0,.035])]){
+   const data=packArmorSpheres(spheres),actual=await session.audit(spheres);
+   const broad=compareBroadphase(actual.mask,broadphaseReference(data)),narrow=compareContacts(actual.table,armorContactTableReference(data));
+   report.rows.push({pass:broad.pass&&narrow.pass,count:spheres.length,broad,narrow});
   }
   return {...report,status:report.rows.every(r=>r.pass)?'verified':'parity-failed'};
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}

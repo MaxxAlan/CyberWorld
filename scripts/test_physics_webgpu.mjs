@@ -774,3 +774,12 @@ test('armor GPU packing keeps unused slots isolated and rejects invalid proxies'
  assert.throws(()=>packArmorSpheres([[0,0,0,.1],[0,0,0,.1]],1));
  assert.equal((await probeArmorBroadphaseGPU({gpu:null})).status,'unavailable');
 });
+
+
+test('armor contact table preserves upper triangle and excludes broadphase-only pairs',async()=>{
+ const {packArmorSpheres,armorContactTableReference,probeArmorContactsGPU}=await import('../assets/physics-webgpu.mjs');
+ const table=armorContactTableReference(packArmorSpheres([[0,0,0,.05],[.06,0,0,.05],[.09,.09,0,.05]],4));
+ assert.equal(table.length,64);assert.ok(Math.abs(table[7]-.04)<1e-6);assert.equal(table[4],1);
+ assert.equal(table[11],0);assert.equal(table[19],0);assert.equal(table[63],0);
+ assert.equal((await probeArmorContactsGPU({gpu:null})).status,'unavailable');
+});

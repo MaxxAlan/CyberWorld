@@ -490,3 +490,16 @@ are released at mission stop. WebGPU acceptance includes empty, sparse and
 dense fixtures. This is a shadow parity stage: GPU results do not drive
 collision response or replace the CPU audit yet, and no speedup is claimed.
 Hardware GPU and multi-character performance remain unverified.
+
+### Resident GPU armor sphere narrowphase (V0.93)
+
+Optional `armorGPUContacts=1` consumes the resident GPU broadphase mask
+in a second compute pass, without CPU compaction or intermediate readback.
+A fixed 64-by-64 contact table stores normal and penetration for the upper
+triangle; noncontacts are zero. CPU reference parity checks the same
+snapshot and retains the existing fallback. The table costs 64 KiB at
+64 proxies. Runtime shadow results include all proxy pairs, before
+attachment exclusions; the authoritative CPU correction is unchanged.
+Dedicated WebGPU probes cover empty, coincident, sparse and dense contacts.
+No GPU contact solver promotion, exact triangle narrowphase acceleration
+or multi-character performance claim is made yet.
