@@ -5,6 +5,7 @@ import {createPersistentClock,createShardScheduler,materializeAcquaintances} fro
 import {createNPCDecisionEngine,withNPCDecisions} from './world-decision.mjs';
 import {createNPCExecutionEngine,withNPCExecution} from './world-execution.mjs';
 import {createNPCInteractionEngine,withNPCInteractions} from './world-interaction.mjs';
+import {createNPCEconomy,withNPCEconomy} from './world-economy.mjs';
 const raw=process.env.WORLD_ACTIVE_SHARDS||'';
 const shards=/^[1-9][0-9]{0,5}(,[1-9][0-9]{0,5})*$/.test(raw)?raw.split(',').map(Number):[];
 if(!process.env.DATABASE_URL||!shards.length||shards.length>64||
@@ -24,7 +25,8 @@ try{
   const interact=process.env.WORLD_NPC_INTERACTION==='1';
   if(interact&&!execute)throw new Error('NPC interaction requires execution');
   const motionSimulation=execute?withNPCExecution(decisionSimulation,createNPCExecutionEngine(pool)):decisionSimulation;
-  const simulation=interact?withNPCInteractions(motionSimulation,createNPCInteractionEngine(pool)):motionSimulation;
+  const socialSimulation=interact?withNPCInteractions(motionSimulation,createNPCInteractionEngine(pool)):motionSimulation;
+  const simulation=process.env.WORLD_NPC_ECONOMY==='1'?withNPCEconomy(socialSimulation,createNPCEconomy(pool)):socialSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
