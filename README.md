@@ -466,3 +466,15 @@ and global sphere/triangle rollback remain authoritative. Tests exercise
 bounded displacement, return to rest and timestep partition consistency.
 This is a kinematic visual attachment constraint, not a free rigid-body
 joint solver. Browser acceptance and visual validation are pending.
+
+### Cosmetic armor audit LOD (V0.91)
+
+Optional `armorLOD=1` passes camera distance and smoothed frame duration
+from the mission into armor review. The audit interval is 0.2, 0.4 or
+0.6 simulation seconds; attack, guard, dodge and boss warning always
+request 0.2 seconds. This reduces nominal audit frequency from 5 to 2.5
+or 1.67 Hz without changing authoritative combat. Telemetry records actual
+audit wall time, skipped frames and active tier. Angular and socket
+integration retain their own bounded timestep. The longer interval can
+miss curved motion and delays visual correction. No GPU compute kernel
+was added, and measured frame-rate improvement remains unverified.

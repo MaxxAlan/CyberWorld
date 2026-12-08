@@ -207,6 +207,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const walkHeight=terrainHeight;
   const ground=walkHeight(run.x,run.z);
   avatar.root.position.set(run.x,ground,run.z);avatar.root.rotation.y=orient;
+  avatar.bodyReview?.setBudget?.(camera.position.distanceTo(avatar.root.position),averageFrameMs);
   avatar.step(time/1000,dt,moving,run,walkHeight,motionReview?speed:null,comboReview?combo.index:0,qaAttackStarts);
   if(impact?.lethal){weaponTrail?.reset();weaponContact?.reset();}
   const swordActive=run.blade&&run.attack>0&&run.dodge<=0&&!run.complete&&!run.choice;

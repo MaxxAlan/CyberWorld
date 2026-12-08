@@ -1270,3 +1270,15 @@ test('armor socket spring stays bounded and returns to rest across timesteps',as
  let two=armorSocketStep([0,0,0],[0,0,0],[.02,0,0],.1);two=armorSocketStep(two.position,two.velocity,[.02,0,0],.1);
  assert.ok(Math.abs(one.position[0]-two.position[0])<1e-10);
 });
+
+
+test('armor audit LOD reduces work under distance and frame pressure but prioritizes combat',async()=>{
+ const {armorAuditPolicy}=await import('../assets/avatar.mjs');
+ assert.deepEqual(armorAuditPolicy(3,16),{tier:'high',interval:.2});
+ assert.equal(armorAuditPolicy(11,16).interval,.4);
+ assert.equal(armorAuditPolicy(3,32).interval,.4);
+ assert.equal(armorAuditPolicy(25,16).interval,.6);
+ assert.equal(armorAuditPolicy(3,55).interval,.6);
+ assert.deepEqual(armorAuditPolicy(25,55,true),{tier:'combat',interval:.2});
+ assert.equal(armorAuditPolicy(NaN,NaN).interval,.2);
+});
