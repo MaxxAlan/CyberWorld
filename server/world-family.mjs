@@ -68,7 +68,7 @@ export function createNPCFamily(pool,{generateShard}={}){
       if(!Number.isSafeInteger(minute)||minute<0)throw new RangeError('invalid minute');
       const day=Math.floor(minute/1440),hour=Math.floor(minute/60);
       return tx(shard,async db=>{
-        const config=await db.query('SELECT founder_limit,COALESCE((to_jsonb(world_family_shard)->>'reuse_slots')::boolean,false) AS reuse_slots FROM world_family_shard WHERE shard=$1',[shard]);
+        const config=await db.query("SELECT founder_limit,COALESCE((to_jsonb(world_family_shard)->>'reuse_slots')::boolean,false) AS reuse_slots FROM world_family_shard WHERE shard=$1",[shard]);
         if(!config.rows.length)return {shard,unions:0,births:0,status:'not-enabled'};
         const tick=await db.query(`INSERT INTO world_family_tick(shard,last_day) VALUES($1,$2)
           ON CONFLICT(shard) DO UPDATE SET last_day=EXCLUDED.last_day WHERE world_family_tick.last_day<EXCLUDED.last_day`,[shard,day]);
