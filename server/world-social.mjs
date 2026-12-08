@@ -32,12 +32,12 @@ export function createWorldSocial(pool){
       try{
         await db.query('BEGIN');
         const {rows:neighbors}=await db.query(
-          "SELECT r.to_id FROM world_relation r JOIN world_entity e ON e.entity_id=r.to_id AND e.kind='npc' WHERE r.from_id=$1 AND r.predicate='knows' AND r.to_id<>$1 AND r.to_id<>$2 ORDER BY r.to_id LIMIT 4",[npcId,subjectId]);
+          "SELECT r.to_id FROM world_relation r JOIN world_entity e ON e.entity_id=r.to_id AND e.kind='npc' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead' WHERE r.from_id=$1 AND r.predicate='knows' AND r.to_id<>$1 AND r.to_id<>$2 ORDER BY r.to_id LIMIT 4",[npcId,subjectId]);
         const heard=chooseWitnesses(npcId,subjectId,neighbors.map(x=>x.to_id));
         const recipients=[npcId,...heard].sort();
         // Consistent lock order serializes memory trimming and reputation changes.
         const {rows:locked}=await db.query(
-          "SELECT entity_id,kind FROM world_entity WHERE entity_id=ANY($1::text[]) ORDER BY entity_id FOR UPDATE",[...new Set([...recipients,subjectId])]);
+          "SELECT entity_id,kind FROM world_entity WHERE entity_id=ANY($1::text[]) AND COALESCE(profile->>'lifeStatus','alive')<>'dead' ORDER BY entity_id FOR UPDATE",[...new Set([...recipients,subjectId])]);
         const kinds=new Map(locked.map(x=>[x.entity_id,x.kind]));
         if(recipients.some(id=>kinds.get(id)!=='npc')||!['npc','player'].includes(kinds.get(subjectId)))
           throw new Error('SOCIAL_ENTITY_MISSING');
