@@ -1039,3 +1039,20 @@ test('wardrobe microdetail is deterministic, bounded and tiled',async()=>{
  }
  assert.notEqual(wardrobeMicroHeight('fabric',.03125,.02),wardrobeMicroHeight('metal',.03125,.02));
 });
+
+
+test('refined head has closed manifold topology and bounded anatomical dimensions',async()=>{
+ const {faceBlockout}=await import('../assets/avatar.mjs');
+ const low=faceBlockout(),hi=faceBlockout(true),n=hi.positions.length/3;
+ assert.ok(n>7*low.positions.length/3);assert.equal(n,65*128+2);
+ assert.ok(hi.positions.every(Number.isFinite));
+ const edges=new Map();
+ for(let i=0;i<hi.indices.length;i+=3){
+  const tri=hi.indices.slice(i,i+3);assert.equal(new Set(tri).size,3);
+  for(const v of tri)assert.ok(v>=0&&v<n);
+  for(let j=0;j<3;j++){const k=[tri[j],tri[(j+1)%3]].sort((a,b)=>a-b).join(':');edges.set(k,(edges.get(k)||0)+1);}
+ }
+ assert.ok([...edges.values()].every(x=>x===2));
+ const ys=hi.positions.filter((_,i)=>i%3===1);
+ assert.equal(Math.min(...ys),1.235);assert.equal(Math.max(...ys),1.701);
+});

@@ -256,3 +256,14 @@ planar local-coordinate fallback projections; existing UVs are preserved.
 Emissive runes are not bumped. This is a material prototype, not a production
 unwrap, high-resolution texture bake, new facial asset or AAA sign-off.
 The integrated browser case verifies the generated attributes and map count.
+
+### Refined head geometry (V0.72)
+
+Use `headReview=1&highDetailHead=1` for the optional refined anatomical
+blockout: 65 cross sections, 128 segments, 8,322 vertices and 16,640 triangles.
+The existing proportions are retained while adding denser jaw, nasal, lip
+and cheek detail. Higher resolution eye geometry is shared across the facial
+parts. The original helmet and combat rig remain unchanged by default.
+Manifold topology and dimensions are checked in unit tests; the integrated
+browser case verifies the mounted candidate. This is not a scanned or
+artist-sculpted production face and is not AAA visual acceptance.

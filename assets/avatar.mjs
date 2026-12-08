@@ -371,8 +371,8 @@ export function smoothFace(current,target,dt){
  return Object.fromEntries(Object.keys(target).map(k=>[k,(current[k]??target[k])+((target[k])-(current[k]??target[k]))*alpha]));
 }
 // Experimental unmasked head blockout. Not a production facial rig.
-export function faceBlockout(){
- const rings=[
+export function faceBlockout(highDetail=false){
+ let rings=[
   [1.235,.057,.055,-.005],[1.29,.062,.059,0],[1.33,.055,.071,.016],
   [1.355,.075,.084,.013],[1.385,.092,.094,.007],[1.415,.103,.104,.001],
   [1.445,.110,.109,-.002],[1.475,.117,.114,-.006],[1.505,.115,.117,-.011],
@@ -380,7 +380,24 @@ export function faceBlockout(){
   [1.625,.101,.104,-.021],[1.655,.087,.092,-.023],[1.68,.063,.072,-.024],
   [1.695,.035,.042,-.025],[1.701,.006,.007,-.025]
  ];
- const n=64,positions=[],indices=[];
+ // Interpolate the existing anatomical cross sections with bounded cubic
+ // slopes, preserving the original endpoints and avoiding negative radii.
+ if(highDetail){
+  const source=rings, refined=[];
+  for(let i=0;i<source.length-1;i++){
+   const a=source[Math.max(0,i-1)],b=source[i],c=source[i+1],d=source[Math.min(source.length-1,i+2)];
+   for(let j=0;j<4;j++){
+    const u=j/4;
+    refined.push(b.map((v,k)=>{
+     if(k===0)return v+(c[k]-v)*u;
+     const value=.5*((2*v)+(-a[k]+c[k])*u+(2*a[k]-5*v+4*c[k]-d[k])*u*u+(-a[k]+3*v-3*c[k]+d[k])*u*u*u);
+     return Math.max(Math.min(v,c[k]),Math.min(Math.max(v,c[k]),value));
+    }));
+   }
+  }
+  refined.push(source.at(-1));rings=refined;
+ }
+ const n=highDetail?128:64,positions=[],indices=[];
  const bell=(x,c,s)=>Math.exp(-(((x-c)/s)**2));
  for(const [y,w,d,offset] of rings){
   for(let i=0;i<n;i++){
@@ -392,7 +409,15 @@ export function faceBlockout(){
    const cheek=.012*bell(abs,.079,.025)*bell(y,1.474,.028);
    const lips=.011*bell(abs,0,.042)*bell(y,1.423,.012);
    const chin=.008*bell(abs,0,.046)*bell(y,1.37,.014);
-   positions.push(x,y,offset+d*front+mask*(nose+sockets+brow+cheek+lips+chin));
+   const detail=highDetail?(
+    .009*bell(abs,.015,.013)*bell(y,1.466,.011)
+    -.007*bell(abs,.017,.010)*bell(y,1.457,.006)
+    -.005*bell(abs,0,.008)*bell(y,1.445,.010)
+    -.004*bell(abs,.039,.015)*bell(y,1.419,.006)
+    +.004*bell(abs,.075,.027)*bell(y,1.407,.021)
+    -.004*bell(abs,.055,.022)*bell(y,1.489,.007)
+   ):0;
+   positions.push(x,y,offset+d*front+mask*(nose+sockets+brow+cheek+lips+chin+detail));
   }
  }
  for(let j=0;j<rings.length-1;j++)for(let i=0;i<n;i++){
@@ -433,8 +458,8 @@ export function skinTone(x,y,z){
  const grain=Math.sin(x*931+y*653+z*347)*.012;
  return [1+grain+.025*cheek-.045*beard,1+grain-.080*cheek-.035*beard,1+grain-.055*cheek-.015*beard];
 }
-function makeHeadCandidate(T){
- const head=new T.Group();head.name='QA / unmasked anatomy blockout';
+function makeHeadCandidate(T,highDetail=false){
+ const head=new T.Group();head.name=highDetail?'QA / refined anatomical head':'QA / unmasked anatomy blockout';
  const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
  const lips=new T.MeshStandardMaterial({color:0x8a4d44,roughness:.72});
  const dark=new T.MeshStandardMaterial({color:0x3f211c,roughness:.75});
@@ -442,14 +467,15 @@ function makeHeadCandidate(T){
  const white=new T.MeshStandardMaterial({color:0xe5d6cb,roughness:.45});
  const iris=new T.MeshStandardMaterial({color:0x703b27,roughness:.35});
  const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
- const {positions,indices}=faceBlockout(),geo=new T.BufferGeometry();
+ const {positions,indices}=faceBlockout(highDetail),geo=new T.BufferGeometry();
+ head.userData.meshStats={highDetail,vertices:positions.length/3,triangles:indices.length/3};
  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
  const colors=[];
  for(let k=0;k<positions.length;k+=3)colors.push(...skinTone(positions[k],positions[k+1],positions[k+2]));
  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
  const complexion=skin.clone();complexion.vertexColors=true;
  const mesh=new T.Mesh(geo,complexion);head.add(mesh);
- const sphere=new T.SphereGeometry(1,24,16);
+ const sphere=new T.SphereGeometry(1,highDetail?40:24,highDetail?24:16);
  const oval=(name,material,x,y,z,sx,sy,sz)=>{
   const o=new T.Mesh(sphere,material);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);head.add(o);return o;
  };
@@ -837,11 +863,11 @@ export async function loadAvatar(T,GLTFLoader){
  materialReviewStats.textureCount=micro?.maps.size??0;
  // Default gameplay retains the approved existing helmet silhouette. Opt-in
  // QA only, until visual comparison and deformation review approve replacement.
- let headCandidate=false,faceStep=null,faceTime=0;
+ let headCandidate=false,faceStep=null,faceTime=0,headMeshStats=null;
  if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
-  const candidate=makeHeadCandidate(T),bone=model.getObjectByName('Head');
+  const candidate=makeHeadCandidate(T,new URLSearchParams(globalThis.location?.search??'').get('highDetailHead')==='1'),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
-   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;faceStep=candidate.userData.stepFace;}
+   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;faceStep=candidate.userData.stepFace;}
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
@@ -985,5 +1011,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,headMeshStats,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }
