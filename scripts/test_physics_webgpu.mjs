@@ -1,3 +1,4 @@
+import {missionTerrainHeight,missionBaseTerrainHeight} from '../assets/physics-worker-client.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU,makeFluidGrid,fluidReference,fluidMetrics,probeFluidGPU,fluidImpulse,createFluidGPUSession,probeGameplayFluidGPU,createHybridFluid,createGameplayGPUManager,getGameplayGPUManager,probeSharedGameplayGPU,FLUID_WGSL,createPhysicsScheduler,createPhysicsLOD,probeScheduledGameplayGPU,physicsLatencySummary,probeUnifiedPhysicsStress} from '../assets/physics-webgpu.mjs';
@@ -592,7 +593,7 @@ test('WGSL regression: reserved pass and move identifiers are absent from affect
 test('shared Float32 terrain approximation stays within 5 micrometers of analytic height',()=>{
  let max=0;
  for(let x=-128;x<=128;x+=1.7)for(let z=-128;z<=128;z+=2.3){
-  const analytic=.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+  const analytic=missionTerrainHeight(x,z);
   max=Math.max(max,Math.abs(gpuTerrainHeight(x,z)-analytic));
  }
  assert.ok(max<5e-6);
@@ -749,4 +750,16 @@ test('stress latency percentiles use nearest rank and reject invalid measurement
 });
 test('unified stress requires a real browser adapter',async()=>{
  assert.equal((await probeUnifiedPhysicsStress({gpu:null})).status,'unavailable');
+});
+
+
+test('CPU and GPU heightfields include authored practice and arena floors',()=>{
+ for(const [x,z,top] of [[0,37,.27],[0,88,.16],[0,42,.27],[0,101,.16]]){
+  assert.equal(missionTerrainHeight(x,z),Math.max(top,missionBaseTerrainHeight(x,z)));
+  assert.ok(Math.abs(gpuTerrainHeight(x,z)-missionTerrainHeight(x,z))<5e-6);
+ }
+ for(const [x,z] of [[10,33],[0,42.01],[0,101.01],[0,54]]){
+  assert.equal(missionTerrainHeight(x,z),missionBaseTerrainHeight(x,z));
+  assert.ok(Math.abs(gpuTerrainHeight(x,z)-missionTerrainHeight(x,z))<5e-6);
+ }
 });

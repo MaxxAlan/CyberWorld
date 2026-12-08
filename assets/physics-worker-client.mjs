@@ -1,5 +1,7 @@
 // Shared terrain contract and single-flight worker transport.
-export const missionTerrainHeight=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+import {missionWalkHeight} from './rules.mjs';
+export const missionBaseTerrainHeight=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+export const missionTerrainHeight=(x,z)=>missionWalkHeight(x,z,missionBaseTerrainHeight);
 function copyBody(b){
  return {...b,p:[...b.p],v:[...b.v],...(b.angular?{angular:{omega:[...b.angular.omega],q:[...b.angular.q]}}:{}),...(b.sleepState?{sleepState:{...b.sleepState}}:{})};
 }

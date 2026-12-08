@@ -204,3 +204,12 @@ those meshes. Debris and ragdoll solvers still use their original shared
 terrain function; platform-aware CPU/GPU debris support is a separate task.
 This corrects a visual/collision height mismatch observed in the V0.62
 browser evidence. Live target destruction still requires a passing QA case.
+
+### Shared platform collision heightfield
+
+The CPU worker, CPU fallback and GPU shader height functions use the same
+practice-court and arena platform definitions as the avatar. The shader
+platform checks are generated from the shared constants. The original analytic
+terrain remains available for diagnostics; CPU/GPU parity tests include platform
+centres, edges and surrounding terrain. This is a vertical heightfield, not a
+complete mesh collider. Live sword destruction remains an independent gate.

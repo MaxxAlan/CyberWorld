@@ -1,3 +1,4 @@
+import {WALKABLE_PLATFORMS} from './rules.mjs';
 // Independent ballistic integration prototype. Contacts, CCD, constraints
 // and gameplay remain authoritative on the CPU. Never auto-promote this probe.
 export const GPU_DT=1/120;
@@ -871,6 +872,7 @@ function terrainSin(x){
  p=ta(1/362880,tm(q,p));p=ta(-1/5040,tm(q,p));p=ta(1/120,tm(q,p));p=ta(-1/6,tm(q,p));p=ta(1,tm(q,p));
  return tm(r,p);
 }
+const platformWGSL=WALKABLE_PLATFORMS.map(p=>`  if((x-${p.x.toFixed(2)})*(x-${p.x.toFixed(2)})+(z-${p.z.toFixed(2)})*(z-${p.z.toFixed(2)})<=${(p.radius*p.radius).toFixed(2)}){h=max(h,${p.top.toFixed(2)});}`).join('\n');
 const TERRAIN_MATH_WGSL=`
 fn terrainSin(x:f32)->f32{
  let pi=3.141592653589793f;let tau=6.283185307179586f;
@@ -886,6 +888,11 @@ fn terrainSin(x:f32)->f32{
  p=1.0+q*p;
  return r*p;
 }
+fn missionHeight(x:f32,z:f32)->f32{
+ var h=0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;
+${platformWGSL}
+ return h;
+}
 `;
 export const TERRAIN_WGSL=`${TERRAIN_MATH_WGSL}
 
@@ -893,7 +900,7 @@ struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32>, q: vec4<f32> }
 @group(0) @binding(0) var<storage,read_write> bodies: array<Body>;
 @group(0) @binding(1) var<storage,read_write> rest: array<vec4<f32>>;
 fn height(x:f32,z:f32)->f32 {
- return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;
+ return missionHeight(x,z);
 }
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
@@ -932,7 +939,14 @@ fn settle(@builtin(global_invocation_id) id:vec3<u32>){
  bodies[i]=a;
 }
 `;
-export const gpuTerrainHeight=(x,z)=>ta(ta(tm(.10,terrainSin(ta(tm(z,.17),tm(x,.11)))),tm(.09,terrainSin(ta(ta(tm(x,.4),tm(z,.08)),Math.PI/2)))),.02);
+export function gpuTerrainHeight(x,z){
+ let height=ta(ta(tm(.10,terrainSin(ta(tm(z,.17),tm(x,.11)))),tm(.09,terrainSin(ta(ta(tm(x,.4),tm(z,.08)),Math.PI/2)))),.02);
+ for(const p of WALKABLE_PLATFORMS){
+  const dx=ts(x,p.x),dz=ts(z,p.z);
+  if(ta(tm(dx,dx),tm(dz,dz))<=tf(p.radius*p.radius))height=Math.max(height,tf(p.top));
+ }
+ return height;
+}
 export function makeRestState(bodies){
  const rest=new Float32Array(bodies.length/16*4);
  for(let i=0;i<bodies.length/16;i++)rest.set(bodies.subarray(i*16,i*16+3),i*4);
@@ -1706,7 +1720,7 @@ struct Constraint { a:u32,b:u32,len:f32,minimum:u32 }
 @group(0) @binding(0) var<storage,read_write> joints:array<Joint>;
 @group(0) @binding(1) var<storage,read> constraints:array<Constraint>;
 fn height(x:f32,z:f32)->f32 {
- return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;
+ return missionHeight(x,z);
 }
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
@@ -2042,7 +2056,7 @@ struct Tet { ids:vec4<u32>, rest:vec4<f32> }
 @group(0) @binding(0) var<storage,read_write> nodes:array<Node>;
 @group(0) @binding(1) var<storage,read> edges:array<Edge>;
 @group(0) @binding(2) var<storage,read> tets:array<Tet>;
-fn height(x:f32,z:f32)->f32{return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;}
+fn height(x:f32,z:f32)->f32{return missionHeight(x,z);}
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  let base=id.x*8u;if(base>=arrayLength(&nodes)){return;}
@@ -2232,7 +2246,7 @@ struct Bond { a:u32,b:u32,len:f32,across:u32 }
 @group(0) @binding(1) var<storage,read> bonds:array<Bond>;
 @group(0) @binding(2) var<storage,read_write> damage:array<f32>;
 @group(0) @binding(3) var<uniform> material:vec4<f32>;
-fn height(x:f32,z:f32)->f32{return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;}
+fn height(x:f32,z:f32)->f32{return missionHeight(x,z);}
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  let base=id.x*8u;if(base>=arrayLength(&nodes)){return;}
@@ -2503,7 +2517,7 @@ struct Body { p:vec4<f32>,v:vec4<f32>,w:vec4<f32>,q:vec4<f32> }
 @group(0) @binding(2) var<storage,read> fragments:array<Fragment>;
 @group(0) @binding(3) var<storage,read> rigid:array<Body>;
 @group(0) @binding(4) var<storage,read_write> corrected:array<Node>;
-fn height(x:f32,z:f32)->f32{return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;}
+fn height(x:f32,z:f32)->f32{return missionHeight(x,z);}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=arrayLength(&nodes)){return;}
