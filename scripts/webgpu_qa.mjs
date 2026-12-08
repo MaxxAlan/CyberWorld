@@ -28,8 +28,12 @@ export const CASES=[
 export function evaluateProbe(result){
  return result?.status==='verified'&&Array.isArray(result.rows)&&result.rows.length>0&&result.rows.every(r=>r.pass===true)&&result.rows.some(r=>!r.skipped);
 }
-export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=()=>{}}={}){
- const out={status:'blocked',adapter:null,shaders:[],cases:[]};
+export function isHardwareAdapter(info){
+ if(!info||info.isFallbackAdapter!==false)return false;
+ return !/swiftshader|llvmpipe|lavapipe|software|warp|basic render/i.test([info.vendor,info.architecture,info.device,info.description].join(' '));
+}
+export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=()=>{},requireHardware=false}={}){
+ const out={status:'blocked',adapter:null,requireHardware,shaders:[],cases:[]};
  if(!gpu?.requestAdapter){out.reason='WebGPU API unavailable';return out;}
  let adapter,device;
  try{
@@ -37,6 +41,7 @@ export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=
   if(!adapter){out.reason='No WebGPU adapter';return out;}
   const i=adapter.info;
   out.adapter=i?{vendor:i.vendor,architecture:i.architecture,device:i.device,description:i.description,isFallbackAdapter:i.isFallbackAdapter??null}:null;
+  if(requireHardware&&!isHardwareAdapter(i)){out.reason='Hardware adapter required; fallback or unknown adapter rejected';return out;}
   device=await adapter.requestDevice();
   for(const [name,code] of Object.entries(physics).filter(([k,v])=>k.endsWith('_WGSL')&&typeof v==='string')){
    let row;
@@ -51,10 +56,15 @@ export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=
   }
  }catch(e){out.reason=String(e?.message??e);return out;}
  finally{device?.destroy();}
+ const checkedGPU=requireHardware?{requestAdapter:async(...args)=>{
+  const a=await gpu.requestAdapter(...args);
+  if(!a||!isHardwareAdapter(a.info))throw Error('Hardware adapter required for each probe');
+  return a;
+ }}:gpu;
  for(const [name,fn,options] of CASES){
   let row;
   try{
-   const result=await physics[fn]({gpu,counts:[48],samples:1,...options});
+   const result=await physics[fn]({gpu:checkedGPU,counts:[48],samples:1,...options});
    row={name,pass:evaluateProbe(result),result};
   }catch(e){row={name,pass:false,error:String(e?.message??e)};}
   out.cases.push(row);notify({stage:'probe',name,pass:row.pass,status:row.result?.status,...(!row.pass?{error:row.error??row.result?.error,rows:row.result?.rows}: {})});

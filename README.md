@@ -102,3 +102,26 @@ To rebuild, run `python scripts/package_preview.py CyberWorld-Entry-Mission-Revi
 ### Landscape art pass (review)
 
 The browser route now has layered karst silhouettes, terraced temple eaves, water and pine stands, a weathered arena colonnade and a distinct White Gate courtyard. The added set dressing uses reusable or instanced geometry and leaves mission coordinates, checkpoints and collision rules intact. This pass does not claim the Warrior has final art or use any private Unreal asset.
+
+### Physics WebGPU validation (review branch)
+
+The GPU physics probes are experimental diagnostics, not the default gameplay
+backend. Run the CPU references and browser checks separately:
+
+```sh
+node --test scripts/test_physics_webgpu.mjs scripts/test_webgpu_qa.mjs
+python -m pip install playwright==1.65.3
+python -m playwright install chromium
+python scripts/run_webgpu_qa.py --output webgpu-qa-software.json
+python scripts/run_webgpu_qa.py --hardware --output webgpu-qa-hardware.json
+```
+
+Use `--chromium PATH` to select a compatible installed browser. The first browser
+run requests SwiftShader for correctness checks; it does not measure a physical
+GPU. Hardware mode rejects reported fallback or known software adapters and
+requires explicit adapter metadata for every probe. This is a browser-reported
+classification, not independent hardware attestation. Both modes exit nonzero
+on blocked or failed checks and save the reason, adapter metadata, shader
+diagnostics and case results. The smoke suite uses 48 bodies per probe (cloth:
+357 vertices); it is not a large-scene performance benchmark. No gameplay
+backend is promoted by these tests automatically.

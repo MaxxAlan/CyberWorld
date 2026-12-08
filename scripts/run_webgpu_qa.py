@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("webgpu-qa.json"))
-    parser.add_argument("--hardware", action="store_true", help="Do not request SwiftShader")
+    parser.add_argument("--hardware", action="store_true", help="Require a reported non-fallback, non-software WebGPU adapter")
     parser.add_argument("--chromium", help="Optional installed Chromium executable")
     args = parser.parse_args()
     report = {"status": "blocked", "requested_backend": "default" if args.hardware else "swiftshader"}
@@ -36,11 +36,11 @@ def main():
                 page = browser.new_page()
                 page.on("console", lambda msg: print(msg.text, flush=True) if msg.text.startswith("CWQA ") else None)
                 page.goto(f"http://127.0.0.1:{server.server_port}/scripts/", wait_until="domcontentloaded")
-                result = page.evaluate("""async () => {
+                result = page.evaluate("""async (requireHardware) => {
                     const physics = await import('/assets/physics-webgpu.mjs');
                     const suite = await import('/scripts/webgpu_qa.mjs');
-                    return suite.runWebGPUQA(physics, {notify: event => console.log('CWQA '+JSON.stringify(event))});
-                }""")
+                    return suite.runWebGPUQA(physics, {requireHardware, notify: event => console.log('CWQA '+JSON.stringify(event))});
+                }""", args.hardware)
                 report.update(result)
                 report["browser"] = browser.version
             finally:
