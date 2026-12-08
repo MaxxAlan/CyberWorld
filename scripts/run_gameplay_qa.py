@@ -187,7 +187,8 @@ def main():
                                         contact.step(blade, 0, floor);
                                         const afterDeadHit = contact.step(blade, .28, floor);
                                         let ground = 0, contacts = 0, peakActive = 0;
-                                        for (let i=0; i<150; i++) {
+                                        // Simulate beyond the 1.25 s lifetime, not exactly at its floating-point boundary.
+                                        for (let i=0; i<180; i++) {
                                             destruction.step(1/120, floor, [0,0,0]);
                                             const f = destruction.stats().fracture;
                                             ground += f.collision.ground || 0;
