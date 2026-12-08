@@ -1324,3 +1324,32 @@ Native Node CI, PostgreSQL migration/concurrency, population resilience
 and public gameplay remain unverified. No physical hospital, clinician
 training, separate medication economy, spatial transmission, quarantine
 enforcement or clinical realism is claimed.
+
+### Education and occupational skills (V1.34)
+
+Apply `server/schema/world-education.sql` after the healthcare migration
+with writers stopped. Enable WORLD_NPC_EDUCATION=1 with healthcare and
+its prerequisites. Schools are constructed from existing material and
+goods reserves, with up to four schools per generated shard and up to
+15 condition-scaled places each. Healthy adult scribes on work schedules
+can teach up to five school-age children per observed daylight hour.
+Pupils aged five through seventeen learn literacy during their existing
+rest schedule; they do not acquire occupational work experience.
+Teachers forgo goods production in hours when teaching.
+
+Healthy adults gain bounded occupational experience through work and
+guard duty. Literacy of at least 60 doubles experience gain; experience
+of at least 500 at the start of an hour grants one extra production
+unit for supported occupations, with crafting inputs still consumed.
+Skill records preserve the NPC identity, literacy and current profession.
+Changing profession resets occupational experience, rather than granting
+unearned skill. Education writes and market reports share the existing
+hourly transaction and monotonic replay protection.
+
+Seven education and 35 related regression contracts passed using a
+JavaScript assertion harness against committed source with mock SQL.
+Native Node CI, PostgreSQL migration and concurrency, long-run skill
+distribution and browser gameplay remain unverified. No physical
+school classroom, professional requalification, curriculum, independent
+teacher occupation, or explicit parent-to-child knowledge transfer
+is implemented. Education is an abstract literacy and experience model.
