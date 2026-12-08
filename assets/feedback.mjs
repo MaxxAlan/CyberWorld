@@ -130,3 +130,56 @@ export function createWeaponTrail(T,scene){
  }
  return {step,reset,dispose(){scene.remove(mesh);geometry.dispose();material.dispose();},stats:()=>({samples:state.samples.length,reduced:false})};
 }
+
+// Segment versus axis-aligned box, using slab clipping. Returns the first
+// contact on the segment, or null. Coordinates are in world meters.
+export function segmentBox(a,b,min,max){
+ let lo=0,hi=1;
+ for(let i=0;i<3;i++){
+  const d=b[i]-a[i];
+  if(Math.abs(d)<1e-9){if(a[i]<min[i]||a[i]>max[i])return null;continue;}
+  let x=(min[i]-a[i])/d,y=(max[i]-a[i])/d;
+  if(x>y)[x,y]=[y,x];
+  lo=Math.max(lo,x);hi=Math.min(hi,y);
+  if(lo>hi)return null;
+ }
+ return a.map((x,i)=>x+(b[i]-x)*lo);
+}
+// Bounded sampled sweep of the blade between adjacent animation frames.
+// Not exact continuous collision detection: small features can be missed.
+export function bladeSweep(previous,current,boxes,terrain){
+ const valid=p=>p&&['base','tip'].every(k=>Array.isArray(p[k])&&p[k].length===3&&p[k].every(Number.isFinite));
+ if(!valid(current))return [];
+ const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+ const lerp=(a,b,u)=>a.map((x,i)=>x+(b[i]-x)*u);
+ if(!valid(previous)||Math.max(dist(previous.base,current.base),dist(previous.tip,current.tip))>1.5)previous=current;
+ const steps=Math.min(12,Math.max(1,Math.ceil(Math.max(dist(previous.base,current.base),dist(previous.tip,current.tip))/.06)));
+ const hits=new Map();
+ for(let j=0;j<=steps;j++){
+  const a=lerp(previous.base,current.base,j/steps),b=lerp(previous.tip,current.tip,j/steps);
+  for(const box of boxes){
+   if(hits.has(box.id))continue;
+   const p=segmentBox(a,b,box.min,box.max);
+   if(p)hits.set(box.id,{id:box.id,point:p,kind:'prop'});
+  }
+  if(typeof terrain==='function'&&!hits.has('terrain')){
+   for(let k=0;k<=12;k++){
+    const p=lerp(a,b,k/12),h=terrain(p[0],p[2]);
+    if(Number.isFinite(h)&&p[1]<=h){p[1]=h;hits.set('terrain',{id:'terrain',point:p,kind:'terrain'});break;}
+   }
+  }
+ }
+ return [...hits.values()];
+}
+export function createWeaponContact(boxes){
+ let previous=null,lastAttack=0,seen=new Set(),total=0,last=null;
+ function reset(){previous=null;lastAttack=0;seen.clear();last=null;}
+ function step(points,attack,terrain){
+  if(!(attack>0)||!points){reset();return [];}
+  if(attack>lastAttack+1e-6){previous=null;seen.clear();}
+  const hits=bladeSweep(previous,points,boxes,terrain).filter(h=>!seen.has(h.id));
+  for(const h of hits){seen.add(h.id);total++;last=h;}
+  previous=points;lastAttack=attack;return hits;
+ }
+ return {step,reset,stats:()=>({total,last,targets:boxes.length})};
+}

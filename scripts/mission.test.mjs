@@ -401,3 +401,30 @@ test('weapon trail never bridges teleport, idle or invalid sample',async()=>{
  s=trailHistory(s,.048,p(50),false);s=trailHistory(s,.064,p(50.1),true);assert.equal(s.samples.length,1);
  s=trailHistory(s,.08,{base:[NaN,0,0],tip:[0,0,0]},true);assert.equal(s.active,false);
 });
+
+test('blade segment detects contact, parallel miss, and inside start',async()=>{
+ const {segmentBox}=await import('../assets/feedback.mjs');
+ const min=[0,0,0],max=[1,1,1];
+ assert.deepEqual(segmentBox([-1,.5,.5],[2,.5,.5],min,max),[0,.5,.5]);
+ assert.equal(segmentBox([-1,2,.5],[2,2,.5],min,max),null);
+ assert.deepEqual(segmentBox([.5,.5,.5],[2,2,2],min,max),[.5,.5,.5]);
+});
+test('sampled blade sweep detects intermediate contact and rejects teleport bridges',async()=>{
+ const {bladeSweep}=await import('../assets/feedback.mjs');
+ const p=x=>({base:[x,.3,0],tip:[x,.3,1]});
+ const boxes=[{id:'dummy',min:[-.09,.2,.4],max:[.09,.4,.6]}];
+ assert.equal(bladeSweep(p(-.4),p(.4),boxes,()=>0)[0].id,'dummy');
+ assert.equal(bladeSweep(p(-5),p(5),boxes,()=>0).length,0);
+ const low={base:[0,.2,0],tip:[0,-.2,1]};
+ assert.ok(bladeSweep(null,low,[],()=>0).some(h=>h.kind==='terrain'));
+});
+test('weapon contact deduplicates each target during a strike and resets on next strike',async()=>{
+ const {createWeaponContact}=await import('../assets/feedback.mjs');
+ const c=createWeaponContact([{id:'dummy',min:[-.1,0,.4],max:[.1,1,.6]}]);
+ const p={base:[0,.5,0],tip:[0,.5,1]};
+ assert.equal(c.step(p,.27,()=>0).length,1);
+ assert.equal(c.step(p,.20,()=>0).length,0);
+ assert.equal(c.step(p,.27,()=>0).length,1);
+ c.step(p,0,()=>0);assert.equal(c.step(p,.25,()=>0).length,1);
+ assert.equal(c.stats().total,3);
+});
