@@ -382,7 +382,60 @@ export function armorPartSphere(points){
 export function armorPairEligible(a,b){
  return a.key!==b.key&&a.own!==b.own;
 }
-function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false){
+// Triangle BVH for rigid armor diagnostics. All inputs share root-local
+// coordinates. Degenerate triangles are excluded; coplanar axes are included.
+const dot3=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+function triangleBounds(points){
+ const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+ for(const p of points)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k]);}
+ return {lo,hi};
+}
+const boundsOverlap=(a,b)=>a.lo.every((v,k)=>v<=b.hi[k]+1e-7&&b.lo[k]<=a.hi[k]+1e-7);
+export function armorTriangleOverlap(a,b){
+ const edges=t=>[vsub(t[1],t[0]),vsub(t[2],t[1]),vsub(t[0],t[2])],ea=edges(a),eb=edges(b);
+ const na=unit(cross(ea[0],ea[1])),nb=unit(cross(eb[0],eb[1]));
+ if(!na||!nb)return false;
+ const axes=[na,nb,...ea.flatMap(x=>eb.map(y=>cross(x,y))),...ea.map(x=>cross(na,x)),...eb.map(x=>cross(nb,x))];
+ for(const axis of axes){
+  const u=unit(axis);if(!u)continue;
+  const p=a.map(v=>dot3(v,u)),q=b.map(v=>dot3(v,u));
+  if(Math.max(...p)<Math.min(...q)-1e-7||Math.max(...q)<Math.min(...p)-1e-7)return false;
+ }
+ return true;
+}
+export function buildArmorBVH(triangles){
+ if(!triangles.length)return null;
+ function build(items){
+  const bounds=triangleBounds(items.flatMap(t=>[t.bounds.lo,t.bounds.hi]));
+  if(items.length<=6)return {...bounds,triangles:items};
+  const axis=bounds.hi.map((v,k)=>v-bounds.lo[k]).reduce((best,v,k,arr)=>v>arr[best]?k:best,0);
+  items.sort((a,b)=>a.bounds.lo[axis]+a.bounds.hi[axis]-b.bounds.lo[axis]-b.bounds.hi[axis]);
+  const mid=items.length>>1;
+  return {...bounds,left:build(items.slice(0,mid)),right:build(items.slice(mid))};
+ }
+ return build(triangles.map(triangle=>({triangle,bounds:triangleBounds(triangle)})));
+}
+export function armorBVHOverlap(a,b,budget=100000){
+ let visits=0,tests=0,hit=false,complete=true;
+ const cap=Math.max(0,Math.min(100000,Number.isFinite(budget)?Math.floor(budget):0));
+ const stack=a&&b?[[a,b]]:[];
+ while(stack.length){
+  if(visits>=cap){complete=false;break;}
+  const [x,y]=stack.pop();visits++;if(!boundsOverlap(x,y))continue;
+  if(x.triangles&&y.triangles){
+   for(const p of x.triangles)for(const q of y.triangles){
+    if(hit)break;
+    if(!boundsOverlap(p.bounds,q.bounds))continue;
+    tests++;if(armorTriangleOverlap(p.triangle,q.triangle))hit=true;
+   }
+   if(hit)break;
+  }else if(x.triangles){stack.push([x,y.left],[x,y.right]);}
+  else if(y.triangles){stack.push([x.left,y],[x.right,y]);}
+  else stack.push([x.left,y.left],[x.left,y.right],[x.right,y.left],[x.right,y.right]);
+ }
+ return {hit,complete,visits,tests};
+}
+function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -420,7 +473,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
  }
  root.add(group);
- const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
+ const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
  const samples=[];
  if(armorReview){
   for(const [key,gear] of mounts){
@@ -484,6 +537,24 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
      return {eligible,broadphase,count,depth};
     }
     const beforeParts=armorPairs?pairAudit():null;
+    function meshAudit(){
+     const parts=[];
+     for(const sample of samples){
+      const g=sample.mesh.geometry,p=g.attributes.position,index=g.index;
+      const vertices=Array.from({length:p.count},(_,i)=>root.worldToLocal(sample.mesh.localToWorld(new T.Vector3().fromBufferAttribute(p,i))).toArray());
+      const triangles=[];
+      for(let i=0;i+2<(index?.count??p.count);i+=3)triangles.push([0,1,2].map(j=>vertices[index?index.getX(i+j):i+j]));
+      if(triangles.length)parts.push({sample,tree:buildArmorBVH(triangles),triangles:triangles.length});
+     }
+     let eligible=0,visits=0,tests=0,count=0,complete=true;
+     for(let i=0;i<parts.length;i++)for(let j=i+1;j<parts.length;j++){
+      const a=parts[i],b=parts[j];if(!armorPairEligible(a.sample,b.sample))continue;
+      eligible++;const r=armorBVHOverlap(a.tree,b.tree,100000-visits);
+      visits+=r.visits;tests+=r.tests;if(r.hit)count++;if(!r.complete)complete=false;
+     }
+     return {parts:parts.length,triangles:parts.reduce((s,p)=>s+p.triangles,0),eligible,visits,tests,count,complete};
+    }
+    const beforeMesh=armorBVH?meshAudit():null;
     for(const {key,own,mesh,points,restPosition} of samples){
      const capsules=armorUsesTrunk(key)?[...trunkCapsules]:[];
      for(const other of proxies){if(own===other.name)continue;
@@ -510,11 +581,13 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
     }
     if(armorPairs){
      root.updateMatrixWorld(true);
-     const after=pairAudit(),accepted=after.count<=beforeParts.count&&after.depth<=beforeParts.depth+1e-8;
+     const after=pairAudit(),afterMesh=armorBVH?meshAudit():null;
+     const accepted=after.count<=beforeParts.count&&after.depth<=beforeParts.depth+1e-8&&(!armorBVH||(beforeMesh.complete&&afterMesh.complete&&afterMesh.count<=beforeMesh.count));
      if(!accepted){
       for(const {mesh,restPosition} of samples)mesh.position.copy(restPosition);
       response.correctedMeshes=0;response.maxOffset=0;response.afterPairs=response.beforePairs;response.afterDepth=response.beforeDepth;
      }
+     if(armorBVH)stats.armorBVH={frames:stats.armorBVH.frames+1,parts:beforeMesh.parts,triangles:beforeMesh.triangles,eligible:beforeMesh.eligible,visits:beforeMesh.visits+afterMesh.visits,tests:beforeMesh.tests+afterMesh.tests,before:beforeMesh.count,after:accepted?afterMesh.count:beforeMesh.count,complete:beforeMesh.complete&&afterMesh.complete,accepted};
      stats.armorPairs={frames:stats.armorPairs.frames+1,parts:partProxies.length,eligible:beforeParts.eligible,broadphase:beforeParts.broadphase,before:beforeParts.count,after:accepted?after.count:beforeParts.count,beforeDepth:beforeParts.depth,afterDepth:accepted?after.depth:beforeParts.depth,accepted};
     }
     stats.armorResponse=response;
@@ -1256,7 +1329,7 @@ export async function loadAvatar(T,GLTFLoader){
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const jointCorrection=reviewParams.get('jointCorrection')==='1'?makeJointCorrection(T,model,root,1.77/height):null;
- const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1'):null;
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1'):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);

@@ -381,3 +381,15 @@ post-response sphere-pair audit rolls back all offsets if pair count or
 maximum depth worsens. This is a conservative proxy heuristic, not exact
 mesh-mesh collision or a proof of no intersections. Thin parts can be missed.
 Browser QA requires nonempty eligible pairs and bounded final metrics.
+
+### Triangle BVH armor audit (V0.84)
+
+`armorBVH=1` with armor response and pair review builds bounding-volume
+hierarchies over actual rigid armor triangles, transformed to avatar-local
+space. Triangle SAT includes coplanar separating axes. Before/after audits
+count eligible part pairs with surface contact; incomplete traversal or a
+worse pair count rolls back translations. The node visit cap is 100,000 per
+audit, 200,000 for the before/after pair. This is a surface-intersection audit,
+not penetration depth, continuous collision detection, containment testing or
+an exact mesh contact solver. Same-limb seams remain excluded. Runtime cost
+and visual quality require browser acceptance.

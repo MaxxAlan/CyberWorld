@@ -1182,3 +1182,14 @@ test('armor pair proxies reject thin parts and intentional same-limb seams',asyn
  assert.equal(armorPairEligible({key:'UpperArmL',own:'armL'},{key:'LowerArmL',own:'armL'}),false);
  assert.equal(armorPairEligible({key:'LowerArmL',own:'armL'},{key:'LowerArmR',own:'armR'}),true);
 });
+
+
+test('armor triangle BVH detects crossing and coplanar overlap with bounded traversal',async()=>{
+ const {armorTriangleOverlap,buildArmorBVH,armorBVHOverlap}=await import('../assets/avatar.mjs');
+ const a=[[0,0,0],[1,0,0],[0,1,0]],b=[[.2,.2,-1],[.2,.2,1],[.8,.2,0]],c=[[.1,.1,0],[.2,.1,0],[.1,.2,0]],d=[[.8,.8,0],[1,.8,0],[.8,1,0]];
+ assert.equal(armorTriangleOverlap(a,b),true);assert.equal(armorTriangleOverlap(a,c),true);assert.equal(armorTriangleOverlap(a,d),false);
+ const tree=buildArmorBVH(Array.from({length:16},(_,i)=>a.map(p=>[p[0]+i*3,p[1],p[2]])));
+ assert.equal(armorBVHOverlap(tree,buildArmorBVH([b])).hit,true);
+ assert.equal(armorBVHOverlap(tree,buildArmorBVH([d])).hit,false);
+ assert.equal(armorBVHOverlap(tree,buildArmorBVH([b]),0).complete,false);
+});
