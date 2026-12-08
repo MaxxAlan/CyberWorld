@@ -28,7 +28,7 @@ export function createWorldRepository(pool, {authorize, verifyQuest} = {}) {
       await allowed(principal, 'read-shard', shard);
       return transaction(pool, async db => {
         const {rows} = await db.query(
-          "SELECT entity_id, npc_ordinal, revision, profile FROM world_entity WHERE kind='npc' AND shard=$1 ORDER BY npc_ordinal LIMIT 200", [shard]);
+          "SELECT entity_id, npc_ordinal, revision, profile FROM world_entity WHERE kind='npc' AND shard=$1 AND COALESCE(profile->>'lifeStatus','alive')<>'dead' ORDER BY npc_ordinal LIMIT 200", [shard]);
         return rows;
       });
     },
@@ -57,7 +57,7 @@ export function createWorldRepository(pool, {authorize, verifyQuest} = {}) {
           "SELECT entity_id FROM world_entity WHERE entity_id=$1 AND kind='player' FOR UPDATE", [playerId]);
         if (!players.length) throw fail('BAD_PLAYER');
         const {rows: issuers} = await db.query(
-          "SELECT entity_id FROM world_entity WHERE entity_id=$1 AND kind='npc'", [issuerId]);
+          "SELECT entity_id FROM world_entity WHERE entity_id=$1 AND kind='npc' AND COALESCE(profile->>'lifeStatus','alive')<>'dead'", [issuerId]);
         if (!issuers.length) throw fail('BAD_ISSUER');
         const keys = [playerId, issuerId, questId];
         const {rows: old} = await db.query(
