@@ -779,3 +779,30 @@ test('CCD transfers impulse to sleeping fragments and enforces event budget',asy
  assert.equal(s.events,1);assert.equal(s.woken,1);assert.equal(s.capped,true);
  assert.ok(b.v[0]>0&&b.p[0]>0);
 });
+
+test('convex Voronoi cells are closed and conserve source volume',async()=>{
+ const {voronoiConvex,fractureSites}=await import('../assets/fracture.mjs');
+ const sites=fractureSites(cubeV),s=voronoiConvex(cubeV,cubeI,sites);
+ assert.ok(s);assert.equal(s.cells.length,4);
+ assert.ok(s.audits.every(a=>a.closed&&a.volume>0));
+ assert.ok(Math.abs(s.audits.reduce((n,a)=>n+a.volume,0)-8)<1e-8);
+ for(let i=0;i<4;i++)for(const tri of s.cells[i])for(const p of tri){
+  const ds=sites.map(q=>p.reduce((n,v,k)=>n+(v-q[k])**2,0));
+  assert.ok(ds[i]<=Math.min(...ds)+1e-6);
+ }
+});
+test('Voronoi rejects open mesh, duplicate sites and excessive cell counts',async()=>{
+ const {voronoiConvex}=await import('../assets/fracture.mjs');
+ assert.equal(voronoiConvex(cubeV,cubeI.slice(3),[[-.2,0,0],[.2,0,0]]),null);
+ assert.equal(voronoiConvex(cubeV,cubeI,[[0,0,0],[0,0,0]]),null);
+ assert.equal(voronoiConvex(cubeV,cubeI,Array.from({length:9},(_,i)=>[i,0,0])),null);
+});
+test('Voronoi is deterministic on an offset convex octahedron',async()=>{
+ const {voronoiConvex,fractureSites}=await import('../assets/fracture.mjs');
+ const v=[[1,0,0],[0,1,0],[-1,0,0],[0,-1,0],[0,0,1],[0,0,-1]].map(p=>[p[0]+12,p[1]+3,p[2]+37]);
+ const idx=[0,1,4,1,2,4,2,3,4,3,0,4,1,0,5,2,1,5,3,2,5,0,3,5];
+ const sites=fractureSites(v),s=voronoiConvex(v,idx,sites);
+ assert.ok(s);assert.equal(s.cells.length,4);
+ assert.ok(Math.abs(s.originalVolume-4/3)<1e-8);
+ assert.deepEqual(s,voronoiConvex(v,idx,sites));
+});

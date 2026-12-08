@@ -255,8 +255,70 @@ export function advanceFragments(bodies,dt,terrain,options={}){
  }
  return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken,ccdEvents,ccdChecks,ccdCapped,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false){
- const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
+// Convex Voronoi fracture: each cell is the intersection of the source
+// solid and all nearest-site halfspaces. Reject unaudited cells.
+function clipCell(tris,n,offset){
+ const distance=p=>inner(n,p)-offset,eps=1e-9;
+ const ring=new Map(),result=[];
+ let hasIn=false,hasOut=false;
+ const push=(poly,p)=>{if(!poly.length||key(poly.at(-1))!==key(p))poly.push(p);};
+ for(const tri of tris){
+  const poly=[];
+  for(let i=0;i<3;i++){
+   const a=tri[i],b=tri[(i+1)%3],da=distance(a),db=distance(b);
+   if(da< -eps)hasIn=true;if(da>eps)hasOut=true;
+   if(da<=eps){push(poly,a);if(Math.abs(da)<=eps)ring.set(key(a),a);}
+   if((da< -eps&&db>eps)||(da>eps&&db< -eps)){
+    // Canonical endpoint order keeps shared edge intersections consistent.
+    const [p,q,dp,dq]=key(a)<key(b)?[a,b,da,db]:[b,a,db,da];
+    const hit=p.map((v,k)=>v+(q[k]-v)*dp/(dp-dq));
+    push(poly,hit);ring.set(key(hit),hit);
+   }
+  }
+  if(poly.length>1&&key(poly[0])===key(poly.at(-1)))poly.pop();
+  for(let i=1;i+1<poly.length;i++)if(Math.hypot(...cross(diff(poly[i],poly[0]),diff(poly[i+1],poly[0])))>=1e-10)result.push([poly[0],poly[i],poly[i+1]]);
+ }
+ if(!hasOut)return tris;
+ if(!hasIn)return [];
+ const cap=[...ring.values()];if(cap.length<3)return null;
+ const center=[0,1,2].map(k=>cap.reduce((s,p)=>s+p[k],0)/cap.length);
+ const ref=Math.abs(n[0])<.8?[1,0,0]:[0,1,0],u0=cross(ref,n),u=scaled(u0,1/Math.hypot(...u0)),v=cross(n,u);
+ const angle=p=>Math.atan2(inner(diff(p,center),v),inner(diff(p,center),u));
+ cap.sort((a,b)=>angle(a)-angle(b));
+ for(let i=0;i<cap.length;i++)result.push([center,cap[i],cap[(i+1)%cap.length]]);
+ return result;
+}
+export function fractureSites(vertices){
+ const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+ for(const p of vertices)for(let k=0;k<3;k++){min[k]=Math.min(min[k],p[k]);max[k]=Math.max(max[k],p[k]);}
+ return [[.32,.39,.42],[.66,.38,.57],[.43,.69,.63],[.58,.65,.31]].map(s=>s.map((v,k)=>min[k]+(max[k]-min[k])*v));
+}
+export function voronoiConvex(vertices,indices,sites){
+ if(!Array.isArray(vertices)||!vertices.length||!vertices.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite))||!Array.isArray(indices)||indices.length%3||!indices.every(i=>Number.isInteger(i)&&i>=0&&i<vertices.length)||!Array.isArray(sites)||sites.length<2||sites.length>8||!sites.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)))return null;
+ const source=[];for(let i=0;i<indices.length;i+=3){const tri=indices.slice(i,i+3).map(j=>vertices[j]);if(Math.hypot(...cross(diff(tri[1],tri[0]),diff(tri[2],tri[0])))>=1e-10)source.push(tri);}
+ const original=auditClosed(source);if(!original.closed||original.volume<=1e-9)return null;
+ const cells=[],audits=[];
+ for(let i=0;i<sites.length;i++){
+  let cell=source;
+  for(let j=0;j<sites.length;j++)if(i!==j){
+   const delta=diff(sites[j],sites[i]),len=Math.hypot(...delta);if(len<1e-7)return null;
+   const n=scaled(delta,1/len),offset=inner(n,scaled(add(sites[i],sites[j]),.5));
+   cell=clipCell(cell,n,offset);if(!cell?.length||cell.length>16000)return null;
+  }
+  const audit=auditClosed(cell);if(!audit.closed||audit.volume<=1e-9)return null;
+  // Verify every output vertex belongs to the intended nearest-site cell.
+  for(const tri of cell)for(const p of tri)for(let j=0;j<sites.length;j++)if(j!==i){
+   const delta=diff(sites[j],sites[i]),n=scaled(delta,1/Math.hypot(...delta));
+   if(inner(n,diff(p,scaled(add(sites[i],sites[j]),.5)))>1e-7)return null;
+  }
+  cells.push(cell);audits.push(audit);
+ }
+ const total=audits.reduce((s,a)=>s+a.volume,0);
+ if(Math.abs(total-original.volume)>Math.max(1e-8,original.volume*1e-6))return null;
+ return {cells,audits,originalVolume:original.volume};
+}
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false,voronoi=false){
+ const fragments=[];let emitted=0,triangles=0,closedSplits=0,voronoiSplits=0,voronoiFallbacks=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
  function spawn(o,profile){
@@ -266,9 +328,13 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
   const vertices=Array.from({length:p.count},(_,i)=>new T.Vector3().fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld).toArray());
   const indices=g.index?Array.from(g.index.array):vertices.map((_,i)=>i);
   // Training anchor ellipsoids are convex. Other parts retain surface fallback.
-  const split=volumetric&&['Drill dummy | torso','Practice target | straw effigy','Practice target | body'].includes(o.name)?splitConvex(vertices,indices):null;
-  if(volumetric){if(split)closedSplits++;else fallbacks++;}
-  const parts=split?split.halves.map(tris=>{
+  const convex=['Drill dummy | torso','Practice target | straw effigy','Practice target | body'].includes(o.name);
+  const cells=voronoi&&convex?voronoiConvex(vertices,indices,fractureSites(vertices)):null;
+  if(voronoi&&convex){if(cells)voronoiSplits++;else voronoiFallbacks++;}
+  const split=!cells&&volumetric&&convex?splitConvex(vertices,indices):null;
+  if(volumetric){if(cells||split)closedSplits++;else fallbacks++;}
+  const solids=cells?.cells??split?.halves;
+  const parts=solids?solids.map(tris=>{
    const flat=tris.flat(),center=[0,1,2].map(k=>flat.reduce((s,p)=>s+p[k],0)/flat.length);
    return {flat,center,triangles:tris};
   }):partitionTriangles(vertices,indices);
@@ -320,5 +386,5 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
   }
  }
  function reset(){while(fragments.length)remove(fragments.length-1);lastCollision={pairs:0,contacts:0,ground:0};}
- return {spawn,step,reset,dispose:reset,stats:()=>({active:fragments.length,capacity,emitted,triangles,closedSplits,fallbacks,collision:collision?lastCollision:null})};
+ return {spawn,step,reset,dispose:reset,stats:()=>({active:fragments.length,capacity,emitted,triangles,closedSplits,voronoiSplits,voronoiFallbacks,fallbacks,collision:collision?lastCollision:null})};
 }
