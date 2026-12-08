@@ -1,7 +1,8 @@
+import {parsePopulationAddress} from './world-population.mjs';
 // V1.08. Fetch-compatible server handler, independent of HTTP framework.
 import { randomUUID, createHash } from 'node:crypto';
 const player = /^cw:player:[A-Za-z0-9_-]{1,96}$/;
-const npc = /^cw:npc:[0-9]{8}$/;
+
 const quest = /^[A-Za-z0-9_-]{1,96}$/;
 const limit = 8192;
 const reply = (status, body, headers={}) => new Response(JSON.stringify(body), {
@@ -82,8 +83,7 @@ export function createWorldAPI({repository, authenticate, onError=()=>{}}={}) {
       }
       const data=await readBody(request);
       if(Object.keys(data).some(k=>!['issuerId','questId'].includes(k)) ||
-        typeof data.issuerId!=='string' || !npc.test(data.issuerId) ||
-        Number(data.issuerId.slice(7))<1 || Number(data.issuerId.slice(7))>24000000 ||
+        typeof data.issuerId!=='string' || !parsePopulationAddress(data.issuerId) ||
         typeof data.questId!=='string' || !quest.test(data.questId)) throw error('BAD_CLAIM');
       const result=await repository.claimQuest(principal,{
         playerId:principal.playerId,issuerId:data.issuerId,questId:data.questId,eventId:randomUUID()
