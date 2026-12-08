@@ -1,0 +1,32 @@
+import pg from 'pg';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createWorldSimulation} from './world-simulation.mjs';
+import {createPersistentClock,createShardScheduler,materializeAcquaintances} from './world-scheduler.mjs';
+const raw=process.env.WORLD_ACTIVE_SHARDS||'';
+const shards=/^[1-9][0-9]{0,5}(,[1-9][0-9]{0,5})*$/.test(raw)?raw.split(',').map(Number):[];
+if(!process.env.DATABASE_URL||!shards.length||shards.length>64||
+  shards.some(s=>s>=120000)||new Set(shards).size!==shards.length)
+  throw new Error('DATABASE_URL and WORLD_ACTIVE_SHARDS (1..64 distinct generated shard IDs) required');
+const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:2,
+  connectionTimeoutMillis:5000,statement_timeout:10000});
+const controller=new AbortController();
+process.on('SIGINT',()=>controller.abort());process.on('SIGTERM',()=>controller.abort());
+pool.on('error',()=>console.error('Scheduler database pool error'));
+try{
+  const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
+    simulation:createWorldSimulation(pool),shards,maxShards:64});
+  // Existing materialized entities only; never silently populate a shard.
+  for(const shard of shards){
+    if(controller.signal.aborted)break;
+    console.log(JSON.stringify(await materializeAcquaintances(pool,shard)));
+  }
+  while(!controller.signal.aborted){
+    try{
+      const result=await scheduler.runOnce();
+      if(result.status==='complete')console.log(JSON.stringify(result));
+    }catch{console.error('World scheduler tick failed; retrying next interval');}
+    try{await delay(5000,undefined,{signal:controller.signal});}
+    catch(e){if(e.name!=='AbortError')throw e;}
+  }
+}catch{console.error('World scheduler initialization failed');process.exitCode=1;}
+finally{await pool.end();}
