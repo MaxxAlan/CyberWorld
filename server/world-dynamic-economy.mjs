@@ -15,7 +15,7 @@ export function marketPrices(rows){
     return [item,{price,demand,supply}];
   }));
 }
-export function stepDynamicEconomy(input,hour){
+export function stepDynamicEconomy(input,hour,{allocation=null}={}){
   if(!Array.isArray(input)||input.length>200||!Number.isSafeInteger(hour)||hour<0)throw new RangeError('invalid market batch');
   const seen=new Set();
   const rows=input.map(r=>{
@@ -30,11 +30,12 @@ export function stepDynamicEconomy(input,hour){
     // Hungry NPCs prioritize food rather than crafting.
     if(r.action!=='work'||r.hunger>=60)continue;
     if(r.occupation==='farmer'||r.occupation==='cook'){
-      const n=Math.min(3,1000-r.food);r.food+=n;flows.producedFood+=n;
+      const n=Math.min(allocation?.farm.has(r.npc_id)?4:3,1000-r.food);r.food+=n;flows.producedFood+=n;
     }else if(r.occupation==='herbalist'){
       const n=Math.min(3,1000-r.material);r.material+=n;flows.producedMaterial+=n;
     }else if(['smith','carpenter','weaver','scribe'].includes(r.occupation)&&r.material>0&&r.goods<1000){
-      r.material--;r.goods++;flows.usedMaterial++;flows.producedGoods++;
+      const n=Math.min(allocation?.workshop.has(r.npc_id)?2:1,r.material,1000-r.goods);
+      r.material-=n;r.goods+=n;flows.usedMaterial+=n;flows.producedGoods+=n;
     }
   }
   const prices=marketPrices(rows),trades=[];
