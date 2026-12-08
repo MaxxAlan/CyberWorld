@@ -33,13 +33,13 @@ export function createWorldRepository(pool, {authorize, verifyQuest} = {}) {
       });
     },
     async updateProfile(principal, entityId, revision, profile) {
-      if (!id(entityId) || !integer(revision) || !object(profile) || Object.hasOwn(profile,'lifeStatus')) throw fail('BAD_PROFILE');
+      if (!id(entityId) || !integer(revision) || !object(profile) || (Object.hasOwn(profile,'lifeStatus') || Object.hasOwn(profile,'bornHour'))) throw fail('BAD_PROFILE');
       const json = JSON.stringify(profile);
       if (json.length > 65536) throw fail('PROFILE_TOO_LARGE');
       await allowed(principal, 'update-profile', entityId);
       return transaction(pool, async db => {
         const {rows} = await db.query(
-          `UPDATE world_entity SET profile=$3::jsonb, revision=revision+1 WHERE entity_id=$1 AND revision=$2 AND COALESCE(profile->>'lifeStatus','alive')<>'dead' RETURNING revision`,
+          `UPDATE world_entity SET profile=$3::jsonb || CASE WHEN profile ? 'bornHour' THEN jsonb_build_object('bornHour',profile->'bornHour') ELSE '{}'::jsonb END, revision=revision+1 WHERE entity_id=$1 AND revision=$2 AND COALESCE(profile->>'lifeStatus','alive')<>'dead' RETURNING revision`,
           [entityId, revision, json]);
         if (!rows.length) throw fail('REVISION_CONFLICT');
         return rows[0].revision;
