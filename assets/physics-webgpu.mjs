@@ -1008,7 +1008,7 @@ fn reduce(){
  control[0]=vec4<f32>(max(0.0,dt-hit.x),control[0].y+hit.w,0.0,0.0);
 }
 @compute @workgroup_size(64)
-fn move(@builtin(global_invocation_id) id:vec3<u32>){
+fn advanceContact(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;
  if(i>=arrayLength(&bodies)){return;}
  var a=bodies[i];
@@ -1086,7 +1086,7 @@ export async function probeCCD_GPU({gpu=globalThis.navigator?.gpu,now=()=>perfor
   const module=device.createShaderModule({code:CCD_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(x=>x.type==='error'))throw Error('CCD WGSL compilation failed');}
   const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
-  const find=await compile('find'),reduce=await compile('reduce'),move=await compile('move');
+  const find=await compile('find'),reduce=await compile('reduce'),move=await compile('advanceContact');
   for(const count of counts){
    if(signal?.aborted)return {...report,status:'cancelled'};
    const input=makeCCDFixture(count),expected=ccdReference(input,GPU_DT,budget),size=input.byteLength,groups=Math.ceil(count/64),buffers=[];
@@ -1691,7 +1691,7 @@ fn advance(@builtin(global_invocation_id) id:vec3<u32>){
   p[i]=j.p.xyz+(j.p.xyz-j.prior.xyz)*0.985+vec3<f32>(0.0,-9.81/14400.0,0.0);
   old[i]=j.p.xyz;radius[i]=j.p.w;touching[i]=false;
  }
- for(var pass=0u;pass<10u;pass++){
+ for(var iteration=0u;iteration<10u;iteration++){
   for(var k=0u;k<arrayLength(&constraints);k++){
    let e=constraints[k];let d=p[e.b]-p[e.a];let len=length(d);
    if(e.minimum>0u && len>=e.len){continue;}
@@ -2020,7 +2020,7 @@ fn advance(@builtin(global_invocation_id) id:vec3<u32>){
   let j=nodes[base+i];old[i]=j.p.xyz;radius[i]=j.p.w;touch[i]=false;
   p[i]=j.p.xyz+(j.p.xyz-j.prior.xyz)*0.98+vec3<f32>(0.0,-9.81/14400.0,0.0);
  }
- for(var pass=0u;pass<8u;pass++){
+ for(var iteration=0u;iteration<8u;iteration++){
   for(var i=0u;i<arrayLength(&edges);i++){
    let e=edges[i];let d=p[e.b]-p[e.a];let len=length(d);
    if(len>1e-8){let delta=d*((len-e.len)*0.35/len);p[e.a]+=delta;p[e.b]-=delta;}
@@ -2217,7 +2217,7 @@ fn advance(@builtin(global_invocation_id) id:vec3<u32>){
   if(strain>=material.y){damage[db+j]=1.0;}
   else{damage[db+j]=min(1.0,damage[db+j]+max(0.0,strain-material.x)*material.z/120.0);}
  }
- for(var pass=0u;pass<8u;pass++){
+ for(var iteration=0u;iteration<8u;iteration++){
   for(var j=0u;j<nb;j++){
    let e=bonds[j];let h=damage[db+j];if(h>=1.0){continue;}
    let d=p[e.b]-p[e.a];let len=length(d);
@@ -2339,7 +2339,7 @@ fn identify(@builtin(global_invocation_id) id:vec3<u32>){
  let base=id.x*8u;if(base>=arrayLength(&nodes)){return;}
  let nb=arrayLength(&bonds);var l:array<u32,8>;
  for(var i=0u;i<8u;i++){l[i]=i;}
- for(var pass=0u;pass<7u;pass++){
+ for(var iteration=0u;iteration<7u;iteration++){
   for(var j=0u;j<nb;j++){
    if(damage[id.x*nb+j]>=1.0){continue;}
    let e=bonds[j];let v=min(l[e.a],l[e.b]);l[e.a]=v;l[e.b]=v;

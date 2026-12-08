@@ -47,7 +47,7 @@ export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=
     const messages=Array.from(info.messages,m=>({type:m.type,line:m.lineNum,column:m.linePos,message:m.message}));
     row={name,pass:!messages.some(m=>m.type==='error'),messages};
    }catch(e){row={name,pass:false,error:String(e?.message??e)};}
-   out.shaders.push(row);notify({stage:'shader',name,pass:row.pass});
+   out.shaders.push(row);notify({stage:'shader',name,pass:row.pass,...(!row.pass?{messages:row.messages??[],error:row.error}: {})});
   }
  }catch(e){out.reason=String(e?.message??e);return out;}
  finally{device?.destroy();}
@@ -57,7 +57,7 @@ export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=
    const result=await physics[fn]({gpu,counts:[48],samples:1,...options});
    row={name,pass:evaluateProbe(result),result};
   }catch(e){row={name,pass:false,error:String(e?.message??e)};}
-  out.cases.push(row);notify({stage:'probe',name,pass:row.pass,status:row.result?.status});
+  out.cases.push(row);notify({stage:'probe',name,pass:row.pass,status:row.result?.status,...(!row.pass?{error:row.error??row.result?.error,rows:row.result?.rows}: {})});
  }
  out.status=out.shaders.length>0&&out.shaders.every(r=>r.pass)&&out.cases.length===CASES.length&&out.cases.every(r=>r.pass)?'verified':'failed';
  return out;
