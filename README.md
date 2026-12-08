@@ -1266,3 +1266,31 @@ Node CI, real PostgreSQL migration/concurrency, calibrated long-run
 population resilience and public gameplay remain unverified.
 No visual weather, terrain flooding, disease transmission, forecast
 API or explicit disaster response behavior is implemented yet.
+
+### Disaster response and emergency reserves (V1.32)
+
+Apply `server/schema/world-disaster.sql` after the environment migration
+with writers stopped. Enable WORLD_NPC_DISASTER=1 alongside environment,
+governance and logistics. The local emergency phase reads the persisted
+daily climate and maintains a shared food reserve target of two units
+per resident in normal conditions, four during a hazard or storm.
+On an observed midnight hour, it may purchase up to 16 units from
+healthy adult residents with surplus stock at two treasury coins per
+unit. Missing midnight hours are not replayed. Normal conditions retain
+a reserve buffer except for extreme hunger. Emergency rationing releases
+up to 16 units per observed hour to hungry residents, prioritizing hunger
+and children on ties. Normal distribution is capped at four units.
+No currency or food is minted.
+
+The logistics arrival phase stores cargo without bypassing this ration
+policy while disaster mode is enabled. Arrivals can be used at the next
+observed emergency settlement. Purchases, rationing, treasury and warehouse
+balances and the hourly report commit together under the shared shard
+lock. Replay and older hours are skipped. The mode requires a persisted
+environment day and an existing council. Eight disaster tests and 33
+logistics, trade, diplomacy, governance and scheduler regression contracts
+passed in the JavaScript assertion harness with mock SQL. Native Node CI,
+real PostgreSQL integration/concurrency, long-run resilience and browser
+gameplay remain unverified. Physical evacuation, medical treatment,
+disaster damage to buildings and dedicated reconstruction are not yet
+implemented; normal construction and maintenance remain available.
