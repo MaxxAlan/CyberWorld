@@ -17,21 +17,22 @@ export function prioritizeNeeds(action,state){
 }
 // One observed economy hour, using hunger already settled by the market.
 // Water collection is an abstract public-well source, not a physical map action.
-export function stepSurvival(row,{allocation=null}={}){
+export function stepSurvival(row,{allocation=null,effects=null}={}){
   validate(row);
   const active=['work','patrol','watch','social'].includes(row.action);
   const resting=row.action==='rest';
   let {health,energy,thirst,water}=row;
   const beforeWater=water;
-  thirst=clamp(thirst+(active?10:6));
+  thirst=clamp(thirst+(active?10:6)+(effects?.thirstExtra??0));
   let collected=0,drank=0;
   if(row.action==='prepare'){
-    collected=Math.min(!allocation||allocation.water.has(row.npc_id)?3:1,10-water);water+=collected;
+    collected=Math.min(Math.max(0,(!allocation||allocation.water.has(row.npc_id)?3:1)-(effects?.waterPenalty??0)),10-water);water+=collected;
   }
   if(thirst>=15&&water>0){water--;thirst=clamp(thirst-20);drank=1;}
   energy=clamp(energy+(resting?(!allocation||allocation.shelter.has(row.npc_id)?18:10):active?-8:-3));
   if(thirst>=80||row.hunger>=80||energy===0)health=clamp(health-8);
   else if(resting&&thirst<40&&row.hunger<40&&energy>=40)health=clamp(health+(!allocation||allocation.shelter.has(row.npc_id)?4:1));
+  if(active&&allocation&&!allocation.shelter.has(row.npc_id))health=clamp(health-(effects?.exposurePenalty??0));
   if(water!==beforeWater+collected-drank)throw Error('WATER_CONSERVATION');
   return {state:{...row,health,energy,thirst,water},collected,drank};
 }
