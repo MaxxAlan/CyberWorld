@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -372,6 +372,7 @@ def main():
                                 check("armor_gpu_safe_fallback", gpu_armor is not None and gpu_armor["status"] in ["opening", "ready", "cpu-fallback"] and gpu_armor["verified"] + gpu_armor["failed"] <= gpu_armor["submitted"])
                                 check("armor_gpu_contact_shadow", gpu_armor["narrowphase"] and gpu_armor["contacts"] <= gpu_armor["pairs"] and (gpu_armor["contactError"] is None or gpu_armor["contactError"] <= 3e-5 or gpu_armor["status"] == "cpu-fallback"))
                                 check("armor_gpu_impulse_shadow", gpu_armor["solver"] and gpu_armor["solverVerified"] <= gpu_armor["submitted"] and (gpu_armor["solverError"] is None or gpu_armor["solverError"] <= 2e-4 or gpu_armor["status"] == "cpu-fallback"))
+                                check("armor_gpu_application_guard", gpu_armor["apply"] and gpu_armor["consumed"] <= gpu_armor["verified"] and gpu_armor["acceptedParts"] + gpu_armor["rolledBackParts"] <= gpu_armor["appliedParts"] and gpu_armor["cpuParts"] > 0)
                                 response = body["armorResponse"]
                                 check("bounded_armor_response", response is not None and response["frames"] > 0 and response["maxOffset"] <= .0250001 and response["afterPairs"] <= response["beforePairs"] and response["afterDepth"] <= response["beforeDepth"] + 1e-8)
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)

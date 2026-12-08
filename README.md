@@ -516,3 +516,17 @@ shadow Jacobi-style gather, not iterative rigid-body integration, and
 coincident-sphere normals follow the GPU contact convention rather than
 the original CPU correction's skip convention. No GPU output is applied to
 animation yet. Hardware speedup and multi-character scaling remain untested.
+
+### Guarded GPU armor candidate application (V0.95)
+
+Opt-in `armorGPUApply=1` consumes a fully parity-verified GPU impulse
+snapshot once. Results older than 300 ms, reordered colliders, center
+movement above 12 mm or radius change above 2 mm are rejected. A nonzero
+GPU direction can alter the existing bounded translation search only if
+its current sampled count and maximum depth do not exceed the CPU
+candidate. Socket and global rollback remain active. Telemetry counts
+consumed/stale snapshots, changed candidates, accepted/rolled-back parts
+and CPU candidates. The CPU still computes its own candidate and audit;
+this is guarded visual application, not a GPU-only solver. Ordinary
+play may produce zero accepted GPU offsets. Browser acceptance remains
+pending and actual acceleration is not claimed.

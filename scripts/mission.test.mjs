@@ -1282,3 +1282,16 @@ test('armor audit LOD reduces work under distance and frame pressure but priorit
  assert.deepEqual(armorAuditPolicy(25,55,true),{tier:'combat',interval:.2});
  assert.equal(armorAuditPolicy(NaN,NaN).interval,.2);
 });
+
+
+test('GPU armor application rejects stale, reordered or shifted collider snapshots',async()=>{
+ const {armorGPUFresh}=await import('../assets/avatar.mjs');
+ const a={key:'a',sphere:[0,0,0,.05]},b={key:'b',sphere:[.1,0,0,.03]};
+ assert.equal(armorGPUFresh([a,b],[a,b],200),true);
+ assert.equal(armorGPUFresh([a,b],[a,b],301),false);
+ assert.equal(armorGPUFresh([a,b],[b,a],10),false);
+ assert.equal(armorGPUFresh([a,b],[{...a,sphere:[.013,0,0,.05]},b],20),false);
+ assert.equal(armorGPUFresh([a,b],[{...a,sphere:[0,0,0,.053]},b],20),false);
+ assert.equal(armorGPUFresh([a,b],[a],10),false);
+ assert.equal(armorGPUFresh([a,b],[a,b],NaN),false);
+});

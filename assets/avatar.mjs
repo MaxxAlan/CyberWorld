@@ -371,6 +371,16 @@ export function armorSocketStep(position,velocity,target,dt,limit=.025,frequency
  if(n&&vlen(raw)>cap){const outward=speed.reduce((s,v,i)=>s+v*n[i],0);if(outward>0)speed=vsub(speed,vmul(n,outward));}
  return {position:next,velocity:speed};
 }
+// Consume a verified asynchronous result at most once and only if the
+// entire ordered collider snapshot remains close to the current pose.
+export function armorGPUFresh(snapshot,current,ageMs){
+ if(!snapshot||!Number.isFinite(ageMs)||ageMs<0||ageMs>300||snapshot.length!==current.length||!current.length)return false;
+ return current.every((p,i)=>{
+  const old=snapshot[i];
+  return old.key===p.key&&old.sphere.length===4&&p.sphere.length===4&&old.sphere.every(Number.isFinite)&&p.sphere.every(Number.isFinite)&&
+   vlen(vsub(old.sphere.slice(0,3),p.sphere.slice(0,3)))<=.012&&Math.abs(old.sphere[3]-p.sphere[3])<=.002;
+ });
+}
 export function armorOffset(points,capsules,budget=.025,preferred=null){
  const cap=Math.max(0,Math.min(.025,Number.isFinite(budget)?budget:0));
  function measure(offset){
@@ -582,7 +592,7 @@ export function armorAuditPolicy(distance,frameMs,active=false){
  if(d>=10||ms>=28)return {tier:'medium',interval:.4};
  return {tier:'high',interval:.2};
 }
-function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false,armorTemporal=false,armorAdaptive=false,armorCCD=false,armorImpulse=false,armorAngular=false,armorSocket=false,armorLOD=false,armorGPU=false,armorGPUContacts=false,armorGPUSolver=false){
+function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false,armorResponse=false,armorTrunk=false,armorPairs=false,armorBVH=false,armorTemporal=false,armorAdaptive=false,armorCCD=false,armorImpulse=false,armorAngular=false,armorSocket=false,armorLOD=false,armorGPU=false,armorGPUContacts=false,armorGPUSolver=false,armorGPUApply=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -620,7 +630,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
  }
  root.add(group);
- const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorGPU:armorGPU?{status:'opening',submitted:0,verified:0,failed:0,skipped:0,pairs:0,lastMs:0,narrowphase:armorGPUContacts,contacts:0,contactError:null,solver:armorGPUSolver,solverError:null,solverVerified:0}:null,armorLOD:armorLOD?{tier:'high',interval:.2,audits:0,skippedFrames:0,lastMs:0,maxMs:0,totalMs:0,distance:0,frameMs:16.7}:null,armorSocket:armorSocket?{frames:0,tracked:0,accepted:0,rejected:0,maxTranslation:0,maxRotation:0}:null,armorAngular:armorAngular?{frames:0,trackedParts:0,candidates:0,accepted:0,maxAngle:0,maxOmega:0,minMass:0,maxMass:0}:null,armorImpulse:armorImpulse?{frames:0,contacts:0,normalImpulse:0,frictionImpulse:0,maxVelocityChange:0,trackedParts:0}:null,armorCCD:armorCCD?{intervals:0,eligible:0,visits:0,tests:0,possible:0,confirmed:0,unknown:false,first:null}:null,armorTemporal:armorTemporal?{frames:0,intervals:0,tests:0,visits:0,midpointPairs:0,complete:false,adaptive:armorAdaptive,samples:0,travel:0,limited:false,firstContact:null,maxPairs:0}:null,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
+ const vec=new T.Vector3(),stats={anatomyDetail,frames:0,armorGPU:armorGPU?{status:'opening',submitted:0,verified:0,failed:0,skipped:0,pairs:0,lastMs:0,narrowphase:armorGPUContacts,contacts:0,contactError:null,solver:armorGPUSolver,solverError:null,solverVerified:0,apply:armorGPUApply,consumed:0,stale:0,appliedParts:0,acceptedParts:0,rolledBackParts:0,cpuParts:0}:null,armorLOD:armorLOD?{tier:'high',interval:.2,audits:0,skippedFrames:0,lastMs:0,maxMs:0,totalMs:0,distance:0,frameMs:16.7}:null,armorSocket:armorSocket?{frames:0,tracked:0,accepted:0,rejected:0,maxTranslation:0,maxRotation:0}:null,armorAngular:armorAngular?{frames:0,trackedParts:0,candidates:0,accepted:0,maxAngle:0,maxOmega:0,minMass:0,maxMass:0}:null,armorImpulse:armorImpulse?{frames:0,contacts:0,normalImpulse:0,frictionImpulse:0,maxVelocityChange:0,trackedParts:0}:null,armorCCD:armorCCD?{intervals:0,eligible:0,visits:0,tests:0,possible:0,confirmed:0,unknown:false,first:null}:null,armorTemporal:armorTemporal?{frames:0,intervals:0,tests:0,visits:0,midpointPairs:0,complete:false,adaptive:armorAdaptive,samples:0,travel:0,limited:false,firstContact:null,maxPairs:0}:null,armorBVH:armorBVH?{frames:0,parts:0,triangles:0,eligible:0,visits:0,tests:0,before:0,after:0,complete:false}:null,armorPairs:armorPairs?{frames:0,parts:0,eligible:0,broadphase:0,before:0,after:0,accepted:false}:null,armorTrunk:armorTrunk?{proxyCount:0,meshCount:0,sampledVertices:0,penetratingPairs:0,maxDepth:0,frames:0}:null,armorResponse:armorResponse?{frames:0,correctedMeshes:0,maxOffset:0,beforePairs:0,afterPairs:0,beforeDepth:0,afterDepth:0}:null};
  const samples=[];
  if(armorReview){
   for(const [key,gear] of mounts){
@@ -636,8 +646,8 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
   cloth.wireframe=true;cloth.transparent=true;cloth.opacity=.50;cloth.depthWrite=false;
  }
  const topology=new Map(),previousPartCenters=new Map(),angularStates=new Map(),socketStates=new Map();let previousArmorPose=null;
- let gpuSession=null,gpuPending=false,gpuDisposed=false;
- function dispose(){gpuDisposed=true;gpuSession?.dispose();gpuSession=null;}
+ let gpuSession=null,gpuPending=false,gpuDisposed=false,gpuVerifiedPose=null;
+ function dispose(){gpuDisposed=true;gpuVerifiedPose=null;gpuSession?.dispose();gpuSession=null;}
  if(armorGPU)createArmorBroadphaseGPU({contacts:armorGPUContacts,solver:armorGPUSolver}).then(session=>{if(gpuDisposed){session?.dispose();return;}gpuSession=session;stats.armorGPU.status=session?'ready':'cpu-fallback';},()=>{if(!gpuDisposed)stats.armorGPU.status='cpu-fallback';});
  let elapsed=.2,distance=0,frameMs=16.7;
  function setBudget(d,ms){distance=d;frameMs=ms;}
@@ -681,10 +691,22 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
     for(const {mesh,restPosition,restRotation} of samples){mesh.position.copy(restPosition);if(armorAngular)mesh.quaternion.copy(restRotation);}
     root.updateMatrixWorld(true);
     const partProxies=armorPairs?samples.map(s=>({sample:s,proxy:armorPartSphere(s.points.map(p=>root.worldToLocal(s.mesh.localToWorld(p.clone())).toArray()))})).filter(x=>x.proxy):[];
+    const gpuDirections=new Map();let gpuAcceptedThisAudit=0;
     if(armorGPU){
      const s=stats.armorGPU;
+     const snapshot=partProxies.map(({sample,proxy:p})=>({key:sample.mesh,sphere:[...p.a,p.ra]}));
+     if(armorGPUApply&&gpuVerifiedPose){
+      const prior=gpuVerifiedPose;gpuVerifiedPose=null;
+      if(gpuSession&&s.status==='ready'&&armorGPUFresh(prior.snapshot,snapshot,performance.now()-prior.start)){
+       s.consumed++;
+       for(let i=0;i<snapshot.length;i++){
+        const delta=Array.from(prior.solved.subarray(i*4,i*4+3));
+        if(delta.every(Number.isFinite)&&vlen(delta)>1e-6&&vlen(delta)<=1.50001)gpuDirections.set(snapshot[i].key,delta);
+       }
+      }else s.stale++;
+     }
      if(gpuSession&&!gpuPending&&partProxies.length<=64&&!gpuDisposed){
-      const spheres=partProxies.map(({proxy:p})=>[...p.a,p.ra]),start=performance.now();
+      const spheres=snapshot.map(p=>p.sphere),start=performance.now();
       const motion=armorGPUSolver?partProxies.map(({sample,proxy})=>{const last=previousPartCenters.get(sample);return [...(last?vmul(vsub(proxy.a,last),1/auditDt):[0,0,0]),['armL','armR','legL','legR'].indexOf(sample.own)+1];}):[];
       gpuPending=true;s.submitted++;
       Promise.resolve().then(()=>gpuSession.audit(spheres,motion,auditDt)).then(actual=>{
@@ -693,8 +715,9 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
        if(armorGPUContacts){const narrow=compareContacts(actual.table,armorContactTableReference(data));result.pass&&=narrow.pass;s.contacts=narrow.contacts??0;s.contactError=narrow.maxError;}
        if(armorGPUSolver){const packed=packArmorMotion(motion,64,auditDt),parity=compareGPUResult(actual.solved,armorImpulseReference(armorContactTableReference(data),packed.data,packed.settings[0]),2e-4);result.pass&&=parity.pass;s.solverError=parity.maxError;if(parity.pass)s.solverVerified++;}
        s.lastMs=performance.now()-start;s.pairs=result.pairs??0;
-       if(result.pass)s.verified++;else{ s.failed++;s.status='cpu-fallback';gpuSession?.dispose();gpuSession=null; }
-      },()=>{if(!gpuDisposed){s.failed++;s.status='cpu-fallback';gpuSession?.dispose();gpuSession=null;}}).finally(()=>{gpuPending=false;});
+       if(result.pass){s.verified++;if(armorGPUApply)gpuVerifiedPose={snapshot,start,solved:actual.solved};}
+       else{ s.failed++;s.status='cpu-fallback';gpuVerifiedPose=null;gpuSession?.dispose();gpuSession=null; }
+      }).catch(()=>{if(!gpuDisposed){s.failed++;s.status='cpu-fallback';gpuVerifiedPose=null;gpuSession?.dispose();gpuSession=null;}}).finally(()=>{gpuPending=false;});
      }else s.skipped++;
     }
     function pairAudit(){
@@ -783,6 +806,16 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
       capsules.push(proxy);
      }
      let correction=armorOffset(world,capsules,.025,impulses.get(mesh));
+     const gpuDirection=gpuDirections.get(mesh);
+     let usedGPU=false;
+     if(gpuDirection){
+      const candidate=armorOffset(world,capsules,.025,gpuDirection);
+      // Compare against the current CPU candidate, not a stale snapshot.
+      if(candidate.after.count<=correction.after.count&&candidate.after.depth<=correction.after.depth+1e-9&&vlen(vsub(candidate.offset,correction.offset))>1e-6){
+       correction=candidate;usedGPU=true;
+      }
+     }
+     if(armorGPUApply){if(usedGPU)stats.armorGPU.appliedParts++;else stats.armorGPU.cpuParts++;}
      const state=armorSocket?(socketStates.get(mesh)??{position:[0,0,0],velocity:[0,0,0],rotation:[0,0,0],angularVelocity:[0,0,0]}):null;
      // Convert socket state to root-space directions using the current
      // parent orientation (translation lengths remain in avatar metres).
@@ -802,6 +835,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
       socketStates.set(mesh,state);
      }
      const distance=vlen(correction.offset);
+     if(usedGPU&&distance>1e-6)gpuAcceptedThisAudit++;
      response.beforePairs+=correction.before.count;response.afterPairs+=correction.after.count;
      response.beforeDepth=Math.max(response.beforeDepth,correction.before.depth);response.afterDepth=Math.max(response.afterDepth,correction.after.depth);
      if(distance>0){
@@ -839,6 +873,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
       for(const {mesh,restPosition,restRotation} of samples){mesh.position.copy(restPosition);if(armorAngular)mesh.quaternion.copy(restRotation);}
       if(angularStats){angularStats.accepted=0;angularStats.maxAngle=0;angularStates.clear();}
       if(socketStats){socketStats.rejected+=socketStats.accepted;socketStats.accepted=0;socketStats.maxTranslation=0;socketStats.maxRotation=0;socketStates.clear();}
+      if(armorGPUApply){stats.armorGPU.rolledBackParts+=gpuAcceptedThisAudit;gpuAcceptedThisAudit=0;}
       response.correctedMeshes=0;response.maxOffset=0;response.afterPairs=response.beforePairs;response.afterDepth=response.beforeDepth;
      }
      if(armorTemporal){
@@ -873,6 +908,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
     }
     if(angularStats)stats.armorAngular=angularStats;
     if(socketStats)stats.armorSocket=socketStats;
+    if(armorGPUApply)stats.armorGPU.acceptedParts+=gpuAcceptedThisAudit;
     stats.armorResponse=response;
    }
    root.updateMatrixWorld(true);
@@ -1613,7 +1649,7 @@ export async function loadAvatar(T,GLTFLoader){
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const jointCorrection=reviewParams.get('jointCorrection')==='1'?makeJointCorrection(T,model,root,1.77/height):null;
- const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1',armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorAdaptive'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorCCD'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorAngular'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorAngular','armorSocket'].every(k=>reviewParams.get(k)==='1'),armorReview&&reviewParams.get('armorLOD')==='1',armorReview&&['armorResponse','armorPairs','armorGPU'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorGPU','armorGPUContacts'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorGPU','armorGPUContacts','armorGPUSolver'].every(k=>reviewParams.get(k)==='1')):null;
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1',armorReview&&reviewParams.get('armorResponse')==='1',armorReview&&reviewParams.get('armorTrunk')==='1',armorReview&&reviewParams.get('armorPairs')==='1',armorReview&&reviewParams.get('armorResponse')==='1'&&reviewParams.get('armorPairs')==='1'&&reviewParams.get('armorBVH')==='1',armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorAdaptive'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorBVH','armorTemporal','armorCCD'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorAngular'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorAngular','armorSocket'].every(k=>reviewParams.get(k)==='1'),armorReview&&reviewParams.get('armorLOD')==='1',armorReview&&['armorResponse','armorPairs','armorGPU'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorGPU','armorGPUContacts'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorGPU','armorGPUContacts','armorGPUSolver'].every(k=>reviewParams.get(k)==='1'),armorReview&&['armorResponse','armorPairs','armorImpulse','armorGPU','armorGPUContacts','armorGPUSolver','armorGPUApply'].every(k=>reviewParams.get(k)==='1')):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);
