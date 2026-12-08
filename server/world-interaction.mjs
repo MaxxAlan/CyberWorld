@@ -1,4 +1,5 @@
-const npc=/^cw:npc:[0-9]{8}$/;
+import {parsePopulationAddress} from './world-population.mjs';
+
 export const CONTACT_COOLDOWN=60;
 export const MAX_CONTACTS=8;
 const validMinute=m=>Number.isSafeInteger(m)&&m>=0;
@@ -8,7 +9,7 @@ export function selectContacts(rows){
   if(!Array.isArray(rows)||rows.length>200)throw new RangeError('invalid contact snapshot');
   const ids=new Set();
   for(const row of rows){
-    if(!npc.test(row.entity_id||'')||ids.has(row.entity_id)||!validPos(row))throw new TypeError('invalid NPC position');
+    if(!parsePopulationAddress(row.entity_id)||ids.has(row.entity_id)||!validPos(row))throw new TypeError('invalid NPC position');
     ids.add(row.entity_id);
   }
   const sorted=[...rows].sort((a,b)=>a.entity_id.localeCompare(b.entity_id));
