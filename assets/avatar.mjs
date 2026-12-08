@@ -499,7 +499,34 @@ export function faceRigDeltas(positions){
  }
  return out;
 }
-function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false){
+// Bounded damped response in head-local space. Substeps are independent
+// of render FPS; this is not a world-space strand dynamics solver.
+export function groomMotion(previous,dt,target){
+ const limit=x=>Math.max(-1,Math.min(1,Number.isFinite(x)?x:0));
+ let x=limit(previous?.x),v=Number.isFinite(previous?.v)?Math.max(-8,Math.min(8,previous.v)):0;
+ const elapsed=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)),n=Math.max(1,Math.ceil(elapsed*120)),h=elapsed/n;
+ for(let i=0;i<n;i++){
+  v+=(80*(limit(target)-x)-15*v)*h;
+  v=Math.max(-8,Math.min(8,v));const next=x+v*h;
+  x=limit(next);if(x!==next)v=0;
+ }
+ return {x,v};
+}
+// Three staggered layers of tapered cards, rooted on the existing scalp.
+// Only a conservative head-local ellipsoid is used for collision clearance.
+export function groomPoint(i,u,v,motion=0){
+ const layer=Math.floor(i/9),strand=i%9,q=Math.max(0,Math.min(1,v));
+ const p=hairLockPoint(strand,u*.48,q,motion);
+ p[0]+=(layer-1)*.007+.006*Math.sin(q*Math.PI)*(layer-1);
+ p[1]+=layer*.004+.007*Math.sin(Math.PI*q)*(1-u*u);
+ p[2]-=layer*.012;
+ if(q>0){
+  const c=[0,1.56,-.02],r=[.112,.135,.116],rel=p.map((x,k)=>(x-c[k])/r[k]),len=Math.hypot(...rel);
+  if(len>1e-8&&len<1){const w=Math.min(1,q*12);for(let k=0;k<3;k++)p[k]+=(c[k]+(p[k]-c[k])/len-p[k])*w;}
+ }
+ return p;
+}
+function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hairGroom=false){
  const head=new T.Group();head.name=highDetail?'QA / refined anatomical head':'QA / unmasked anatomy blockout';
  const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
  const lips=new T.MeshStandardMaterial({color:0x8a4d44,roughness:.72});
@@ -512,7 +539,7 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false){
  if(lookdev){skin.bumpMap=skinMap;skin.bumpScale=.0012;hair.bumpMap=hairMap;hair.bumpScale=.0018;white.roughness=.31;iris.roughness=.24;lips.roughness=.48;}
  const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
  const {positions,indices}=faceBlockout(highDetail),geo=new T.BufferGeometry();
- head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3,facialRig,morphTargets:0,rigFrames:0,maxJawOpen:0};
+ head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3,facialRig,morphTargets:0,rigFrames:0,maxJawOpen:0,hairGroom,hairCards:0,hairVertices:0,hairFrames:0,maxHairMotion:0};
  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
  if(lookdev){const uv=[];for(let i=0;i<positions.length;i+=3)uv.push(positions[i]*22,positions[i+1]*22);geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));}
  const colors=[];
@@ -547,23 +574,27 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false){
  const lower=oval('Lower lip',lips,0,1.418,.104,.028,.004,.006);
  oval('Scalp',hair,0,1.627,-.028,.110,.081,.111);
  const locks=[],strandMat=hair.clone();strandMat.side=T.DoubleSide;strandMat.roughness=.55;
- for(let i=0;i<9;i++){
-  const g=new T.BufferGeometry(),p=[],indices=[];
-  const uv=[];for(let j=0;j<=12;j++)for(let k=0;k<=4;k++){p.push(...hairLockPoint(i,k/2-1,j/12,0));uv.push(k/4,j/12);}
-  if(lookdev)g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-  for(let j=0;j<12;j++)for(let k=0;k<4;k++){const a=j*5+k;indices.push(a,a+1,a+5,a+1,a+6,a+5);}
-  g.setAttribute('position',new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));g.setIndex(indices);g.computeVertexNormals();
-  const lock=new T.Mesh(g,strandMat);lock.name='QA / swept hair ribbon '+i;lock.frustumCulled=false;head.add(lock);locks.push(lock);
+ const cardCount=hairGroom?27:9,rows=hairGroom?18:12,point=hairGroom?groomPoint:hairLockPoint;
+ // Batch every card into one dynamic geometry to avoid extra draw calls.
+ const g=new T.BufferGeometry(),p=[],indices=[],uv=[];
+ for(let i=0;i<cardCount;i++){
+  const base=p.length/3;
+  for(let j=0;j<=rows;j++)for(let k=0;k<=4;k++){p.push(...point(i,k/2-1,j/rows,0));uv.push(k/4,j/rows);}
+  for(let j=0;j<rows;j++)for(let k=0;k<4;k++){const a=base+j*5+k;indices.push(a,a+1,a+5,a+1,a+6,a+5);}
  }
+ if(lookdev)g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));g.setIndex(indices);g.computeVertexNormals();
+ const lock=new T.Mesh(g,strandMat);lock.name='QA / batched swept hair cards';lock.frustumCulled=false;head.add(lock);locks.push(lock);
+ head.userData.meshStats.hairCards=cardCount;head.userData.meshStats.hairVertices=p.length/3;
  head.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
- let state=faceChannels(0),hairMotion=0;
+ let state=faceChannels(0),hairMotion=0,groom={x:0,v:0};
  head.userData.stepFace=(time,dt,run,moving)=>{
   state=smoothFace(state,faceChannels(time,run,moving),dt);
   hairMotion=hairResponse(hairMotion,dt,time,moving,run);
-  for(let i=0;i<locks.length;i++){const g=locks[i].geometry,p=g.attributes.position;
-   for(let j=0;j<=12;j++)for(let k=0;k<=4;k++)p.setXYZ(j*5+k,...hairLockPoint(i,k/2-1,j/12,hairMotion));
-   p.needsUpdate=true;g.computeVertexNormals();
-  }
+  if(hairGroom){groom=groomMotion(groom,dt,hairMotion);head.userData.meshStats.hairFrames++;head.userData.meshStats.maxHairMotion=Math.max(head.userData.meshStats.maxHairMotion,Math.abs(groom.x));}
+  const attr=lock.geometry.attributes.position,motion=hairGroom?groom.x:hairMotion;
+  for(let i=0;i<cardCount;i++)for(let j=0;j<=rows;j++)for(let k=0;k<=4;k++)attr.setXYZ(i*(rows+1)*5+j*5+k,...point(i,k/2-1,j/rows,motion));
+  attr.needsUpdate=true;lock.geometry.computeVertexNormals();
   const {blink,gazeX,gazeY,tension,breath}=state;
   const weights=facialRig?faceRigWeights(state,run.viseme):null;
   if(weights&&mesh.morphTargetDictionary){
@@ -929,7 +960,7 @@ export async function loadAvatar(T,GLTFLoader){
  let headCandidate=false,faceStep=null,faceTime=0,headMeshStats=null;
  if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
   const headParams=new URLSearchParams(globalThis.location?.search??'');
-  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1',headParams.get('facialRig')==='1'),bone=model.getObjectByName('Head');
+  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1',headParams.get('facialRig')==='1',headParams.get('hairGroom')==='1'),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
    const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;faceStep=candidate.userData.stepFace;}
  }

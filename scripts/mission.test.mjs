@@ -1078,3 +1078,15 @@ test('facial morph deltas stay localized, finite and bounded',async()=>{
  assert.ok(speaking.jawOpen>idle.jawOpen);assert.equal(speaking.lipRound,1);
  assert.ok(Object.values(faceRigWeights({tension:Infinity,blink:-2},{open:NaN,round:10})).every(x=>x>=0&&x<=1));
 });
+
+
+test('layered hair groom has anchored roots, bounded motion and finite geometry',async()=>{
+ const {groomPoint,groomMotion}=await import('../assets/avatar.mjs');
+ let s={x:0,v:0};
+ for(let i=0;i<600;i++){s=groomMotion(s,.1,i<300?1:-1);assert.ok(Math.abs(s.x)<=1&&Math.abs(s.v)<=8);}
+ for(let i=0;i<27;i++){
+  assert.deepEqual(groomPoint(i,0,0,-1),groomPoint(i,0,0,1));
+  for(let j=0;j<=18;j++)for(let k=0;k<=4;k++)assert.ok(groomPoint(i,k/2-1,j/18,s.x).every(Number.isFinite));
+ }
+ assert.notDeepEqual(groomPoint(0,0,.8,0),groomPoint(18,0,.8,0));
+});

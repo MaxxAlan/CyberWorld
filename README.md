@@ -287,3 +287,12 @@ tension and blink channels drive weights; optional `run.viseme.open/round`
 accept normalized external viseme values. No audio-to-phoneme or dialogue
 synchronization system is implemented yet. This is a procedural expression
 prototype, not an anatomical muscle solver or a production facial rig.
+
+### Layered hair groom (V0.75)
+
+`hairGroom=1` in the head review enables 27 layered tapered cards (2,565
+vertices, 3,888 triangles), batched in one mesh. Roots remain fixed; a bounded
+120 Hz damped response drives the ends with partial head-local ellipsoid
+clearance. It is a procedural hair-card prototype, not individual strand
+simulation, a full scalp collider or neck/shoulder collision. The integrated
+browser suite checks the card geometry count and live motion telemetry.
