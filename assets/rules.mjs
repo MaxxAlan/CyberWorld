@@ -78,6 +78,20 @@ export function recover(r){
  r.attack=0;r.dodge=0;r.guard=0;
  // Preserve the current modal if its only valid action is a choice.
 }
+// Optional inertial locomotion. Inputs and velocity are normalized to the
+// existing move() speed cap, leaving collision and route gates authoritative.
+export function locomotionVelocity(previous,input,dt,blocked=false){
+ if(blocked)return {x:0,z:0};
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ const limit=Math.max(1,Math.hypot(input.x,input.z)),x=input.x/limit,z=input.z/limit;
+ const active=Math.hypot(x,z)>.001;
+ const reverse=previous.x*x+previous.z*z<0;
+ const rate=!active?18:reverse?24:12;
+ const blend=1-Math.exp(-rate*step);
+ let vx=previous.x+(x-previous.x)*blend,vz=previous.z+(z-previous.z)*blend;
+ if(!active&&Math.hypot(vx,vz)<.015)return {x:0,z:0};
+ return {x:vx,z:vz};
+}
 export function move(r,dx,dz,dt){
  if(r.complete||r.choice)return;
  const speed=6*dt/Math.max(1,Math.hypot(dx,dz)),limit=r.open?153:route[r.step].limit;

@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity} from './rules.mjs';
 import {createSound,createEffects} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
@@ -27,7 +27,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const cutProps=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest|Chest rivet)/.test(o.name)).map(o=>({o,bounds:new THREE.Box3().setFromObject(o).expandByScalar(.19)}));
  const shadowDisc=new THREE.Mesh(new THREE.CircleGeometry(.34,28),new THREE.MeshBasicMaterial({color:0x101710,transparent:true,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
  shadowDisc.rotation.x=-Math.PI/2; scene.add(avatar.root,shadowDisc);
- const qa=new URLSearchParams(location.search).has('qa');let orient=0,snap=true;
+ const params=new URLSearchParams(location.search),qa=params.has('qa'),motionReview=params.get('motionReview')==='1';let orient=0,snap=true,velocity={x:0,z:0};
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
@@ -101,7 +101,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run))sound.sfx(run.open&&!wasOpen?'gate':'interact');}
  function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;action(run,kind);if(kind==='dodge'&&run.dodge>dodge)sound.sfx('dodge');if(kind==='attack'&&run.attack>attack)sound.sfx('strike');}
  function recoverHere(){recover(run);view=orient=0;snap=true;clear();update();go();}
- const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;};
+ const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};};
  function start(){
   if(started)return;started=true;hud.hidden=false;
   window.addEventListener('keydown',sound.unlock,{passive:true});stage.addEventListener('pointerdown',sound.unlock,{passive:true});
@@ -131,9 +131,20 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()]));
   const dx=Number(directions.has('right'))-Number(directions.has('left')),dz=Number(directions.has('up'))-Number(directions.has('down'));
   const input=cameraVector(dx,dz,view),oldX=run.x,oldZ=run.z;
-  move(run,input.x,input.z,dt);tick(run,dt);update();
-  const moving=Math.hypot(run.x-oldX,run.z-oldZ)>.001;
-  const desired=moving?headingFor(input.x,input.z):orient;
+  if(snap)velocity={x:0,z:0};
+  const blocked=Boolean(run.choice||run.complete||run.hp<=0);
+  velocity=motionReview?locomotionVelocity(velocity,input,dt,blocked):input;
+  move(run,velocity.x,velocity.z,dt);tick(run,dt);update();
+  const traveledX=run.x-oldX,traveledZ=run.z-oldZ,dist=Math.hypot(traveledX,traveledZ);
+  if(motionReview&&dt>0){
+   // Eliminate accumulated velocity on a blocked axis; do not coast through gates.
+   if(Math.abs(traveledX)<.0001)velocity.x=0;
+   if(Math.abs(traveledZ)<.0001)velocity.z=0;
+   if(run.choice||run.complete)velocity={x:0,z:0};
+  }
+  const moving=dist>.001;
+  const speed=dt>0?Math.min(6,dist/dt):0;
+  const desired=moving?headingFor(motionReview?traveledX:input.x,motionReview?traveledZ:input.z):orient;
   orient+=Math.atan2(Math.sin(desired-orient),Math.cos(desired-orient))*Math.min(1,dt*15);
   const p=route[run.step],phase=run.fight?.phase;
   floor.visible=!run.open&&!run.fight&&!run.choice;
@@ -144,7 +155,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   const terrainHeight=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
   const ground=terrainHeight(run.x,run.z);
   avatar.root.position.set(run.x,ground,run.z);avatar.root.rotation.y=orient;
-  avatar.step(time/1000,dt,moving,run,terrainHeight);
+  avatar.step(time/1000,dt,moving,run,terrainHeight,motionReview?speed:null);
   walkDistance+=Math.hypot(run.x-oldX,run.z-oldZ);
   if(walkDistance>.96){if(moving)sound.sfx('foot');walkDistance=0;}
   const boss=run.fight?.hp;
@@ -175,7 +186,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);

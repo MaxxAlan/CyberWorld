@@ -314,3 +314,26 @@ test('guard hand targets blend toward mirrored chest-relative positions',async()
  assert.equal(guardWeight(w,.016,{dodge:.1}),0);
  assert.ok(guardWeight(w,.016,{})<w);
 });
+
+test('inertial locomotion accelerates, brakes, reverses and respects the speed cap',()=>{
+ let v={x:0,z:0};const input={x:1,z:1};
+ v=rules.locomotionVelocity(v,input,.016);assert.ok(Math.hypot(v.x,v.z)<1&&v.x>0);
+ for(let i=0;i<120;i++)v=rules.locomotionVelocity(v,input,.016);
+ assert.ok(Math.hypot(v.x,v.z)>.999&&Math.hypot(v.x,v.z)<=1.000001);
+ for(let i=0;i<120;i++)v=rules.locomotionVelocity(v,{x:-1,z:0},.016);
+ assert.ok(v.x<-.999);
+ for(let i=0;i<120;i++)v=rules.locomotionVelocity(v,{x:0,z:0},.016);
+ assert.deepEqual(v,{x:0,z:0});
+ assert.deepEqual(rules.locomotionVelocity({x:1,z:0},input,.016,true),{x:0,z:0});
+});
+test('inertial movement remains subject to mission gates',()=>{
+ const r=makeRun();let v={x:0,z:0};
+ for(let i=0;i<300;i++){v=rules.locomotionVelocity(v,{x:0,z:1},.016);move(r,v.x,v.z,.016);}
+ assert.ok(r.z<=route[0].limit);assert.equal(r.step,0);
+});
+test('run playback adapts to actual movement speed',async()=>{
+ const {locomotionRate}=await import('../assets/avatar.mjs');
+ assert.equal(locomotionRate(0),.35);assert.equal(locomotionRate(6),1.35);
+ assert.ok(locomotionRate(3)<locomotionRate(6));
+ assert.equal(locomotionRate(99),1.35);assert.equal(locomotionRate(NaN),.35);
+});

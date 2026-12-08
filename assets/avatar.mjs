@@ -510,6 +510,10 @@ export function createWarriorReflection(T,renderer){
  try{return pmrem.fromScene(stage,.06,.1,20);}
  finally{pmrem.dispose();geometry.dispose();for(const mat of mats)mat.dispose();}
 }
+// Speed-based playback of existing Run clip; no new clip or motion database.
+export function locomotionRate(speed){
+ return Math.max(.35,Math.min(1.35,.35+Math.max(0,Number.isFinite(speed)?speed:0)/6));
+}
 // One-shot animation durations match rules.mjs, not the original FBX FPS.
 export function avatarMotion(run,moving){
  if(run.dodge>.0)return {name:'Roll',duration:.55};
@@ -611,7 +615,7 @@ export async function loadAvatar(T,GLTFLoader){
  a.setUsage(T.DynamicDrawUsage);b.setUsage(T.DynamicDrawUsage);
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
  let current=null,drive=0,lastAttack=0,lastDodge=0;
- function anim(motion,dt,restart){
+ function anim(motion,dt,restart,speed){
   const {name,duration}=motion,next=actions.get(name)??actions.get('Idle');
   if(!next)return;
   if(next!==current||restart){
@@ -622,13 +626,14 @@ export async function loadAvatar(T,GLTFLoader){
    if(duration)next.setDuration(duration);else next.setEffectiveTimeScale(name==='Run'?1.35:1);
    next.fadeIn(duration?.045:.12).play();current=next;
   }
+  if(name==='Run'&&speed!==null)next.setEffectiveTimeScale(locomotionRate(speed));
   mixer.update(dt);
  }
- function step(time,dt,moving,run,terrain){
+ function step(time,dt,moving,run,terrain,speed=null){
   handIK?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
-  anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
+  anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;
   footIK?.update(terrain,moving,run,dt);handIK?.update(run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
