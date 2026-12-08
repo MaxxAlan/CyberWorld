@@ -543,3 +543,17 @@ buffer bytes (204,816 bytes at 200 characters). This is an isolated
 physics benchmark, not 200 rendered NPCs or inter-character collisions.
 Software WebGPU timings are not hardware GPU performance; no production
 runtime promotion or FPS claim is made. Results are recorded in WebGPU QA.
+
+### Runtime NPC crowd blockout (V0.97)
+
+`crowdReview=1` creates 200 deterministic entry NPC identities and 3,200
+instanced low-poly body parts in one mesh. Animated local part centres
+feed the same independent-avatar physics kernel and the visible transforms.
+CPU reference runs at 5 Hz; optional `gpuCrowd=1` uses a resident shared
+GPU session and applies parity-verified results only within the current
+batch generation. Visual displacement is limited to 9 mm. Mission stop
+releases the mesh and GPU buffers. Browser QA checks actor/proxy counts
+and bounded application. NPCs are decorative review blockouts, not
+production rigged characters, navigable AI, dialogue or KG entities.
+Placement has not been visually cleared against all scenery; there are no
+inter-NPC or environment contacts. No FPS or hardware speedup is claimed.

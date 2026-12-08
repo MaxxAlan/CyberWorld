@@ -4,8 +4,52 @@ import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
 import {createDestruction,materialProfile,contactMaterial} from './destruction.mjs';
 import {missionTerrainHeight,missionBaseTerrainHeight} from './physics-worker-client.mjs';
-import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU,probeDestructionGPU,gameplayGPUStats,getGameplayGPUManager} from './physics-webgpu.mjs';
+import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU,probeDestructionGPU,gameplayGPUStats,getGameplayGPUManager,makeCrowdActors,crowdActorPose,packCrowdActors,armorCrowdReference,createCrowdPhysicsSession,compareGPUResult} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
+// Low-poly runtime crowd review, not final character art or gameplay AI.
+function createMissionCrowd(T,scene,count,gpuEnabled){
+ const actors=makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
+ const mesh=new T.InstancedMesh(geometry,material,count*16),obj=new T.Object3D(),color=new T.Color();
+ mesh.name='Entry crowd | instanced NPC blockout';mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh);
+ for(let c=0;c<count;c++)for(let i=0;i<16;i++){
+  const actor=actors[c];color.setHex(i===2||i===3?0xb98c70:i===12||i===15?0x34332c:actor.role==='guard'?0x3e6256:0x70614b);
+  mesh.setColorAt(c*16+i,color);
+ }
+ let time=0,elapsed=.2,previous=null,correction=new Float32Array(count*64),session=null,pending=false,disposed=false,generation=0;
+ const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,backend:gpuEnabled?'opening':'cpu'};
+ if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
+ function step(dt){
+  if(disposed)return;
+  time+=dt;elapsed+=dt;
+  if(elapsed>=.2){
+   const f=packCrowdActors(actors,time,previous,elapsed);previous=f.spheres;elapsed=0;const ticket=++generation;
+   const expected=armorCrowdReference(f);correction=expected;stats.batches++;stats.cpuBatches++;
+   stats.contacts=0;for(let i=3;i<expected.length;i+=4)stats.contacts+=expected[i];
+   if(session&&!pending){
+    pending=true;session.step(f).then(result=>{
+     if(disposed)return;
+     const parity=compareGPUResult(result,expected,2e-4);
+     if(!parity.pass)throw Error('crowd parity mismatch');
+     stats.gpuVerified++;
+     if(ticket===generation){correction=result;stats.backend='gpu-verified';}else stats.gpuStale++;
+    }).catch(()=>{if(!disposed){stats.gpuFailed++;stats.backend='cpu';session?.dispose();session=null;}}).finally(()=>{pending=false;});
+   }
+  }
+  stats.maxOffset=0;
+  for(let c=0;c<count;c++){
+   const actor=actors[c],x=actor.x+.12*Math.sin(time*.5+actor.phase),z=actor.z+.18*Math.cos(time*.4+actor.phase),ground=missionTerrainHeight(x,z),yaw=actor.x>0?-Math.PI/2:Math.PI/2,cos=Math.cos(yaw),sin=Math.sin(yaw);
+   const pose=crowdActorPose(actor,time);
+   for(let i=0;i<16;i++){
+    const p=pose[i],k=(c*16+i)*4,delta=Array.from(correction.subarray(k,k+3),v=>v*.006),length=Math.hypot(...delta),scale=length>.009?.009/length:1;
+    const px=p.center[0]+delta[0]*scale,py=p.center[1]+delta[1]*scale,pz=p.center[2]+delta[2]*scale;
+    stats.maxOffset=Math.max(stats.maxOffset,Math.min(.009,length));
+    obj.position.set(x+px*cos+pz*sin,ground+py,z-px*sin+pz*cos);obj.rotation.y=yaw;obj.scale.set(...p.scale);obj.updateMatrix();mesh.setMatrixAt(c*16+i,obj.matrix);
+   }
+  }
+  mesh.instanceMatrix.needsUpdate=true;stats.frames++;
+ }
+ return {step,stats:()=>({...stats}),dispose(){disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+}
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
  const UI={
@@ -44,6 +88,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const strikeCue=()=>combatFX&&comboReview&&combo.index>1?'strike'+combo.index:'strike';
   const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
  const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
+ const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1'):null;
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
@@ -193,6 +238,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   }
   physicsBudget?.setBoost('fluid',Math.hypot(run.x-9.6,run.z-111)<8?1:-2);
   worldArt?.stepWater(dt,run.x,run.z,dist,adaptivePhysics?averageFrameMs:null);
+  crowd?.step(dt);
   const moving=dist>.001;
   const speed=dt>0?Math.min(6,dist/dt):0;
   const desired=moving?headingFor(motionReview?traveledX:input.x,motionReview?traveledZ:input.z):orient;
@@ -261,10 +307,10 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={recoveries:qaRecoveries,ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,materialReview:avatar.materialReviewStats,headMesh:avatar.headMeshStats,jointCorrection:avatar.jointCorrection?.stats??null,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={crowd:crowd?.stats()??null,recoveries:qaRecoveries,ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,materialReview:avatar.materialReviewStats,headMesh:avatar.headMeshStats,jointCorrection:avatar.jointCorrection?.stats??null,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
  }
- return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();worldArt?.disposeWater?.();}};
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();}};
 }

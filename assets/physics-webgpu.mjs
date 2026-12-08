@@ -3618,3 +3618,60 @@ export async function probeArmorCrowdGPU({gpu=globalThis.navigator?.gpu,characte
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{lease?.release();}
 }
+
+// Sixteen animated visual parts per NPC. The exact same local centres
+// feed the instance transforms and the independent armor proxy batch.
+const CROWD_PARTS=[
+ [0,1.37,0,.20,.25,.12,5],[0,1.10,0,.17,.16,.11,5],[0,1.68,0,.105,.13,.10,5],[0,1.56,0,.06,.07,.06,5],
+ [-.23,1.43,0,.09,.10,.09,1],[-.29,1.24,0,.07,.15,.07,1],[-.31,1.04,0,.065,.12,.065,1],
+ [.23,1.43,0,.09,.10,.09,2],[.29,1.24,0,.07,.15,.07,2],[.31,1.04,0,.065,.12,.065,2],
+ [-.10,.80,0,.09,.21,.085,3],[-.10,.40,0,.07,.19,.07,3],[-.10,.10,.045,.085,.09,.13,3],
+ [.10,.80,0,.09,.21,.085,4],[.10,.40,0,.07,.19,.07,4],[.10,.10,.045,.085,.09,.13,4]
+];
+export function makeCrowdActors(count=200){
+ if(!Number.isInteger(count)||count<1||count>200)throw Error('invalid NPC count');
+ return Array.from({length:count},(_,i)=>({id:'entry-npc-'+String(i+1).padStart(3,'0'),x:(i%2?1:-1)*(5.8+Math.floor(i/2)%4*1.45),z:23+Math.floor(i/8)*4.5,phase:i*1.618,role:i%5===0?'guard':'resident'}));
+}
+export function crowdActorPose(actor,time){
+ const phase=actor.phase+time*2,walk=actor.role==='guard'?.08:.025;
+ return CROWD_PARTS.map(([x,y,z,sx,sy,sz,group],i)=>{
+  const swing=group===1||group===4?1:group===2||group===3?-1:0;
+  return {center:[x,y+Math.sin(phase)*.012,z+swing*walk*Math.sin(phase)],scale:[sx,sy,sz],radius:Math.min(.13,Math.max(sx,sz)),group,part:i};
+ });
+}
+export function packCrowdActors(actors,time,previous=null,dt=.2){
+ const spheres=new Float32Array(actors.length*64),motion=new Float32Array(spheres.length);
+ const h=Math.max(1/120,Math.min(.25,dt));
+ actors.forEach((actor,c)=>crowdActorPose(actor,time).forEach((p,i)=>{
+  const k=(c*16+i)*4;spheres.set([...p.center,p.radius],k);
+  motion.set([...p.center.map((v,j)=>previous?(v-previous[k+j])/h:0),p.group],k);
+ }));
+ return {characters:actors.length,spheres,motion,dt:Math.fround(h)};
+}
+export async function createCrowdPhysicsSession(characters,{gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu)}={}){
+ if(!gpuCapability(gpu).available)return null;
+ makeCrowdActors(characters);
+ let lease=null,disposed=false,busy=false;const buffers=[];
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();};
+ try{
+  lease=await manager.acquire();if(!lease)return null;
+  const device=lease.device,U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode,bytes=characters*256,groups=Math.ceil(characters*16/64);
+  if(bytes>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('crowd GPU limits exceeded');
+  const module=device.createShaderModule({code:ARMOR_CROWD_WGSL}),pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const s=alloc(bytes,U.STORAGE|U.COPY_DST),m=alloc(bytes,U.STORAGE|U.COPY_DST),settings=alloc(16,U.UNIFORM|U.COPY_DST),out=alloc(bytes,U.STORAGE|U.COPY_SRC),read=alloc(bytes,U.MAP_READ|U.COPY_DST);
+  const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[s,m,settings,out].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  async function execute(f){
+   if(disposed||lease.isLost()||busy||f.characters!==characters||f.spheres.byteLength!==bytes||f.motion.byteLength!==bytes)throw Error('crowd session unavailable');
+   busy=true;
+   try{
+    device.queue.writeBuffer(s,0,f.spheres);device.queue.writeBuffer(m,0,f.motion);device.queue.writeBuffer(settings,0,new Float32Array([f.dt,0,0,0]));
+    const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
+    encoder.copyBufferToBuffer(out,0,read,0,bytes);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let result;try{result=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    if(disposed||lease.isLost()||!result.every(Number.isFinite))throw Error('crowd GPU invalid');return result;
+   }finally{busy=false;}
+  }
+  return {step:f=>lease.run('armor',groups,()=>execute(f)),dispose};
+ }catch(e){dispose();throw e;}
+}

@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1&crowdReview=1&gpuCrowd=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -338,6 +338,8 @@ def main():
                                 page.wait_for_function("window.__cwQA.attackStarts > 0", timeout=30000)
                                 page.wait_for_function("window.__cwQA.attack === 0", timeout=30000)
                                 first = state()
+                                crowd = first["crowd"]
+                                check("runtime_crowd_pose_batch", crowd is not None and crowd["actors"] == 200 and crowd["proxies"] == 3200 and crowd["frames"] > 1 and crowd["batches"] > 0 and crowd["cpuBatches"] == crowd["batches"] and crowd["maxOffset"] <= .009001 and crowd["gpuVerified"] <= crowd["batches"])
                                 sampling = first["strikeSampling"]
                                 check("integrated_strike_sampling", sampling["frames"] > 0 and sampling["frames"] <= sampling["samples"] <= 6 * sampling["frames"] and 1 <= sampling["maxPerFrame"] <= 6)
                                 check("facial_rig_animated", first["headMesh"]["rigFrames"] > 0 and 0 < first["headMesh"]["maxJawOpen"] <= 1)

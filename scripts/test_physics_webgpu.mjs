@@ -807,3 +807,15 @@ test('armor crowd reference scales independently through 200 characters',async()
  }
  assert.throws(()=>makeArmorCrowdFixture(201));assert.equal((await probeArmorCrowdGPU({gpu:null})).status,'unavailable');
 });
+
+
+test('entry crowd has 200 stable NPC identities and real pose-driven collider snapshots',async()=>{
+ const {makeCrowdActors,crowdActorPose,packCrowdActors,armorCrowdReference,createCrowdPhysicsSession}=await import('../assets/physics-webgpu.mjs');
+ const actors=makeCrowdActors();assert.equal(new Set(actors.map(a=>a.id)).size,200);
+ assert.ok(actors.every(a=>Math.abs(a.x)>5&&a.z>=23));
+ const first=packCrowdActors(actors,0),second=packCrowdActors(actors,.2,first.spheres,.2);
+ assert.equal(second.spheres.length,12800);assert.deepEqual(Array.from(first.spheres.slice(0,3)),crowdActorPose(actors[0],0)[0].center.map(Math.fround));
+ assert.ok(second.motion.some((v,i)=>i%4!==3&&v!==0));
+ assert.ok(armorCrowdReference(second).every(Number.isFinite));
+ assert.equal(await createCrowdPhysicsSession(200,{gpu:null}),null);
+});
