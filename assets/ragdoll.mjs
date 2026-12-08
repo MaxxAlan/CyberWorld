@@ -14,7 +14,29 @@ export function ragdollBlend(age){
  if(!Number.isFinite(age)||age<0||age>=3)return 0;
  return Math.min(1,age/.12,(3-age)/.65);
 }
-export function createRagdoll(positions,impulse=[0,0,0]){
+// Non-adjacent joint spheres are approximate collision proxies, not
+// a full capsule or triangle-mesh collision system.
+export function separateSpheres(a,b,minimum){
+ const d=dist(a,b);if(d>=minimum)return 0;
+ const dir=d>1e-8?b.map((x,k)=>(x-a[k])/d):[1,0,0],depth=minimum-d;
+ for(let k=0;k<3;k++){a[k]-=dir[k]*depth*.5;b[k]+=dir[k]*depth*.5;}
+ return depth;
+}
+// Sphere versus expanded static AABB. The expanded box is conservative
+// near corners. Return the axis and depth of the minimum exit.
+export function resolveProxyBox(p,r,box){
+ const lo=box.min.map(x=>x-r),hi=box.max.map(x=>x+r);
+ if(p.some((x,i)=>x<=lo[i]||x>=hi[i]))return null;
+ let axis=0,depth=Infinity,sign=0;
+ for(let k=0;k<3;k++){
+  const a=p[k]-lo[k],b=hi[k]-p[k];
+  if(a<depth){axis=k;depth=a;sign=-1;}
+  if(b<depth){axis=k;depth=b;sign=1;}
+ }
+ p[axis]=sign<0?lo[axis]:hi[axis];
+ return {axis,depth,sign};
+}
+export function createRagdoll(positions,impulse=[0,0,0],options={}){
  if(!Array.isArray(positions)||positions.length!==16||!positions.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)))return null;
  const points=positions.map(p=>[...p]),h=1/120;
  const v=impulse.map(x=>Math.max(-5,Math.min(5,Number.isFinite(x)?x:0)));
@@ -22,14 +44,25 @@ export function createRagdoll(positions,impulse=[0,0,0]){
  const constraints=[...links,...braces].map(([i,j])=>[i,j,dist(points[i],points[j])]).filter(e=>e[2]>.001);
  if(constraints.length<links.length)return null;
  const hinges=[[4,5,6,25],[7,8,9,25],[10,11,12,20],[13,14,15,20]].map(([i,j,k,angle])=>[i,k,jointSpan(dist(points[i],points[j]),dist(points[j],points[k]),angle)]);
- let accumulator=0,steps=0,groundContacts=0;
+ const pairs=[];
+ if(options.selfCollision){
+  // Skip neighbors and two-hop joints that naturally share anatomy.
+  const graph=Array.from({length:16},()=>new Set());
+  for(const [i,j] of [...links,...braces]){graph[i].add(j);graph[j].add(i);}
+  for(let i=0;i<16;i++)for(let j=i+1;j<16;j++){
+   if(graph[i].has(j)||[...graph[i]].some(k=>graph[k].has(j)))continue;
+   pairs.push([i,j,Math.min(radius[i]+radius[j],dist(points[i],points[j]))]);
+  }
+ }
+ const boxes=Array.isArray(options.boxes)?options.boxes:[],activeBoxes=boxes.filter(b=>b.min?.length===3&&b.max?.length===3&&b.min.every(Number.isFinite)&&b.max.every(Number.isFinite)&&b.min.every((x,i)=>x<=b.max[i]));
+ let accumulator=0,steps=0,groundContacts=0,selfContacts=0,propContacts=0;
  function substep(terrain){
   steps++;groundContacts=0;
   for(let i=0;i<points.length;i++){
    const p=points[i],old=prior[i];
    for(let k=0;k<3;k++){const x=p[k];p[k]+=(p[k]-old[k])*.985+(k===1?-9.81*h*h:0);old[k]=x;}
   }
-  const touching=new Set();
+  const touching=new Set(),selfTouching=new Set(),propTouching=new Map();
   for(let pass=0;pass<10;pass++){
    for(const [i,j,len] of constraints){
     const a=points[i],b=points[j],d=dist(a,b);if(d<1e-8)continue;
@@ -43,7 +76,12 @@ export function createRagdoll(positions,impulse=[0,0,0]){
     const correction=(min-d)*.5;
     for(let k=0;k<3;k++){a[k]-=dir[k]*correction;b[k]+=dir[k]*correction;}
    }
+   for(const [i,j,min] of pairs)if(separateSpheres(points[i],points[j],min)>1e-6)selfTouching.add(i*16+j);
    for(let i=0;i<points.length;i++){
+    for(let j=0;j<activeBoxes.length;j++){
+     const hit=resolveProxyBox(points[i],radius[i],activeBoxes[j]);
+     if(hit)propTouching.set(i*activeBoxes.length+j,{i,axis:hit.axis,sign:hit.sign});
+    }
     const p=points[i],floor=terrain(p[0],p[2])+radius[i];
     if(Number.isFinite(floor)&&p[1]<floor){p[1]=floor;touching.add(i);}
    }
@@ -51,17 +89,18 @@ export function createRagdoll(positions,impulse=[0,0,0]){
   for(const i of touching){
    const p=points[i],old=prior[i];old[1]=p[1];old[0]+=(p[0]-old[0])*.42;old[2]+=(p[2]-old[2])*.42;
   }
-  groundContacts=touching.size;
+  for(const {i,axis,sign} of propTouching.values()){const p=points[i],old=prior[i];if((p[axis]-old[axis])*sign<0)old[axis]=p[axis];}
+  groundContacts=touching.size;selfContacts=selfTouching.size;propContacts=propTouching.size;
  }
  function advance(dt,terrain=()=>0){
   accumulator+=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
   let n=0;while(accumulator+1e-10>=h&&n<6){substep(terrain);accumulator=Math.max(0,accumulator-h);n++;}
   return n;
  }
- function stats(){return {joints:points.length,constraints:constraints.length,angleLimits:hinges.length,maxSpanViolation:Math.max(0,...hinges.map(([i,j,min])=>min-dist(points[i],points[j]))),steps,groundContacts,maxLengthError:Math.max(...constraints.map(([i,j,len])=>Math.abs(dist(points[i],points[j])-len)))};}
+ function stats(){return {joints:points.length,constraints:constraints.length,angleLimits:hinges.length,maxSpanViolation:Math.max(0,...hinges.map(([i,j,min])=>min-dist(points[i],points[j]))),steps,groundContacts,selfPairs:pairs.length,selfContacts,propContacts,maxSelfOverlap:Math.max(0,...pairs.map(([i,j,min])=>min-dist(points[i],points[j]))),maxLengthError:Math.max(...constraints.map(([i,j,len])=>Math.abs(dist(points[i],points[j])-len)))};}
  return {points,advance,stats};
 }
-export function createRagdollReview(T,scene){
+export function createRagdollReview(T,scene,options={}){
  let sim=null,age=0;
  const lineGeo=new T.BufferGeometry(),pointGeo=new T.BufferGeometry();
  const linePos=new T.BufferAttribute(new Float32Array(links.length*6),3).setUsage(T.DynamicDrawUsage);
@@ -73,7 +112,7 @@ export function createRagdollReview(T,scene){
  line.frustumCulled=joints.frustumCulled=false;scene.add(line,joints);
  function reset(){sim=null;age=0;line.visible=joints.visible=false;}
  reset();
- function spawn(pose,impulse){reset();sim=createRagdoll(pose,impulse);return Boolean(sim);}
+ function spawn(pose,impulse){reset();sim=createRagdoll(pose,impulse,options);return Boolean(sim);}
  function step(dt,terrain){
   if(!sim)return;
   age+=Math.max(0,Math.min(.1,dt));if(age>=3){reset();return;}

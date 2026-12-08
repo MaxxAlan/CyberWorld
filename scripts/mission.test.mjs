@@ -492,3 +492,29 @@ test('ragdoll angle constraints resist excessive folding during ground impact',a
  assert.ok(r.stats().maxLengthError<.07);
  assert.ok(r.points.every(p=>p.every(Number.isFinite)));
 });
+
+test('ragdoll proxy contacts separate overlapping spheres including coincident centers',async()=>{
+ const {separateSpheres}=await import('../assets/ragdoll.mjs');
+ const a=[0,0,0],b=[0,0,0];
+ assert.equal(separateSpheres(a,b,.2),.2);
+ assert.ok(Math.abs(Math.hypot(...a.map((x,i)=>x-b[i]))-.2)<1e-9);
+ assert.equal(separateSpheres(a,b,.1),0);
+});
+test('ragdoll proxy box pushes out by minimum axis and ignores outside points',async()=>{
+ const {resolveProxyBox}=await import('../assets/ragdoll.mjs');
+ const box={min:[0,0,0],max:[1,1,1]},p=[.95,.5,.5];
+ const hit=resolveProxyBox(p,.05,box);
+ assert.equal(hit.axis,0);assert.equal(hit.sign,1);assert.equal(p[0],1.05);
+ assert.equal(resolveProxyBox([2,.5,.5],.05,box),null);
+});
+test('ragdoll optional collisions keep simulated pose finite on terrain and props',async()=>{
+ const {createRagdoll}=await import('../assets/ragdoll.mjs');
+ const box={min:[-.8,0,-.9],max:[.8,.25,-.25]};
+ const r=createRagdoll(ragPose,[0,.5,-2.2],{selfCollision:true,boxes:[box]});
+ let contacts=0;
+ for(let i=0;i<180;i++){r.advance(1/60,()=>0);contacts+=r.stats().propContacts;}
+ assert.ok(r.stats().selfPairs>0);assert.ok(contacts>0);
+ assert.ok(r.stats().maxSelfOverlap<.04);
+ assert.ok(r.stats().maxLengthError<.07);
+ assert.ok(r.points.every(p=>p.every(Number.isFinite)&&p[1]>=.0449));
+});
