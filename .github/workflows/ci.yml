@@ -25,10 +25,10 @@ jobs:
         run: |
           test -f _site/index.html
           test -f _site/.nojekyll
-          test "$(find _site -type f | wc -l)" -eq 21
+          test "$(find _site -type f | wc -l)" -eq 23
           test -f _site/play.html
           test -f _site/assets/hero.webp
-          node --test scripts/mission.test.mjs
+          node --test scripts/mission.test.mjs scripts/test_physics_worker.mjs
           node scripts/physics_benchmark.mjs
           python scripts/validate_wardrobe.py
           python scripts/validate_character_rig.py

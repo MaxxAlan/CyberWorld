@@ -1,3 +1,4 @@
+import {createPhysicsWorkerBridge,browserPhysicsWorker,missionTerrainHeight} from './physics-worker-client.mjs';
 // Deterministic surface fracture: assign complete triangles to spatial bins.
  // This preserves the original outer surface but does not create interior cut faces.
 export function partitionTriangles(vertices,indices,bins=2){
@@ -353,8 +354,10 @@ export function voronoiConvex(vertices,indices,sites){
  if(Math.abs(total-original.volume)>Math.max(1e-8,original.volume*1e-6))return null;
  return {cells,audits,originalVolume:original.volume};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false,voronoi=false){
- const fragments=[];let emitted=0,triangles=0,closedSplits=0,voronoiSplits=0,voronoiFallbacks=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false,voronoi=false,workerPhysics=false){
+ const fragments=[];let nextId=0,queuedDt=0,droppedDt=0;
+ const bridge=workerPhysics?createPhysicsWorkerBridge(browserPhysicsWorker,job=>({id:job.id,bodies:job.bodies,stats:advanceFragments(job.bodies,job.dt,missionTerrainHeight,job.options)})):null;
+ let emitted=0,triangles=0,closedSplits=0,voronoiSplits=0,voronoiFallbacks=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
  function spawn(o,profile){
@@ -397,7 +400,7 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    // Radius is measured about the fragment pivot, not geometry.boundingSphere.center.
    let radius=.02;for(let i=0;i<pos.length;i+=3)radius=Math.max(radius,Math.hypot(pos[i],pos[i+1],pos[i+2]));
    const density=profile.density??1,invMass=1/Math.max(.001,density*radius**3);
-   const body={p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag,sleepState:fragmentSleepState(),...(angular?{angular:fragmentAngularState([dir.x*2+1,0,.8])}:{})};
+   const body={id:++nextId,p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag,sleepState:fragmentSleepState(),...(angular?{angular:fragmentAngularState([dir.x*2+1,0,.8])}:{})};
    fragments.push({mesh,v,body,age:0,profile,spin:dir.x*2+1});emitted++;triangles+=part.triangles.length;
   }
   return parts.length;
@@ -408,7 +411,25 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    for(let i=fragments.length-1;i>=0;i--){const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life)remove(i);}
    // Shrinking render meshes use matching shrinking proxies.
    const bodies=fragments.map(f=>({...f.body,radius:f.body.radius*Math.min(1,(f.profile.life-f.age)*3)}));
-   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer,sleep,angular,ccd});
+   const options={optimized,observer,sleep,angular,ccd};
+   if(bridge){
+    const reply=bridge.poll();
+    if(reply){
+     const live=new Map(fragments.map(f=>[f.body.id,f.body]));
+     for(const b of reply.bodies){const dest=live.get(b.id);if(!dest)continue;dest.p=b.p;dest.v=b.v;dest.sleepState=b.sleepState;if(angular)dest.angular=b.angular;}
+     lastCollision=reply.stats;
+     // Rebuild snapshots after applying the completed worker frame.
+     for(let i=0;i<bodies.length;i++){const b=bodies[i],liveBody=fragments[i].body;b.p=liveBody.p;b.v=liveBody.v;b.sleepState=liveBody.sleepState;if(angular)b.angular=liveBody.angular;}
+    }
+    if(!bodies.length){bridge.reset();queuedDt=0;}
+    else{
+     droppedDt+=Math.max(0,queuedDt+dt-.05);queuedDt=Math.min(.05,queuedDt+dt);
+     if(!bridge.busy()&&queuedDt>0){
+      if(!bridge.submit(bodies,queuedDt,options))lastCollision=advanceFragments(bodies,queuedDt,terrain,options);
+      queuedDt=0;
+     }
+    }
+   }else lastCollision=advanceFragments(bodies,dt,terrain,options);
    for(const f of fragments){f.mesh.position.fromArray(f.body.p);if(angular)f.mesh.quaternion.fromArray(f.body.angular.q);else if(!sleep||!f.body.sleepState.sleeping){f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;}f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
    return;
   }
@@ -421,6 +442,6 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));
   }
  }
- function reset(){while(fragments.length)remove(fragments.length-1);lastCollision={pairs:0,contacts:0,ground:0};}
- return {spawn,step,reset,dispose:reset,stats:()=>({active:fragments.length,capacity,emitted,triangles,closedSplits,voronoiSplits,voronoiFallbacks,fallbacks,collision:collision?lastCollision:null})};
+ function reset(){bridge?.reset();queuedDt=0;droppedDt=0;while(fragments.length)remove(fragments.length-1);lastCollision={pairs:0,contacts:0,ground:0};}
+ return {spawn,step,reset,dispose(){reset();bridge?.dispose();},stats:()=>({worker:bridge?{...bridge.stats(),queuedDt,droppedDt}:null,active:fragments.length,capacity,emitted,triangles,closedSplits,voronoiSplits,voronoiFallbacks,fallbacks,collision:collision?lastCollision:null})};
 }
