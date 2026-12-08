@@ -1,3 +1,4 @@
+import {createDisasterEngine,withDisasterResponse} from './world-disaster.mjs';
 import {createLogisticsEngine,settleLogistics} from './world-logistics.mjs';
 import {parseTradeRoutes,settleTradeNetwork} from './world-trade-network.mjs';
 import {createDiplomacyEngine,settleDiplomacy} from './world-diplomacy.mjs';
@@ -62,15 +63,18 @@ try{
   const civicSimulation=governance?withGovernance(constructionSimulation,createGovernanceEngine(pool)):constructionSimulation;
   const justice=process.env.WORLD_NPC_JUSTICE==='1';
   if(justice&&!governance)throw new Error('Justice requires governance');
-  const simulation=justice?withJustice(civicSimulation,createJusticeEngine(pool)):civicSimulation;
+  const justiceSimulation=justice?withJustice(civicSimulation,createJusticeEngine(pool)):civicSimulation;
   const diplomacy=process.env.WORLD_NPC_DIPLOMACY==='1';
   if(diplomacy&&!governance)throw new Error('Diplomacy requires governance');
   const tradeRoutes=process.env.WORLD_TRADE_ROUTES===undefined?null:parseTradeRoutes(process.env.WORLD_TRADE_ROUTES);
   if(tradeRoutes&&!diplomacy)throw new Error('Trade routes require diplomacy');
   const logistics=process.env.WORLD_NPC_LOGISTICS==='1';
   if(logistics&&!diplomacy)throw new Error('Logistics requires diplomacy');
+  const disaster=process.env.WORLD_NPC_DISASTER==='1';
+  if(disaster&&(!environment||!logistics||!governance))throw new Error('Disaster response requires environment, logistics and governance');
+  const simulation=disaster?withDisasterResponse(justiceSimulation,createDisasterEngine(pool)):justiceSimulation;
   const travelMinutes=logistics?Number(process.env.WORLD_LOGISTICS_TRAVEL_MINUTES||60):null;
-  const transport=logistics?createLogisticsEngine(pool):null;
+  const transport=logistics?createLogisticsEngine(pool,{reserveManaged:disaster}):null;
   const regional=diplomacy?createDiplomacyEngine(pool,{travelMinutes}):null;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64,afterTick:regional?async(active,minute)=>{
