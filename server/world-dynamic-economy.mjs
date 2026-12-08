@@ -1,3 +1,4 @@
+import {parsePopulationAddress} from './world-population.mjs';
 const valid=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
 const keys=['coin','food','goods','material'];
 const totals=rows=>Object.fromEntries(keys.map(k=>[k,rows.reduce((n,r)=>n+r[k],0)]));
@@ -18,7 +19,7 @@ export function stepDynamicEconomy(input,hour){
   if(!Array.isArray(input)||input.length>200||!Number.isSafeInteger(hour)||hour<0)throw new RangeError('invalid market batch');
   const seen=new Set();
   const rows=input.map(r=>{
-    if(!/^cw:npc:[0-9]{8}$/.test(r.npc_id||'')||seen.has(r.npc_id)||!valid(r.coin,1000000)||
+    if(!parsePopulationAddress(r.npc_id)||seen.has(r.npc_id)||!valid(r.coin,1000000)||
       !['food','goods','material'].every(k=>valid(r[k],1000))||!valid(r.hunger,100))throw new TypeError('invalid market row');
     seen.add(r.npc_id);return {...r};
   }).sort((a,b)=>a.npc_id.localeCompare(b.npc_id));
