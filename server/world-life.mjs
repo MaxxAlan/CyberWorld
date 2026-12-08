@@ -23,7 +23,7 @@ export function settleLife(input,hour){
   const before=Object.fromEntries(Object.keys(caps).map(k=>[k,total(k)]));
   const deaths=[];
   for(const r of rows){
-    r.age_hours=clamp((r.age_hours||initialAge(r.npc_id))+1,120*YEAR);
+    r.age_hours=clamp((r.born===true?r.age_hours:(r.age_hours||initialAge(r.npc_id)))+1,120*YEAR);
     const roll=hash(Number(r.npc_id.slice(7))^hash(hour%4294967296))%1000;
     if(r.illness===0&&roll<(r.hunger>=60||r.thirst>=60?20:2))r.illness=20;
     else if(r.illness>0)r.illness=clamp(r.illness+(r.action==='rest'&&r.hunger<40&&r.thirst<40?-10:3),100);
