@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU,makeFluidGrid,fluidReference,fluidMetrics,probeFluidGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -626,4 +626,22 @@ test('surface projection preserves rest vertices and caps four mode displacement
  const a=surfaceProjectionReference(rest,[m,m,m,m]);assert.ok(Math.abs(a[1]-.16)<1e-6);assert.deepEqual(Array.from(a.slice(4)),[1,0,0,0]);
  assert.throws(()=>packSurfaceModes(rest,[m,m,m,m,m]));
  assert.equal(await createSurfaceGPUSession(rest,{gpu:null}),null);assert.equal((await probeGameplaySurfaceGPU({gpu:null})).status,'unavailable');
+});
+
+test('flat closed fluid basin stays exactly at rest and rejects unstable timestep',()=>{
+ const f=makeFluidGrid(16,16,0);assert.deepEqual(fluidReference(f,120),f.state);
+ assert.throws(()=>fluidReference({...f,dt:1},1));
+});
+test('fluid waves conserve excess volume and respect impermeable walls',()=>{
+ for(const n of [32,64]){
+  const f=makeFluidGrid(n,n),before=fluidMetrics(f),after=fluidMetrics(f,fluidReference(f,240));
+  assert.ok(after.finite&&after.minDepth>0&&after.boundaryFlux===0&&Math.abs(after.mass-before.mass)<1e-5&&after.energy<before.energy*1.1);
+  assert.ok(after.maxSpeed>0&&after.maxWave<before.maxWave);
+ }
+});
+test('fluid state continuation is identical and waves propagate outward',async()=>{
+ const f=makeFluidGrid(32,32),first=fluidReference(f,13),second=fluidReference({...f,state:first},47),full=fluidReference(f,60);
+ assert.deepEqual(second,full);
+ assert.ok(full.some((v,i)=>i%4===0&&Math.abs(v-f.state[i])>.001));
+ assert.equal((await probeFluidGPU({gpu:null})).status,'unavailable');
 });

@@ -2863,3 +2863,108 @@ export async function probeGameplaySurfaceGPU({gpu=globalThis.navigator?.gpu}={}
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{session?.dispose();}
 }
+
+// Linear shallow-water waves on a closed rectangular basin, with staggered
+// face velocities and conservative flux divergence. Small perturbations only:
+// no wet/dry fronts, breaking waves, turbulence or three-dimensional flow.
+export function makeFluidGrid(cols=64,rows=64,amplitude=.05){
+ if(!Number.isInteger(cols)||!Number.isInteger(rows)||cols<4||rows<4||cols>256||rows>256||!Number.isFinite(amplitude)||amplitude<0||amplitude>.1)throw Error('invalid fluid grid');
+ const dx=.2,depth=.6,gravity=9.81,dt=GPU_DT,damping=.998,state=new Float32Array(cols*rows*4);
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+  const r2=((x-(cols-1)/2)**2+(y-(rows-1)/2)**2)/9;
+  state[(y*cols+x)*4]=amplitude*Math.exp(-r2);
+ }
+ return {cols,rows,dx,depth,gravity,dt,damping,state};
+}
+function validateFluid(f,steps){
+ if(!Number.isInteger(f.cols)||!Number.isInteger(f.rows)||f.cols<4||f.rows<4||f.cols>256||f.rows>256||!(f.state instanceof Float32Array)||f.state.length!==f.cols*f.rows*4||!f.state.every(Number.isFinite)||!Number.isInteger(steps)||steps<1||steps>240||![f.dx,f.depth,f.gravity,f.dt,f.damping].every(Number.isFinite)||f.dx<=0||f.depth<=0||f.gravity<=0||f.dt<=0||f.damping<0||f.damping>1||Math.sqrt(2*f.gravity*f.depth)*f.dt/f.dx>=1)throw Error('invalid fluid state or CFL');
+}
+export function fluidReference(f,steps=120){
+ validateFluid(f,steps);
+ let a=f.state.slice(),b=new Float32Array(a.length);
+ const {cols,rows}=f,pressure=f.gravity*f.dt/f.dx,flux=f.depth*f.dt/f.dx;
+ for(let step=0;step<steps;step++){
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+   const i=(y*cols+x)*4,h=a[i];
+   b[i]=h;b[i+1]=x+1<cols?(a[i+1]-pressure*(a[i+4]-h))*f.damping:0;
+   b[i+2]=y+1<rows?(a[i+2]-pressure*(a[i+cols*4]-h))*f.damping:0;b[i+3]=0;
+  }
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+   const i=(y*cols+x)*4,left=x?b[i-3]:0,down=y?b[i-cols*4+2]:0;
+   a[i]=b[i]-flux*(b[i+1]-left+b[i+2]-down);a[i+1]=b[i+1];a[i+2]=b[i+2];a[i+3]=0;
+  }
+ }
+ return a;
+}
+export function fluidMetrics(f,state=f.state){
+ let mass=0,energy=0,maxWave=0,maxSpeed=0,minDepth=Infinity,boundaryFlux=0;
+ for(let y=0;y<f.rows;y++)for(let x=0;x<f.cols;x++){
+  const i=(y*f.cols+x)*4,h=state[i],u=state[i+1],v=state[i+2];
+  mass+=h*f.dx*f.dx;energy+=(f.gravity*h*h+f.depth*(u*u+v*v))*.5*f.dx*f.dx;
+  maxWave=Math.max(maxWave,Math.abs(h));maxSpeed=Math.max(maxSpeed,Math.hypot(u,v));minDepth=Math.min(minDepth,f.depth+h);
+  if(x===f.cols-1)boundaryFlux=Math.max(boundaryFlux,Math.abs(u));
+  if(y===f.rows-1)boundaryFlux=Math.max(boundaryFlux,Math.abs(v));
+ }
+ return {finite:state.every(Number.isFinite),mass,energy,maxWave,maxSpeed,minDepth,boundaryFlux};
+}
+export const FLUID_WGSL=`
+struct Config { cols:u32,rows:u32,pressure:f32,flux:f32,damping:f32,pad0:f32,pad1:f32,pad2:f32 }
+@group(0) @binding(0) var<storage,read> source:array<vec4<f32>>;
+@group(0) @binding(1) var<storage,read_write> target:array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> cfg:Config;
+@compute @workgroup_size(64)
+fn velocity(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=arrayLength(&source)){return;}
+ let x=i%cfg.cols;let y=i/cfg.cols;let a=source[i];var u=0.0;var v=0.0;
+ if(x+1u<cfg.cols){u=(a.y-cfg.pressure*(source[i+1u].x-a.x))*cfg.damping;}
+ if(y+1u<cfg.rows){v=(a.z-cfg.pressure*(source[i+cfg.cols].x-a.x))*cfg.damping;}
+ target[i]=vec4<f32>(a.x,u,v,0.0);
+}
+@compute @workgroup_size(64)
+fn heightUpdate(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=arrayLength(&source)){return;}
+ let x=i%cfg.cols;let y=i/cfg.cols;let a=source[i];var left=0.0;var down=0.0;
+ if(x>0u){left=source[i-1u].y;}
+ if(y>0u){down=source[i-cfg.cols].z;}
+ target[i]=vec4<f32>(a.x-cfg.flux*(a.y-left+a.z-down),a.y,a.z,0.0);
+}
+`;
+export async function probeFluidGPU({gpu=globalThis.navigator?.gpu,grids=[[32,32],[64,64]],steps=120,signal}={}){
+ const report={backend:'cpu',status:'unavailable',scope:'linear shallow-water closed basin; no wet/dry fronts or 3D flow',rows:[]};
+ if(!gpuCapability(gpu).available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  device=await adapter.requestDevice();
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:FLUID_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
+  const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  const velocity=await compile('velocity'),height=await compile('heightUpdate');
+  for(const [cols,rows] of grids){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const f=makeFluidGrid(cols,rows),expected=fluidReference(f,steps),size=f.state.byteLength,groups=Math.ceil(cols*rows/64),buffers=[];
+   if(size>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('fluid device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE),config=alloc(32,U.UNIFORM|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
+    const data=new ArrayBuffer(32),view=new DataView(data);
+    view.setUint32(0,cols,true);view.setUint32(4,rows,true);view.setFloat32(8,f.gravity*f.dt/f.dx,true);view.setFloat32(12,f.depth*f.dt/f.dx,true);view.setFloat32(16,f.damping,true);
+    device.queue.writeBuffer(a,0,f.state);device.queue.writeBuffer(config,0,data);
+    const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const vb=bind(velocity,[a,b,config]),hb=bind(height,[b,a,config]);
+    const encoder=device.createCommandEncoder();
+    const pass=(p,b)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(groups);c.end();};
+    for(let i=0;i<steps;i++){pass(velocity,vb);pass(height,hb);}
+    encoder.copyBufferToBuffer(a,0,read,0,size);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let actual;try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    const parity=compareGPUResult(actual,expected,1e-5),before=fluidMetrics(f),after=fluidMetrics(f,actual),massError=Math.abs(after.mass-before.mass);
+    const passGate=parity.pass&&after.finite&&after.minDepth>0&&after.boundaryFlux===0&&massError<1e-5&&after.energy<=before.energy*1.1;
+    report.rows.push({cols,rows,cells:cols*rows,steps,dispatches:steps*2,massError,before,after,...parity,pass:passGate});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}
