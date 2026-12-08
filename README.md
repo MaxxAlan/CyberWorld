@@ -1057,3 +1057,23 @@ new village maps or global demographic balance is claimed.
 Seven community tests and 21 family/population regression tests passed
 in the JavaScript assertion harness with mock SQL. Real PostgreSQL,
 native CI, scheduler throughput and browser gameplay remain unverified.
+
+### Settlement and infrastructure construction (V1.24)
+
+Apply `server/schema/world-construction.sql` after the community migration.
+Enable WORLD_NPC_CONSTRUCTION=1 alongside WORLD_NPC_COMMUNITY=1 and its
+family/economy dependencies. A daily phase evaluates housing, farms,
+workshops, wells and halls against resident and occupational demand.
+It completes at most one affordable building per observed day, prioritizing
+water and housing. Healthy adults contribute actual materials and goods
+while retaining personal reserves; minors and low-health residents are
+excluded. Contributions, the building record and the daily report settle
+atomically under the shared shard lock. Replay and older days are skipped.
+
+The infrastructure is a logical registry, not a 3D construction system.
+Capacity metrics do not yet modify shelter, production, water collection
+or NPC movement. Contributions are automatic (no consent, wages or
+ownership simulation); there is no multi-day labor, maintenance or decay.
+Seven construction and seven community regression contracts passed in the
+JavaScript assertion harness with mock SQL. Native Node CI, PostgreSQL
+acceptance and browser gameplay remain unverified.
