@@ -807,3 +807,25 @@ dialogue or quest actions. The separate schedule and intent transactions
 may complete at different times; retry can recover an incomplete tick.
 No spatial proximity checks, actual gameplay event ingestion, real
 database acceptance, or public game changes are claimed.
+
+### Shard-local NPC action execution (V1.14)
+
+Apply `server/schema/world-motion.sql` after the decision migration.
+Set WORLD_SOCIAL_DECISIONS=1 and WORLD_NPC_EXECUTION=1 on the scheduler.
+Each generated NPC has a deterministic home in a synthetic 40-by-40
+shard-local coordinate plane. Routine travel, retreat and social approach
+move at most two coordinate units per tick; guards can record alert or
+investigation activity. A contact-ready state requires an available
+same-shard target within 1.5 units. The previous target position must
+be no more than five world minutes old; missing targets cause waiting.
+Player positions are not available in this engine. Contact-ready is not
+a completed interaction, and no combat, economy, social event or reward
+is produced automatically. The engine persists monotonic motion states
+and uses a transaction-scoped shard advisory lock to serialize execution.
+Skipped world minutes are not replayed. Seven new contract tests passed
+using a JavaScript assertion harness against the committed source and
+mock SQL; Node CI and PostgreSQL integration remain unverified.
+
+These synthetic coordinates are not the authored game map. There is no
+navmesh, collision avoidance, real player tracking, browser synchronization
+or executed interaction yet. Shard zero and the public game remain unchanged.
