@@ -835,3 +835,14 @@ test('crowd steering remains bounded and deterministic for 200 actors',async()=>
  const before=Math.abs(pair[0].x-pair[1].x);
  const result=advanceCrowdNavigation(pair,.05,0);assert.equal(result.yielding,2);assert.ok(Math.hypot(pair[0].x-pair[1].x,pair[0].z-pair[1].z)>before);
 });
+
+
+test('crowd A star avoids obstacles, respects budget and rejects blocked movement',async()=>{
+ const {createCrowdNavGrid,placeCrowdOnGrid,makeCrowdActors,makeCrowdNavigation,advanceCrowdNavigation}=await import('../assets/physics-webgpu.mjs');
+ const nav=createCrowdNavGrid([{minX:6.6,maxX:7.3,minZ:24,maxZ:25}],{z0:20,z1:30});
+ const start=nav.id(6.25,22.25),goal=nav.id(6.25,27.25),route=nav.path(start,goal);
+ assert.ok(route&&route.route.length>2);assert.ok(route.route.every(p=>nav.free(nav.id(...p))));
+ assert.equal(nav.path(start,goal,0),null);assert.equal(nav.canMove(6.25,22.25,6.25,27.25),false);
+ const actors=makeCrowdNavigation(makeCrowdActors(8));const placed=placeCrowdOnGrid(actors,nav);assert.equal(placed.placed,8);
+ for(let i=0;i<100;i++){const s=advanceCrowdNavigation(actors,.05,i*.05,null,nav);assert.ok(s.planned<=8&&s.expanded<=4096);assert.ok(actors.every(a=>!a.navActive||nav.free(nav.id(a.x,a.z))));}
+});

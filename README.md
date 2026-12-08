@@ -574,3 +574,18 @@ Actual scenery clearance and visual quality remain unverified.
 ### V0.99 hotfix
 
 Rename the reserved strict-mode identifier `yield` in local NPC steering; preserve the public `yield` behavior state. V0.98 failed the JavaScript syntax gate, so navigation is not yet accepted. No navmesh claim is made.
+
+### Occupancy-grid NPC pathfinding (V1.00)
+
+Opt-in `crowdPathfinding=1` builds a 0.5 m ground-plane occupancy grid
+from selected named scene obstacle meshes, including individual instance
+bounds. It reserves the central route, inflates obstacles for clearance,
+relocates initial NPC positions to distinct free cells, and hides NPCs
+that cannot be safely placed nearby. Four-connected A* replans at most
+eight actors per 20 Hz steering step, with a 512-node expansion limit
+per search. Movement uses a sampled grid segment guard; blocked actors
+may slide along a free axis. Telemetry reports placement, planning and
+obstacle stops. This is a conservative 2D grid, not a full triangle
+navmesh, terrain-slope solver, or complete collision map. The selected
+obstacle list and placement require visual acceptance; not all 200 NPCs
+are guaranteed visible. Browser QA pending.

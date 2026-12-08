@@ -3638,15 +3638,83 @@ export function makeCrowdActors(count=200){
 export function makeCrowdNavigation(actors){
  return actors.map(a=>({...a,homeX:a.x,homeZ:a.z,vx:0,vz:0,yaw:a.x>0?-Math.PI/2:Math.PI/2,behavior:'wait'}));
 }
-export function advanceCrowdNavigation(actors,dt,time,player=null){
+// Four-connected occupancy grid with clearance, deterministic A*, and a
+// conservative movement guard. Coordinates are avatar ground-plane metres.
+export function createCrowdNavGrid(boxes,{cell=.5,x0=-12,x1=12,z0=20,z1=139,clearance=.35}={}){
+ const width=Math.ceil((x1-x0)/cell),height=Math.ceil((z1-z0)/cell);
+ if(!Number.isFinite(cell)||cell<=0||width<1||height<1||width*height>40000)throw Error('invalid navigation grid');
+ const blocked=new Uint8Array(width*height);
+ const id=(x,z)=>{const i=Math.floor((x-x0)/cell),j=Math.floor((z-z0)/cell);return i>=0&&i<width&&j>=0&&j<height?j*width+i:-1;};
+ const center=k=>[x0+(k%width+.5)*cell,z0+(Math.floor(k/width)+.5)*cell];
+ for(let k=0;k<blocked.length;k++){
+  const [x,z]=center(k),margin=clearance+cell*.5;
+  if(Math.abs(x)-cell*.5<5.4||Math.abs(x)+cell*.5>11||boxes.some(b=>x>=b.minX-margin&&x<=b.maxX+margin&&z>=b.minZ-margin&&z<=b.maxZ+margin))blocked[k]=1;
+ }
+ const free=k=>k>=0&&k<blocked.length&&!blocked[k];
+ const canMove=(x,z,nx,nz)=>{const samples=Math.max(1,Math.ceil(Math.hypot(nx-x,nz-z)/(cell*.25)));for(let i=0;i<=samples;i++){const f=i/samples;if(!free(id(x+(nx-x)*f,z+(nz-z)*f)))return false;}return true;};
+ function nearest(x,z,maxDistance=3){
+  let best=-1,dist=maxDistance;
+  for(let k=0;k<blocked.length;k++)if(free(k)){const [a,b]=center(k),r=Math.hypot(a-x,b-z);if(r<dist){best=k;dist=r;}}
+  return best;
+ }
+ function path(start,goal,budget=1024){
+  if(!free(start)||!free(goal))return null;
+  const heuristic=k=>Math.abs(k%width-goal%width)+Math.abs(Math.floor(k/width)-Math.floor(goal/width));
+  const open=new Map([[start,0]]),came=new Map(),cost=new Map([[start,0]]);
+  let expanded=0;
+  while(open.size&&expanded<budget){
+   let current=-1,best=Infinity;
+   for(const [k,c] of open){const score=c+heuristic(k);if(score<best||score===best&&k<current){best=score;current=k;}}
+   if(current===goal){const route=[current];while(came.has(route[0]))route.unshift(came.get(route[0]));return {route:route.map(center),expanded};}
+   open.delete(current);expanded++;
+   const x=current%width,z=Math.floor(current/width);
+   for(const [nx,nz] of [[x-1,z],[x+1,z],[x,z-1],[x,z+1]]){
+    if(nx<0||nx>=width||nz<0||nz>=height)continue;
+    const k=nz*width+nx,c=cost.get(current)+1;
+    if(!free(k)||c>=(cost.get(k)??Infinity))continue;
+    cost.set(k,c);came.set(k,current);open.set(k,c);
+   }
+  }
+  return null;
+ }
+ return {id,center,free,nearest,path,canMove,cells:blocked.length,blockedCells:blocked.reduce((a,b)=>a+b,0),obstacles:boxes.length};
+}
+export function placeCrowdOnGrid(actors,nav){
+ let placed=0,unplaced=0;const used=new Set();
+ for(const a of actors){
+  let k=nav.id(a.x,a.z);
+  if(!nav.free(k)||used.has(k)){
+   let best=-1,dist=4;
+   for(let j=0;j<nav.cells;j++)if(nav.free(j)&&!used.has(j)){const [x,z]=nav.center(j),r=Math.hypot(x-a.x,z-a.z);if(Math.sign(x)===Math.sign(a.x)&&r<dist){best=j;dist=r;}}
+   k=best;
+  }
+  if(nav.free(k)){used.add(k);[a.x,a.z]=nav.center(k);a.homeX=a.x;a.homeZ=a.z;a.navActive=true;placed++;}
+  else{a.navActive=false;unplaced++;}
+  a.path=[];a.pathGoal=-1;a.replanAt=0;
+ }
+ return {placed,unplaced};
+}
+export function advanceCrowdNavigation(actors,dt,time,player=null,nav=null){
  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)),cellSize=1.4,grid=new Map(),key=(x,z)=>Math.floor(x/cellSize)+','+Math.floor(z/cellSize);
  const prev=actors.map(a=>({...a}));
  for(const a of prev){const k=key(a.x,a.z);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(a);}
- let checks=0,yielding=0,walking=0,waiting=0,blocked=0,maxSpeed=0,minSeparation=Infinity;
+ let checks=0,yielding=0,walking=0,waiting=0,blocked=0,maxSpeed=0,minSeparation=Infinity,planned=0,noPath=0,expanded=0,obstacleStops=0;
  for(let i=0;i<actors.length;i++){
   const a=prev[i],out=actors[i],side=Math.sign(a.homeX)||1;
   const phase=time*.55+a.phase,patrol=a.role==='guard'||Math.sin(phase)>.15;
-  const gx=a.homeX+Math.sin(phase)*.24,gz=a.homeZ+Math.sin(phase*.82)* (a.role==='guard'?1.25:.65);
+  let gx=a.homeX+Math.sin(phase)*.24,gz=a.homeZ+Math.sin(phase*.82)* (a.role==='guard'?1.25:.65);
+  if(nav){
+   if(!a.navActive){waiting++;continue;}
+   const goal=nav.id(gx,gz),start=nav.id(a.x,a.z);
+   if(time>=a.replanAt&&planned<8){
+    const target=nav.free(goal)?goal:nav.nearest(gx,gz,1.5);
+    const result=nav.path(start,target,512);planned++;out.replanAt=time+1.2+(i%13)*.035;
+    out.path=result?result.route.slice(1):[];out.pathGoal=target;
+    if(result)expanded+=result.expanded;else noPath++;
+   }
+   while(out.path.length&&Math.hypot(out.path[0][0]-a.x,out.path[0][1]-a.z)<.18)out.path=out.path.slice(1);
+   if(out.path.length)[gx,gz]=out.path[0];else if(!nav.canMove(a.x,a.z,gx,gz)){gx=a.x;gz=a.z;}
+  }
   let vx=patrol?(gx-a.x)*1.6:0,vz=patrol?(gz-a.z)*1.6:0,yieldingNow=false;
   const cx=Math.floor(a.x/cellSize),cz=Math.floor(a.z/cellSize);
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const b of grid.get((cx+dx)+','+(cz+dz))??[]){
@@ -3667,7 +3735,8 @@ export function advanceCrowdNavigation(actors,dt,time,player=null){
   vx=a.vx+(vx-a.vx)*blend;vz=a.vz+(vz-a.vz)*blend;
   // Keep the playable central lane free and do not roam beyond the
   // actor's authored patrol patch.
-  const x=side*Math.max(5.4,Math.min(11,side*(a.x+vx*h))),z=Math.max(a.homeZ-1.5,Math.min(a.homeZ+1.5,a.z+vz*h));
+  let x=side*Math.max(5.4,Math.min(11,side*(a.x+vx*h))),z=Math.max(a.homeZ-(nav?3:1.5),Math.min(a.homeZ+(nav?3:1.5),a.z+vz*h));
+  if(nav&&!nav.canMove(a.x,a.z,x,z)){obstacleStops++;if(nav.canMove(a.x,a.z,x,a.z))z=a.z;else if(nav.canMove(a.x,a.z,a.x,z))x=a.x;else{x=a.x;z=a.z;}}
   if(Math.abs(x-(a.x+vx*h))>1e-8||Math.abs(z-(a.z+vz*h))>1e-8)blocked++;
   out.x=x;out.z=z;out.vx=h>0?(x-a.x)/h:0;out.vz=h>0?(z-a.z)/h:0;
   const actual=Math.hypot(out.vx,out.vz);maxSpeed=Math.max(maxSpeed,actual);
@@ -3678,7 +3747,7 @@ export function advanceCrowdNavigation(actors,dt,time,player=null){
  // Count nearest neighbors in the updated spatial grid, not a full N^2 scan.
  const next=new Map();for(const a of actors){const k=key(a.x,a.z);if(!next.has(k))next.set(k,[]);next.get(k).push(a);}
  for(const a of actors){const cx=Math.floor(a.x/cellSize),cz=Math.floor(a.z/cellSize);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const b of next.get((cx+dx)+','+(cz+dz))??[])if(a.id!==b.id)minSeparation=Math.min(minSeparation,Math.hypot(a.x-b.x,a.z-b.z));}
- return {checks,yielding,walking,waiting,blocked,maxSpeed,minSeparation:Number.isFinite(minSeparation)?minSeparation:null};
+ return {checks,yielding,walking,waiting,blocked,maxSpeed,minSeparation:Number.isFinite(minSeparation)?minSeparation:null,planned,noPath,expanded,obstacleStops};
 }
 export function crowdActorPose(actor,time){
  const speed=Number.isFinite(actor.vx)&&Number.isFinite(actor.vz)?Math.hypot(actor.vx,actor.vz):null;
