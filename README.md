@@ -1294,3 +1294,33 @@ real PostgreSQL integration/concurrency, long-run resilience and browser
 gameplay remain unverified. Physical evacuation, medical treatment,
 disaster damage to buildings and dedicated reconstruction are not yet
 implemented; normal construction and maintenance remain available.
+
+### Healthcare and district-level disease exposure (V1.33)
+
+Apply `server/schema/world-healthcare.sql` after the disaster migration
+with writers stopped. Enable WORLD_NPC_HEALTHCARE=1 alongside the
+environment and infrastructure dependencies. Construction can now add
+up to four clinics per shard, each providing up to ten treatment slots
+per observed hour, scaled by building condition. Clinic construction
+uses actual material and goods contributions, and existing maintenance
+rules apply. Working healthy adult herbalists act as medical providers,
+with up to two patients each per hour. Treatment reduces illness by 25
+points and consumes one generic material unit from the provider while
+preserving a two-unit reserve. This material is an abstract medicinal
+resource, not a separate drug inventory.
+
+Disease exposure is computed from the initial infectious cohort in
+each district; resting residents do not contribute to that cohort.
+Transmission is deterministic and bounded, with increased risk during
+outbreaks. Treatment, exposure, material consumption and mortality
+settle under the existing hourly economic transaction and replay guard.
+The market ledger records infections and treatments. A V1.31 integration
+bug was also corrected: environmental effects now reach survival
+settlement, not only farming and illness risk.
+
+Seven healthcare and 49 related regression tests passed in the
+JavaScript assertion harness against committed source with mock SQL.
+Native Node CI, PostgreSQL migration/concurrency, population resilience
+and public gameplay remain unverified. No physical hospital, clinician
+training, separate medication economy, spatial transmission, quarantine
+enforcement or clinical realism is claimed.
