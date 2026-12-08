@@ -80,7 +80,7 @@ export function createConstructionEngine(pool,{healthcare=false,education=false}
    if(report.building){
     const debit=await db.query(`UPDATE world_npc_economy a SET material=a.material-c.material,goods=a.goods-c.goods,revision=a.revision+1
       FROM jsonb_to_recordset($1::jsonb) AS c(npc_id text,material integer,goods integer)
-      WHERE a.npc_id=c.npc_id AND a.material>=c.material+2 AND a.goods>=c.goods+1`,[JSON.stringify(report.contributions)]);
+      WHERE a.npc_id=c.npc_id AND (c.material=0 OR a.material>=c.material+2) AND (c.goods=0 OR a.goods>=c.goods+1)`,[JSON.stringify(report.contributions)]);
     if(debit.rowCount!==report.contributions.length)throw Error('CONSTRUCTION_WRITE_CONFLICT');
     await db.query('INSERT INTO world_settlement_building(shard,kind,slot,built_day) VALUES($1,$2,$3,$4)',[shard,report.building.kind,report.building.slot,day]);
    }
