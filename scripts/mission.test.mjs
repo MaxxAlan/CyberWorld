@@ -1245,3 +1245,15 @@ test('armor proxy impulse limits rebound and Coulomb friction',async()=>{
  const off=armorOffset([[.085,.5,0]],[c],.025,r.deltaVelocity);
  assert.ok(off.after.depth<off.before.depth&&Math.hypot(...off.offset)<=.025+1e-9);
 });
+
+
+test('armor angular proxy uses bounded inertia, torque and damping',async()=>{
+ const {armorInertia,armorAngularStep}=await import('../assets/avatar.mjs');
+ const small=armorInertia(.02),large=armorInertia(.06);
+ assert.ok(small.mass>0&&large.mass>small.mass&&large.inertia>small.inertia);
+ const r=armorAngularStep([0,0,0],[0,0,.04],.04,.2);
+ assert.ok(r.omega[2]>0&&Math.hypot(...r.omega)<=2.000001&&r.angle<=.10);
+ const damp=armorAngularStep(r.omega,[0,0,0],.04,.2);
+ assert.ok(Math.hypot(...damp.omega)<Math.hypot(...r.omega));
+ assert.equal(armorAngularStep([0,0,0],[0,0,0],.04,.2).angle,0);
+});

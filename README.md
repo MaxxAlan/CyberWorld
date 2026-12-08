@@ -442,3 +442,15 @@ rigid-body velocity integration, mass calibration, torque or a CCD impulse
 response; the skeleton is kinematic. Actual contact counts can be zero in
 normal play. Browser QA checks tracking and bounds, and unit tests exercise
 nonzero contact and friction. Full visual/CI acceptance remains pending.
+
+### Socket-local angular response (V0.89)
+
+Optional `armorAngular=1` estimates sphere-proxy mass and inertia and sums
+contact torque about each armor mesh socket. Damped angular velocity is
+capped at 2 rad/s; candidate local rotations are capped at 0.10 rad. A
+rotation must preserve sampled contact-count/depth bounds of the translation
+candidate. Existing global sphere/triangle rollback restores both position
+and rotation. Proxy mass is an estimate, not measured armor mass; this is
+not a freely simulated rigid body or a coupled impulse solver. The skeleton
+remains kinematic. Unit tests cover torque and damping; browser checks bounds.
+Actual contact and accepted rotation counts may be zero in ordinary play.
