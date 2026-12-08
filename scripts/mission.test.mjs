@@ -600,3 +600,20 @@ test('material-dependent durability restores each original maximum',async()=>{
  assert.equal(h.alive('stone'),true);
  h.reset();assert.deepEqual(h.stats().health,{straw:2,metal:5});
 });
+
+test('surface fracture partitions every original triangle exactly once',async()=>{
+ const {partitionTriangles}=await import('../assets/fracture.mjs');
+ const v=[[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0],[0,0,0]],idx=[0,1,4,1,2,4,2,3,4,3,0,4];
+ const parts=partitionTriangles(v,idx);
+ assert.ok(parts.length>1&&parts.length<=8);
+ assert.deepEqual(parts.flatMap(p=>p.triangles).sort((a,b)=>a-b),[0,1,2,3]);
+ for(const p of parts)assert.deepEqual(p.indices,p.triangles.flatMap(i=>idx.slice(i*3,i*3+3)));
+ assert.deepEqual(parts,partitionTriangles(v,idx));
+});
+test('surface fracture rejects invalid indices and handles degenerate bounds',async()=>{
+ const {partitionTriangles}=await import('../assets/fracture.mjs');
+ const v=[[0,0,0],[0,1,0],[0,2,0]];
+ assert.deepEqual(partitionTriangles(v,[0,1,4]),[]);
+ const parts=partitionTriangles(v,[0,1,2],100);
+ assert.equal(parts.length,1);assert.deepEqual(parts[0].center,[0,1,0]);
+});

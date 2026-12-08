@@ -1,3 +1,4 @@
+import {createFractureReview} from './fracture.mjs';
 // Gameplay tuning values, not measured material constants.
 const MATERIALS=Object.freeze({
  straw:Object.freeze({durability:2,color:0xd6b578,debrisColor:0xb79a58,bounce:.12,drag:.55,spread:1.25,lift:1.5,life:1.25,sound:'impactStraw',scale:[.45,1.6,.55]}),
@@ -28,7 +29,8 @@ export function createDurability(ids,max=3){
  }
  return {hit,reset(){for(const [id,n] of initial)health.set(id,n);},alive:id=>!health.has(id)||health.get(id)>0,stats:()=>({targets:health.size,destroyed:[...health.values()].filter(v=>v===0).length,health:Object.fromEntries(health)})};
 }
-export function createDestruction(T,scene,entries,materialMode=false){
+export function createDestruction(T,scene,entries,materialMode=false,fractureMode=false){
+ const fracture=fractureMode?createFractureReview(T,scene):null;
  const anchors=entries.filter(({o})=>/^(Drill dummy \| torso|Practice target \| (straw effigy|body))$/.test(o.name));
  const groups=new Map(anchors.map(({id,o})=>[id,{origin:o.position.clone(),members:[],kind:contactMaterial(o.name)}]));
  const membership=new Map();
@@ -53,8 +55,10 @@ export function createDestruction(T,scene,entries,materialMode=false){
   const broken=health.hit(hits.map(h=>membership.get(h.id)).filter(Boolean));
   for(const id of broken){
    const g=groups.get(id),profile=materialMode?materialProfile(g.kind):null;
+   let emitted=0;
+   if(fracture)for(const e of g.members)emitted+=fracture.spawn(e.o,materialProfile(g.kind));
    for(const e of g.members)e.o.visible=false;
-   if(!reduced)for(let i=0;i<8;i++){
+   if(!reduced&&!emitted)for(let i=0;i<8;i++){
     if(particles.length>=capacity)particles.shift();
     const a=i*2.39996;
     particles.push({p:g.origin.clone(),v:new T.Vector3(Math.cos(a)*((profile?.spread??1.2)+i%3*.4),(profile?.lift??1.7)+i%4*.45,Math.sin(a)*((profile?.spread??1.2)+i%3*.4)),age:0,profile});
@@ -63,6 +67,7 @@ export function createDestruction(T,scene,entries,materialMode=false){
   return broken.map(id=>({id,point:groups.get(id).origin.toArray(),kind:groups.get(id).kind}));
  }
  function step(dt,terrain){
+  fracture?.step(dt,terrain);
   for(let i=particles.length-1;i>=0;i--){
    const d=particles[i];d.age+=dt;if(d.age>=(d.profile?.life??1.6)){particles.splice(i,1);continue;}
    d.v.y-=9.81*dt;d.p.addScaledVector(d.v,dt);
@@ -73,6 +78,6 @@ export function createDestruction(T,scene,entries,materialMode=false){
   particles.forEach((d,i)=>{dummy.position.copy(d.p);dummy.rotation.set(d.age*3+i,d.age*4,d.age*2);const fade=Math.min(1,((d.profile?.life??1.6)-d.age)*3);dummy.scale.set(...(d.profile?.scale??[1,1,1])).multiplyScalar(fade);dummy.updateMatrix();debris.setMatrixAt(i,dummy.matrix);if(materialMode)debris.setColorAt(i,new T.Color(d.profile?.debrisColor??0x9c7850));});
   debris.instanceMatrix.needsUpdate=true;if(debris.instanceColor)debris.instanceColor.needsUpdate=true;
  }
- function reset(){health.reset();for(const g of groups.values())for(const e of g.members)e.o.visible=true;particles.length=0;debris.count=0;}
- return {alive,groupKey:id=>membership.get(id)??id,hit,step,reset,stats:()=>({...health.stats(),debris:particles.length,materials:Object.fromEntries([...groups].map(([id,g])=>[id,g.kind]))}),dispose(){reset();scene.remove(debris);geometry.dispose();material.dispose();}};
+ function reset(){fracture?.reset();health.reset();for(const g of groups.values())for(const e of g.members)e.o.visible=true;particles.length=0;debris.count=0;}
+ return {alive,groupKey:id=>membership.get(id)??id,hit,step,reset,stats:()=>({...health.stats(),debris:particles.length,fracture:fracture?.stats()??null,materials:Object.fromEntries([...groups].map(([id,g])=>[id,g.kind]))}),dispose(){reset();fracture?.dispose();scene.remove(debris);geometry.dispose();material.dispose();}};
 }
