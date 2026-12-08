@@ -1340,3 +1340,15 @@ test('NPC dialogue is grounded in identity, schedule and actual dialogue memory'
  assert.equal(entryNPCDialogue(graph.context('b',481),'greet','en').known,false);
  assert.equal(entryNPCDialogue(graph.context('a',481),'unknown','en'),null);
 });
+
+
+test('NPC errands enforce issuer, observed location, one active quest and one reward',async()=>{
+ const {createEntryKnowledgeGraph,createEntryQuestEngine,entryQuestLine}=await import('../assets/rules.mjs');
+ const graph=createEntryKnowledgeGraph([{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:30}]),quests=createEntryQuestEngine(graph);
+ assert.equal(quests.offer('a',480).type,'route-inspection');assert.equal(quests.offer('unknown',480),null);
+ const q=quests.accept('a',480);assert.equal(q.status,'active');assert.equal(quests.accept('b',480),null);
+ assert.equal(quests.claim('a',481),null);assert.equal(quests.observe({x:6,z:24}),false);assert.equal(quests.observe({x:0,z:24}),true);
+ assert.equal(quests.claim('b',481),null);assert.equal(quests.claim('a',481).status,'claimed');assert.equal(quests.claim('a',482),null);assert.equal(quests.accept('a',482),null);
+ assert.equal(quests.stats().reputation,1);assert.equal(quests.stats().claimed,1);assert.ok(graph.context('a',482).memories.some(e=>e.kind==='quest'));
+ assert.match(entryQuestLine(q,'vi'),/24 m/);assert.ok(quests.accept('b',482));
+});

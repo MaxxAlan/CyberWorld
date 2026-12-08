@@ -629,3 +629,17 @@ sessions recognize previous conversation. The UI is not an LLM or free
 text chat, and no new quest rewards are invented. Unit tests verify graph
 context and isolation. Integrated browser QA checks panel availability;
 a live conversation traversal is not yet demonstrated by that test.
+
+### NPC local errand engine (V1.04)
+
+Opt-in `crowdQuests=1` exposes offer, accept and report actions in the
+NPC dialogue UI. An issuer's occupation selects a local inspection or
+survey errand along the existing main route. Only one active errand is
+allowed; observed player proximity advances it to ready, and returning
+to the issuing NPC permits exactly one claim. A separate in-memory
+reputation counter and bounded graph quest memory record completion,
+without modifying main quest rewards or inventory. A non-interactive
+tracker shows the current errand. Unit tests cover issuer checks,
+location, duplicate claims and rewards. Integrated browser QA verifies
+availability, not a complete manual quest traversal. No persistence,
+material collection, quest economy, or LLM-generated objectives yet.

@@ -53,3 +53,6 @@
 .cwNpcDialogue p { margin:.5rem 0; line-height:1.5; }
 .cwNpcDialogue div { display:flex; gap:.4rem; flex-wrap:wrap; }
 .cwNpcDialogue button { color:inherit; background:#294638; border:1px solid #789b83; border-radius:.35rem; padding:.45rem .65rem; cursor:pointer; }
+
+.cwNpcQuest { position:absolute; top:22%; right:1rem; max-width:min(17rem,42%); padding:.65rem; border:1px solid #789b83; border-radius:.4rem; background:rgba(12,25,23,.88); color:#e8efe4; font-size:.82rem; pointer-events:none; }
+.cwNpcQuest[hidden] { display:none; }

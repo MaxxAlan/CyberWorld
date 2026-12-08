@@ -324,3 +324,46 @@ export function entryNPCDialogue(context,topic='greet',locale='en'){
  if(topic==='memory')line=vi?(known?'Tôi nhớ chúng ta từng trò chuyện.':'Chúng ta chưa từng trò chuyện trước đây.'):(known?'I remember our earlier conversation.':'We have not spoken before.');
  return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};
 }
+
+// One active local errand at a time. A quest is issued by a real graph
+// entity; progression is observed from movement and claim requires return.
+export function createEntryQuestEngine(graph){
+ const ledger=new Map();let active=null,reputation=0;
+ const view=q=>q?{...q,target:[...q.target]}:null;
+ function offer(id,minute){
+  const context=graph.context(id,minute);if(!context)return null;
+  const p=context.profile;
+  if(ledger.has(id))return view(ledger.get(id));
+  const type=p.occupation==='guard'?'route-inspection':p.occupation==='merchant'||p.occupation==='cook'?'supply-check':'district-survey';
+  // Keep the target on the existing main route rather than inventing props.
+  const z=Math.max(22,Math.min(138,Math.round(p.home[1])));
+  return {id:'entry-errand:'+id,issuer:id,type,target:[0,z],status:'offered',reward:1};
+ }
+ function accept(id,minute){
+  if(active||ledger.has(id))return null;
+  const q=offer(id,minute);if(!q||q.status!=='offered')return null;
+  q.status='active';ledger.set(id,q);active=q;return view(q);
+ }
+ function observe(player){
+  if(!active||active.status!=='active'||!player||!Number.isFinite(player.x)||!Number.isFinite(player.z))return false;
+  if(Math.hypot(player.x-active.target[0],player.z-active.target[1])>1.6)return false;
+  active.status='ready';return true;
+ }
+ function claim(id,minute){
+  if(!active||active.issuer!==id||active.status!=='ready')return null;
+  active.status='claimed';reputation+=active.reward;
+  graph.remember(id,{kind:'quest',subject:'player:local',minute});
+  const q=view(active);active=null;return q;
+ }
+ function stats(){let claimed=0;for(const q of ledger.values())if(q.status==='claimed')claimed++;
+  return {issued:ledger.size,claimed,reputation,active:view(active)};
+ }
+ return {offer,accept,observe,claim,stats};
+}
+export function entryQuestLine(quest,locale='en'){
+ if(!quest)return locale==='vi'?'Chưa có việc phù hợp.':'No errand available.';
+ const vi=locale==='vi',names=vi?{'route-inspection':'Kiểm tra tuyến đường','supply-check':'Kiểm tra đường tiếp tế','district-survey':'Khảo sát khu vực'}:{'route-inspection':'Route inspection','supply-check':'Supply route check','district-survey':'District survey'};
+ if(quest.status==='claimed')return vi?'Đã hoàn thành. Danh vọng +1.':'Completed. Reputation +1.';
+ if(quest.status==='ready')return vi?'Đã khảo sát. Hãy báo cáo với người giao việc.':'Survey complete. Report to the issuer.';
+ return names[quest.type]+(vi?': đến điểm trên đường chính, tọa độ Z = ':': visit the main route at Z = ')+quest.target[1]+(vi?' m, sau đó quay lại.':' m, then return.');
+}
