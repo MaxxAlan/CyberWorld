@@ -3,6 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createWorldSimulation} from './world-simulation.mjs';
 import {createPersistentClock,createShardScheduler,materializeAcquaintances} from './world-scheduler.mjs';
 import {createNPCDecisionEngine,withNPCDecisions} from './world-decision.mjs';
+import {createNPCExecutionEngine,withNPCExecution} from './world-execution.mjs';
 const raw=process.env.WORLD_ACTIVE_SHARDS||'';
 const shards=/^[1-9][0-9]{0,5}(,[1-9][0-9]{0,5})*$/.test(raw)?raw.split(',').map(Number):[];
 if(!process.env.DATABASE_URL||!shards.length||shards.length>64||
@@ -15,7 +16,11 @@ process.on('SIGINT',()=>controller.abort());process.on('SIGTERM',()=>controller.
 pool.on('error',()=>console.error('Scheduler database pool error'));
 try{
   const baseSimulation=createWorldSimulation(pool);
-  const simulation=process.env.WORLD_SOCIAL_DECISIONS==='1'?withNPCDecisions(baseSimulation,createNPCDecisionEngine(pool)):baseSimulation;
+  const execute=process.env.WORLD_NPC_EXECUTION==='1';
+  const social=process.env.WORLD_SOCIAL_DECISIONS==='1';
+  if(execute&&!social)throw new Error('NPC execution requires social decisions');
+  const decisionSimulation=social?withNPCDecisions(baseSimulation,createNPCDecisionEngine(pool)):baseSimulation;
+  const simulation=execute?withNPCExecution(decisionSimulation,createNPCExecutionEngine(pool)):decisionSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
