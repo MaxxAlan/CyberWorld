@@ -1,3 +1,4 @@
+import {createLogisticsEngine,settleLogistics} from './world-logistics.mjs';
 import {parseTradeRoutes,settleTradeNetwork} from './world-trade-network.mjs';
 import {createDiplomacyEngine,settleDiplomacy} from './world-diplomacy.mjs';
 import {createJusticeEngine,withJustice} from './world-justice.mjs';
@@ -64,9 +65,17 @@ try{
   if(diplomacy&&!governance)throw new Error('Diplomacy requires governance');
   const tradeRoutes=process.env.WORLD_TRADE_ROUTES===undefined?null:parseTradeRoutes(process.env.WORLD_TRADE_ROUTES);
   if(tradeRoutes&&!diplomacy)throw new Error('Trade routes require diplomacy');
-  const regional=diplomacy?createDiplomacyEngine(pool):null;
+  const logistics=process.env.WORLD_NPC_LOGISTICS==='1';
+  if(logistics&&!diplomacy)throw new Error('Logistics requires diplomacy');
+  const travelMinutes=logistics?Number(process.env.WORLD_LOGISTICS_TRAVEL_MINUTES||60):null;
+  const transport=logistics?createLogisticsEngine(pool):null;
+  const regional=diplomacy?createDiplomacyEngine(pool,{travelMinutes}):null;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
-    simulation,shards,maxShards:64,afterTick:regional?(active,minute)=>tradeRoutes?settleTradeNetwork(regional,tradeRoutes,active,minute):settleDiplomacy(regional,active,minute):null});
+    simulation,shards,maxShards:64,afterTick:regional?async(active,minute)=>{
+      const deliveries=transport?await settleLogistics(transport,active,minute):null;
+      const trades=tradeRoutes?await settleTradeNetwork(regional,tradeRoutes,active,minute):await settleDiplomacy(regional,active,minute);
+      return transport?{deliveries,trades}:trades;
+    }:null});
   // Existing materialized entities only; never silently populate a shard.
   for(const shard of shards){
     if(controller.signal.aborted)break;
