@@ -9,6 +9,21 @@ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
 const lerp=(a,b,f)=>vadd(vmul(a,1-f),vmul(b,f));
 // Approximate muscle bulge and length compensation, bounded to avoid extreme
 // inflation. This is a procedural QA surface, not a biomechanical solver.
+// Actual blade-edge vertex endpoints in a common coordinate space.
+// Selecting only the edge excludes guard, handle, pommel and rune ornaments.
+export function bladeEdgeEndpoints(vertices,grip){
+ if(!Array.isArray(grip)||grip.length!==3||!grip.every(Number.isFinite))return null;
+ const points=vertices.filter(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite));
+ if(points.length<2)return null;
+ const distance=p=>vlen(vsub(p,grip));
+ let far=points[0];for(const p of points)if(distance(p)>distance(far))far=p;
+ const axis=unit(vsub(far,grip));if(!axis)return null;
+ const project=p=>vsub(p,grip).reduce((s,v,i)=>s+v*axis[i],0);
+ let low=Infinity,high=-Infinity;for(const p of points){const u=project(p);low=Math.min(low,u);high=Math.max(high,u);}
+ const span=high-low;if(span<.01)return null;
+ const mean=ps=>vmul(ps.reduce((s,p)=>vadd(s,p),[0,0,0]),1/ps.length);
+ return {base:mean(points.filter(p=>project(p)<=low+span*.06)),tip:mean(points.filter(p=>project(p)>=high-span*.06))};
+}
 export function muscleRadii(radii,angle,lengths,rest=lengths,effort=0){
  const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
  const flex=Math.sin(clamp(angle,0,180)*Math.PI/360)**2;
@@ -813,18 +828,17 @@ export async function loadAvatar(T,GLTFLoader){
  // Derive the trail endpoints once from the actual mounted mesh, rather than
  // relying on a fixed world offset that would break when the wrist rotates.
  root.updateMatrixWorld(true);
- const grip=weapon.parent.getWorldPosition(new T.Vector3()),tip=grip.clone(),tmp=new T.Vector3();
- let reach=0;
+ const grip=weapon.parent.getWorldPosition(new T.Vector3()),tmp=new T.Vector3(),edgeVertices=[];
  weapon.traverse(o=>{
   const p=o.geometry?.attributes.position;
   if(!o.isMesh||!p)return;
-  for(let i=0;i<p.count;i++){
-   tmp.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld);
-   const d=tmp.distanceToSquared(grip);
-   if(d>reach){reach=d;tip.copy(tmp);}
-  }
+  const materials=Array.isArray(o.material)?o.material:[o.material];
+  if(!materials.some(mat=>/^08\s*\/\s*Sharpened edge/i.test(mat?.name??'')))return;
+  for(let i=0;i<p.count;i++)edgeVertices.push(tmp.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld).toArray());
  });
- const trailSocket=reach>.01?{base:weapon.worldToLocal(grip.clone().lerp(tip,.24)),tip:weapon.worldToLocal(tip.clone())}:null;
+ const edge=bladeEdgeEndpoints(edgeVertices,grip.toArray());
+ const trailSocket=edge?{base:weapon.worldToLocal(new T.Vector3(...edge.base)),tip:weapon.worldToLocal(new T.Vector3(...edge.tip))}:null;
+ const weaponCalibration={source:edge?'authored-edge':'missing-edge',vertices:edgeVertices.length,span:edge?vlen(vsub(edge.tip,edge.base)):0};
  function weaponTrailPoints(){
   if(!trailSocket||!weapon.visible)return null;
   weapon.updateWorldMatrix(true,false);
@@ -906,5 +920,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }

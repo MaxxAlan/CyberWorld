@@ -1004,3 +1004,13 @@ test('walk height follows authored practice and arena platform tops, without low
  assert.equal(rules.missionWalkHeight(10,33,terrain),-.08);
  assert.equal(rules.missionWalkHeight(0,42,terrain),.27);
 });
+
+
+test('blade calibration uses only the actual edge endpoints and rejects degenerate geometry',async()=>{
+ const {bladeEdgeEndpoints}=await import('../assets/avatar.mjs');
+ const vertices=[[.12,-.02,0],[.12,.02,0],[.4,0,0],[.8,0,0],[NaN,0,0]];
+ const e=bladeEdgeEndpoints(vertices,[0,0,0]);
+ assert.deepEqual(e,{base:[.12,0,0],tip:[.8,0,0]});
+ assert.equal(bladeEdgeEndpoints([[0,0,0]],[0,0,0]),null);
+ assert.equal(bladeEdgeEndpoints([[.1,0,0],[.1,0,0]],[0,0,0]),null);
+});

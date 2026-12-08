@@ -213,3 +213,13 @@ platform checks are generated from the shared constants. The original analytic
 terrain remains available for diagnostics; CPU/GPU parity tests include platform
 centres, edges and surrounding terrain. This is a vertical heightfield, not a
 complete mesh collider. Live sword destruction remains an independent gate.
+
+### Blade-edge calibration
+
+The mounted weapon contact segment and ribbon now derive both endpoints from
+the actual Sharpened edge material vertices in the authored wardrobe GLB,
+excluding the handle, guard, pommel and rune meshes. The runtime exposes the
+calibration source, vertex count and physical span in read-only QA telemetry.
+The live destruction case checks calibration before attempting a real strike.
+Missing blade geometry disables the contact segment rather than silently
+inventing reach. The live target destruction gate remains unchanged.

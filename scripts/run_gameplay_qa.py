@@ -237,6 +237,9 @@ def main():
                                 check("reset_restores_target", evidence["visible"] and evidence["reset"]["health"]["straw"] == 2 and evidence["reset"]["fracture"]["active"] == 0)
                             elif name == "desktop-destruction":
                                 check("armed_checkpoint", start["step"] == 3 and start["weapon"])
+                                calibration = start["weaponCalibration"]
+                                check("authored_blade_calibrated", calibration["source"] == "authored-edge" and calibration["vertices"] > 2 and .2 < calibration["span"] < 1.2)
+                                case["weapon_calibration"] = calibration
                                 targets = [t for t in start["destructionTargets"]
                                            if t["name"] == "Practice target | straw effigy"]
                                 target = min(targets, key=lambda t: abs(t["position"][0]) + abs(t["position"][2] - 37))
