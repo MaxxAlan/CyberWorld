@@ -503,3 +503,16 @@ attachment exclusions; the authoritative CPU correction is unchanged.
 Dedicated WebGPU probes cover empty, coincident, sparse and dense contacts.
 No GPU contact solver promotion, exact triangle narrowphase acceleration
 or multi-character performance claim is made yet.
+
+### Resident GPU armor impulse gather (V0.94)
+
+`armorGPUSolver=1` adds a third GPU pass gathering bounded normal and
+Coulomb-friction velocity changes per proxy from a frozen motion snapshot.
+Inactive slots and same-limb groups are excluded; the output is capped at
+1.5 m/s per part. All three passes use the same resident buffers, with one
+final readback. CPU parity uses the same float32 snapshot and contact table.
+The WebGPU fixture requires nonzero contacts and bounded output. This is a
+shadow Jacobi-style gather, not iterative rigid-body integration, and
+coincident-sphere normals follow the GPU contact convention rather than
+the original CPU correction's skip convention. No GPU output is applied to
+animation yet. Hardware speedup and multi-character scaling remain untested.

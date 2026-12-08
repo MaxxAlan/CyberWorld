@@ -783,3 +783,13 @@ test('armor contact table preserves upper triangle and excludes broadphase-only 
  assert.equal(table[11],0);assert.equal(table[19],0);assert.equal(table[63],0);
  assert.equal((await probeArmorContactsGPU({gpu:null})).status,'unavailable');
 });
+
+
+test('armor impulse reference excludes same limb and clamps velocity changes',async()=>{
+ const {packArmorSpheres,armorContactTableReference,packArmorMotion,armorImpulseReference,probeArmorImpulseGPU}=await import('../assets/physics-webgpu.mjs');
+ const table=armorContactTableReference(packArmorSpheres([[0,0,0,.05],[.06,0,0,.05]],4));
+ let motion=packArmorMotion([[1,1,0,1],[-1,0,0,2]],4,.1),out=armorImpulseReference(table,motion.data,motion.settings[0]);
+ assert.ok(out[0]<0&&out[1]<0&&out[4]>0);assert.equal(out[3],1);assert.ok(Math.hypot(...out.subarray(0,3))<=1.50001);
+ motion=packArmorMotion([[1,1,0,1],[-1,0,0,1]],4,.1);out=armorImpulseReference(table,motion.data,motion.settings[0]);assert.ok(out.every(x=>x===0));
+ assert.equal((await probeArmorImpulseGPU({gpu:null})).status,'unavailable');
+});
