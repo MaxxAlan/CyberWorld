@@ -1,3 +1,4 @@
+import {createConstructionEngine,withConstruction} from './world-construction.mjs';
 import {createCommunityEngine,withCommunity} from './world-community.mjs';
 import pg from 'pg';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -43,7 +44,10 @@ try{
   const familySimulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard,multigen})):economicSimulation;
   const community=process.env.WORLD_NPC_COMMUNITY==='1';
   if(community&&!multigen)throw new Error('Community requires multigeneration family');
-  const simulation=community?withCommunity(familySimulation,createCommunityEngine(pool)):familySimulation;
+  const communitySimulation=community?withCommunity(familySimulation,createCommunityEngine(pool)):familySimulation;
+  const construction=process.env.WORLD_NPC_CONSTRUCTION==='1';
+  if(construction&&!community)throw new Error('Construction requires community');
+  const simulation=construction?withConstruction(communitySimulation,createConstructionEngine(pool)):communitySimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
