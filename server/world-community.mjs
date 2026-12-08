@@ -22,6 +22,7 @@ export function communitySnapshot(rows){
 const utility=(r,g)=>Math.floor(g.food/Math.max(1,g.residents))*2+ (jobs[g.district].includes(r.occupation)?12:0)-g.residents;
 export function planDistrictMoves(input,day){
  if(!validDay(day))throw new RangeError('invalid day');
+ communitySnapshot(input);
  const rows=input.map(r=>({...r})),initial=communitySnapshot(rows),groups=communitySnapshot(rows),moves=[];
  const ordered=rows.filter(r=>!minor(r)&&r.health>=50&&r.family_bound!==true&&
   (r.last_move_day==null||validDay(Number(r.last_move_day))&&day-Number(r.last_move_day)>=30))
@@ -47,8 +48,8 @@ export function planDistrictMoves(input,day){
 // Read-only regional recommendation: residence is still bound to identity shard
 // in existing simulation. Do not execute cross-shard relocation here.
 export function rankRegionalDestinations(origin,candidates){
- if(!origin||!Array.isArray(candidates)||candidates.length>64)throw new RangeError('invalid regional snapshot');
- return candidates.filter(c=>c.shard!==origin.shard&&Number.isInteger(c.living)&&c.living>=0&&c.living<200&&Number.isFinite(c.foodPerResident)&&c.foodPerResident>=0)
+ if(!Number.isInteger(origin?.shard)||origin.shard<1||origin.shard>=120000||!Array.isArray(candidates)||candidates.length>64)throw new RangeError('invalid regional snapshot');
+ return candidates.filter(c=>Number.isInteger(c.shard)&&c.shard>=1&&c.shard<120000&&c.shard!==origin.shard&&Number.isInteger(c.living)&&c.living>=0&&c.living<200&&Number.isFinite(c.foodPerResident)&&c.foodPerResident>=0)
   .map(c=>({shard:c.shard,vacancies:200-c.living,score:Math.floor(c.foodPerResident*4)+(200-c.living)}))
   .sort((a,b)=>b.score-a.score||a.shard-b.shard);
 }
@@ -60,7 +61,7 @@ export function createCommunityEngine(pool){
   try{
    await db.query('BEGIN');
    await db.query('SELECT pg_advisory_xact_lock($1::integer,$2::integer)',[1616,shard]);
-   const tick=await db.query("INSERT INTO world_community_day(shard,world_day,report) VALUES($1,$2,'{}'::jsonb) ON CONFLICT DO NOTHING",[shard,day]);
+   const tick=await db.query("INSERT INTO world_community_day(shard,world_day,report) SELECT $1,$2,'{}'::jsonb WHERE NOT EXISTS(SELECT 1 FROM world_community_day WHERE shard=$1 AND world_day>=$2) ON CONFLICT DO NOTHING",[shard,day]);
    if(!tick.rowCount){await db.query('COMMIT');return {shard,day,moved:0,status:'unchanged'};}
    const {rows}=await db.query(`SELECT e.entity_id AS npc_id,e.profile->>'district' AS district,e.profile->>'occupation' AS occupation,
     a.food,a.goods,a.material,a.hunger,a.health,a.age_hours,(e.profile ? 'bornHour') AS born,
