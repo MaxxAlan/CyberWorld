@@ -1,3 +1,4 @@
+import {readEnvironment} from './world-environment.mjs';
 import {prepareInfrastructure} from './world-infrastructure.mjs';
 import {provisionChildren} from './world-generations.mjs';
 import {parsePopulationAddress} from './world-population.mjs';
@@ -55,7 +56,8 @@ export function stepEconomy(input){
      after.goods!==before.goods+producedGoods)throw Error('ECONOMY_CONSERVATION');
   return {rows,trades,ledger:{before,after,producedFood,producedGoods,consumedFood}};
 }
-export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,multigen=false,infrastructure=false}={}){
+export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,multigen=false,infrastructure=false,environment=false}={}){
+  if(environment&&!infrastructure)throw new TypeError('Environment requires active infrastructure');
   if(infrastructure&&!multigen)throw new TypeError('Infrastructure requires multigeneration');
   if(multigen&&!life)throw new TypeError('Multigeneration requires life cycle');
   if(life&&!survival)throw new TypeError('Life cycle requires survival');
@@ -78,14 +80,16 @@ export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,m
         WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead'
         AND s.world_minute=$2 AND (a.last_hour IS NULL OR a.last_hour<$3)
         ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute,hour]);
+      const climate=environment?await readEnvironment(db,shard,Math.floor(hour/24)):null;
       const infra=infrastructure?await prepareInfrastructure(db,shard,hour,rows):null;
       const prepared=infra?infra.rows:rows;
       const care=multigen?provisionChildren(prepared):null;
-      const next=dynamic?stepDynamicEconomy(care?care.rows:prepared,hour,{allocation:infra?.allocation}):stepEconomy(prepared);
+      const next=dynamic?stepDynamicEconomy(care?care.rows:prepared,hour,{allocation:infra?.allocation,effects:climate?.effects}):stepEconomy(prepared);
+      if(climate)next.ledger.environment=climate;
       if(infra)next.ledger.infrastructure=infra.report;
       if(care)next.ledger.care=care.transfers;
       if(survival){const settled=settleSurvival(next.rows,{allocation:infra?.allocation});next.rows=settled.rows;next.ledger.survival=settled.ledger;}
-      const deaths=life?settleLife(next.rows,hour):null;
+      const deaths=life?settleLife(next.rows,hour,{effects:climate?.effects}):null;
       if(deaths){next.rows=deaths.rows;next.ledger.deaths=deaths.deaths;}
       let updated=0;
       if(next.rows.length){
