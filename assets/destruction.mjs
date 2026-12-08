@@ -1,10 +1,10 @@
 import {createFractureReview} from './fracture.mjs';
 // Gameplay tuning values, not measured material constants.
 const MATERIALS=Object.freeze({
- straw:Object.freeze({durability:2,color:0xd6b578,debrisColor:0xb79a58,bounce:.12,drag:.55,spread:1.25,lift:1.5,life:1.25,sound:'impactStraw',scale:[.45,1.6,.55]}),
- wood:Object.freeze({durability:3,color:0xcda36b,debrisColor:0x896039,bounce:.26,drag:.68,spread:1.2,lift:1.6,life:1.6,sound:'impactWood',scale:[.55,1.8,.75]}),
- stone:Object.freeze({durability:6,color:0xc6c1b2,debrisColor:0x88847b,bounce:.18,drag:.72,spread:.95,lift:1.35,life:1.8,sound:'impactStone',scale:[1,1,.85]}),
- metal:Object.freeze({durability:5,color:0xffd68b,debrisColor:0x9bafb5,bounce:.43,drag:.79,spread:1.45,lift:1.9,life:1.8,sound:'impactMetal',scale:[1.1,.45,1]})
+ straw:Object.freeze({density:0.2,durability:2,color:0xd6b578,debrisColor:0xb79a58,bounce:.12,drag:.55,spread:1.25,lift:1.5,life:1.25,sound:'impactStraw',scale:[.45,1.6,.55]}),
+ wood:Object.freeze({density:0.65,durability:3,color:0xcda36b,debrisColor:0x896039,bounce:.26,drag:.68,spread:1.2,lift:1.6,life:1.6,sound:'impactWood',scale:[.55,1.8,.75]}),
+ stone:Object.freeze({density:2.4,durability:6,color:0xc6c1b2,debrisColor:0x88847b,bounce:.18,drag:.72,spread:.95,lift:1.35,life:1.8,sound:'impactStone',scale:[1,1,.85]}),
+ metal:Object.freeze({density:7.5,durability:5,color:0xffd68b,debrisColor:0x9bafb5,bounce:.43,drag:.79,spread:1.45,lift:1.9,life:1.8,sound:'impactMetal',scale:[1.1,.45,1]})
 });
 export function materialProfile(kind){return Object.hasOwn(MATERIALS,kind)?MATERIALS[kind]:MATERIALS.wood;}
 export function contactMaterial(name){
@@ -29,8 +29,8 @@ export function createDurability(ids,max=3){
  }
  return {hit,reset(){for(const [id,n] of initial)health.set(id,n);},alive:id=>!health.has(id)||health.get(id)>0,stats:()=>({targets:health.size,destroyed:[...health.values()].filter(v=>v===0).length,health:Object.fromEntries(health)})};
 }
-export function createDestruction(T,scene,entries,materialMode=false,fractureMode=false,volumetric=false){
- const fracture=fractureMode?createFractureReview(T,scene,48,volumetric):null;
+export function createDestruction(T,scene,entries,materialMode=false,fractureMode=false,volumetric=false,fragmentCollision=false){
+ const fracture=fractureMode?createFractureReview(T,scene,48,volumetric,fragmentCollision):null;
  const anchors=entries.filter(({o})=>/^(Drill dummy \| torso|Practice target \| (straw effigy|body))$/.test(o.name));
  const groups=new Map(anchors.map(({id,o})=>[id,{origin:o.position.clone(),members:[],kind:contactMaterial(o.name)}]));
  const membership=new Map();

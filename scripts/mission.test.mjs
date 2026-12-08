@@ -636,3 +636,30 @@ test('convex planar fracture rejects open surfaces and invalid cuts',async()=>{
  assert.equal(splitConvex(cubeV,cubeI,3),null);
  assert.equal(splitConvex(cubeV,cubeI,0,0),null);
 });
+
+const fragment=(p,v,radius=.2,invMass=1,bounce=.5)=>({p:[...p],v:[...v],radius,invMass,bounce,drag:.7});
+test('fragment collision resolves overlap and conserves linear momentum for unequal masses',async()=>{
+ const {fragmentContact}=await import('../assets/fracture.mjs');
+ const a=fragment([0,0,0],[2,0,0],.3,1),b=fragment([.4,0,0],[-1,0,0],.3,.5);
+ const momentum=a.v[0]+2*b.v[0];
+ assert.equal(fragmentContact(a,b),true);
+ assert.ok(Math.abs(b.p[0]-a.p[0]-.6)<1e-9);
+ assert.ok(Math.abs(a.v[0]+2*b.v[0]-momentum)<1e-9);
+ assert.ok(b.v[0]>a.v[0]);
+});
+test('fragment collision does not add impulses to separating bodies',async()=>{
+ const {fragmentContact}=await import('../assets/fracture.mjs');
+ const a=fragment([0,0,0],[-1,0,0]),b=fragment([0,0,0],[1,0,0]);
+ assert.equal(fragmentContact(a,b),true);
+ assert.deepEqual(a.v,[-1,0,0]);assert.deepEqual(b.v,[1,0,0]);
+ assert.ok(a.p.every(Number.isFinite)&&b.p.every(Number.isFinite));
+});
+test('fragment simulation uses actual radius on terrain and resolves pair contacts',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const a=fragment([0,1,0],[0,0,0],.35),b=fragment([.1,1.2,0],[0,0,0],.2);
+ let contacts=0;
+ for(let i=0;i<120;i++){const stats=advanceFragments([a,b],1/60,()=>.1);contacts+=stats.contacts;}
+ assert.ok(contacts>0);assert.ok(a.p[1]>=.44999&&b.p[1]>=.29999);
+ assert.ok(Math.hypot(...a.p.map((x,i)=>x-b.p[i]))>=.54);
+ assert.ok([...a.p,...b.p,...a.v,...b.v].every(Number.isFinite));
+});

@@ -72,8 +72,51 @@ export function splitConvex(vertices,indices,axis=0,fraction=.47){
  if(audits.some(a=>!a.closed||a.volume<=1e-9)||Math.abs(audits[0].volume+audits[1].volume-original.volume)>Math.max(1e-8,original.volume*1e-6))return null;
  return {halves,audits,originalVolume:original.volume,capTriangles:ring.length*2};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false){
- const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0;
+// Approximate rigid fragment collision using bounding spheres, with inverse
+// mass weighting and restitution. Angular impulse is deliberately omitted.
+export function fragmentContact(a,b){
+ const r=a.radius+b.radius,delta=b.p.map((x,i)=>x-a.p[i]),len=Math.hypot(...delta);
+ if(len>=r)return false;
+ const n=len>1e-8?delta.map(v=>v/len):[1,0,0];
+ const wa=a.invMass,wb=b.invMass,sum=wa+wb;
+ if(sum<=0)return false;
+ const depth=r-len;
+ for(let k=0;k<3;k++){a.p[k]-=n[k]*depth*wa/sum;b.p[k]+=n[k]*depth*wb/sum;}
+ const speed=n.reduce((s,x,k)=>s+x*(b.v[k]-a.v[k]),0);
+ if(speed<0){
+  const e=Math.max(0,Math.min(1,a.bounce,b.bounce)),j=-(1+e)*speed/sum;
+  for(let k=0;k<3;k++){a.v[k]-=j*n[k]*wa;b.v[k]+=j*n[k]*wb;}
+ }
+ return true;
+}
+export function fragmentGround(a,terrain){
+ const floor=terrain(a.p[0],a.p[2])+a.radius;
+ if(!Number.isFinite(floor)||a.p[1]>floor)return false;
+ a.p[1]=floor;
+ if(a.v[1]<0){a.v[1]=Math.abs(a.v[1])<.3?0:-a.v[1]*a.bounce;a.v[0]*=a.drag;a.v[2]*=a.drag;}
+ return true;
+}
+export function advanceFragments(bodies,dt,terrain){
+ const step=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
+ if(!step)return {pairs:0,contacts:0,ground:0};
+ const substeps=Math.ceil(step/(1/120)),h=step/substeps;
+ let pairs=0,contacts=0,ground=0;
+ for(let n=0;n<substeps;n++){
+  for(const a of bodies){a.v[1]-=9.81*h;for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;}
+  for(let pass=0;pass<3;pass++){
+   for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++){
+    const a=bodies[i],b=bodies[j],r=a.radius+b.radius;
+    // Cheap axis rejection before calculating square roots.
+    if(a.p.some((x,k)=>Math.abs(x-b.p[k])>=r))continue;
+    pairs++;if(fragmentContact(a,b))contacts++;
+   }
+   for(const a of bodies)if(fragmentGround(a,terrain))ground++;
+  }
+ }
+ return {pairs,contacts,ground};
+}
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false){
+ const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
  function spawn(o,profile){
@@ -109,12 +152,24 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false){
    const dir=mesh.position.clone().sub(origin);dir.y=0;
    if(dir.lengthSq()<1e-8)dir.set(1,0,0);dir.normalize();
    const v=dir.multiplyScalar(profile.spread).add(new T.Vector3(0,profile.lift,0));
-   fragments.push({mesh,v,age:0,profile,spin:dir.x*2+1});emitted++;triangles+=part.triangles.length;
+   // Radius is measured about the fragment pivot, not geometry.boundingSphere.center.
+   let radius=.02;for(let i=0;i<pos.length;i+=3)radius=Math.max(radius,Math.hypot(pos[i],pos[i+1],pos[i+2]));
+   const density=profile.density??1,invMass=1/Math.max(.001,density*radius**3);
+   const body={p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag};
+   fragments.push({mesh,v,body,age:0,profile,spin:dir.x*2+1});emitted++;triangles+=part.triangles.length;
   }
   return parts.length;
  }
  function step(dt,terrain){
   dt=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
+  if(collision){
+   for(let i=fragments.length-1;i>=0;i--){const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life)remove(i);}
+   // Shrinking render meshes use matching shrinking proxies.
+   const bodies=fragments.map(f=>({...f.body,radius:f.body.radius*Math.min(1,(f.profile.life-f.age)*3)}));
+   lastCollision=advanceFragments(bodies,dt,terrain);
+   for(const f of fragments){f.mesh.position.fromArray(f.body.p);f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
+   return;
+  }
   for(let i=fragments.length-1;i>=0;i--){
    const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life){remove(i);continue;}
    f.v.y-=9.81*dt;f.mesh.position.addScaledVector(f.v,dt);
@@ -124,6 +179,6 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false){
    f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));
   }
  }
- function reset(){while(fragments.length)remove(fragments.length-1);}
- return {spawn,step,reset,dispose:reset,stats:()=>({active:fragments.length,capacity,emitted,triangles,closedSplits,fallbacks})};
+ function reset(){while(fragments.length)remove(fragments.length-1);lastCollision={pairs:0,contacts:0,ground:0};}
+ return {spawn,step,reset,dispose:reset,stats:()=>({active:fragments.length,capacity,emitted,triangles,closedSplits,fallbacks,collision:collision?lastCollision:null})};
 }
