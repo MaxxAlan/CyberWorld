@@ -834,3 +834,23 @@ test('swept broadphase produces identical chronological contacts to all pairs',a
  assert.deepEqual(a,b);
  assert.ok(fast.broadphaseChecks<full.broadphaseChecks*.25);
 });
+
+test('hybrid cape handles missing adapter and preserves CPU fallback',async()=>{
+ const {createHybridCapeCloth}=await import('../assets/avatar.mjs');
+ const c=createHybridCapeCloth({open:async()=>null});
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert.equal(c.stats().backend,'cpu');assert.ok(c.advance(.025,.5,[0,0,0])>0);
+ c.dispose();assert.equal(c.advance(.025,.5,[0,0,0]),0);
+});
+test('hybrid cape discards stale GPU results after reset and falls back on failure',async()=>{
+ const {createHybridCapeCloth,createCapeCloth}=await import('../assets/avatar.mjs');
+ let resolve,reject,closed=0,calls=0;
+ const session={step(){calls++;return new Promise((a,b)=>{resolve=a;reject=b;});},dispose(){closed++;}};
+ const c=createHybridCapeCloth({open:async()=>session});
+ const flush=()=>new Promise(r=>setTimeout(r,0));
+ await flush();assert.equal(c.stats().backend,'gpu');
+ c.advance(.025,.5,[0,0,0]);await flush();c.advance(.025,.5,[0,0,0]);assert.equal(calls,1);
+ c.reset();const old=createCapeCloth();old.advance(.025,.5,[0,0,0]);resolve(old.snapshot());await flush();assert.equal(c.stats().steps,0);
+ c.advance(.025,.5,[0,0,0]);await flush();reject(Error('device lost'));await flush();assert.equal(c.stats().backend,'cpu');assert.equal(closed,1);
+ assert.ok(c.advance(.025,.5,[0,0,0])>0);c.dispose();
+});

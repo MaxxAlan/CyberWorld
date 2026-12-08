@@ -15,6 +15,7 @@ export const CASES=[
  ['cloth','probeClothGPU',{grids:[[17,21]],steps:12}],
  ['cloth-xpbd','probeClothGPU',{grids:[[17,21]],steps:12,xpbd:true}],
  ['cloth-hash','probeClothGPU',{grids:[[17,21]],steps:12,hashed:true}],
+ ['cloth-resident','probeResidentClothGPU',{}],
  ['ragdoll','probeRagdollGPU',{steps:120}],
  ['ragdoll-self','probeRagdollGPU',{steps:120,selfCollision:true}],
  ['ragdoll-capsule','probeRagdollGPU',{steps:120,selfCollision:true,capsuleCollision:true}],

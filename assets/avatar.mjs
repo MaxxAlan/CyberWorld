@@ -1,3 +1,4 @@
+import {createResidentClothGPU} from './physics-webgpu.mjs';
 // Anatomy QA: continuous limb sleeves sampled from the animated bone chain.
 // This is a geometric blockout, not a replacement skinned production mesh.
 const vsub=(a,b)=>a.map((x,i)=>x-b[i]),vadd=(a,b)=>a.map((x,i)=>x+b[i]);
@@ -609,7 +610,42 @@ export function createCapeCloth(cols=17,rows=21){
   for(const [i,j,len,stiff] of edges)if(stiff===1)stretch=Math.max(stretch,vlen(vsub(points[i],points[j]))/len);
   return {vertices:points.length,constraints:edges.length,steps,maxStretch:stretch};
  }
- return {points,rest,advance,reset,stats};
+ function snapshot(){
+  const state=new Float32Array(points.length*8);
+  for(let i=0;i<points.length;i++)state.set([...points[i],fixed(i)?0:1,...prior[i],Math.floor(i/cols)/(rows-1)],i*8);
+  return {state,steps};
+ }
+ function adopt(s){
+  for(let i=0;i<points.length;i++){points[i].splice(0,3,...s.state.subarray(i*8,i*8+3));prior[i].splice(0,3,...s.state.subarray(i*8+4,i*8+7));}
+  steps=s.steps;simTime=steps*h;accumulator=0;
+ }
+ return {points,rest,advance,reset,stats,snapshot,adopt};
+}
+// Nonblocking resident GPU adapter. CPU retains the last valid state.
+export function createHybridCapeCloth({open=()=>createResidentClothGPU(),clock=()=>globalThis.performance?.now()??Date.now()}={}){
+ const cpu=createCapeCloth();let session=null,backend='initializing',reason=null,disposed=false,pending=false,generation=0,seed=true,accumulator=0,submitted=0,dropped=0,started=0;
+ const fallback=e=>{reason=String(e?.message??e);backend='cpu';session?.dispose();session=null;pending=false;generation++;accumulator=0;};
+ Promise.resolve().then(open).then(s=>{if(disposed){s?.dispose();return;}if(!s){fallback('WebGPU unavailable');return;}session=s;backend='gpu';seed=true;},e=>{if(!disposed)fallback(e);});
+ function advance(dt,drive=0,acceleration=[0,0,0]){
+  if(disposed)return 0;
+  if(backend!=='gpu')return cpu.advance(dt,drive,acceleration);
+  if(pending&&clock()-started>250){fallback('cloth readback timeout');return cpu.advance(dt,drive,acceleration);}
+  const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,Number.isFinite(x)?x:0));
+  const total=accumulator+clamp(dt,0,.05);dropped+=Math.max(0,total-.05);accumulator=Math.min(.05,total);
+  if(pending)return 0;
+  const n=Math.min(6,Math.floor((accumulator+1e-10)*120));if(!n)return 0;
+  accumulator=Math.max(0,accumulator-n/120);pending=true;started=clock();submitted+=n;
+  const epoch=generation,initial=seed?cpu.snapshot():null,active=session;seed=false;
+  Promise.resolve().then(()=>active.step(n,clamp(drive,0,1),acceleration.map(x=>clamp(x,-20,20)),initial)).then(result=>{
+   if(disposed||backend!=='gpu')return;
+   pending=false;if(epoch!==generation)return;
+   cpu.adopt(result);
+  },e=>{if(!disposed&&backend==='gpu')fallback(e);});
+  return n;
+ }
+ function reset(){cpu.reset();generation++;seed=true;accumulator=0;}
+ function dispose(){if(disposed)return;disposed=true;session?.dispose();session=null;backend='disposed';}
+ return {points:cpu.points,advance,reset,dispose,stats:()=>({...cpu.stats(),backend,reason,pending,submitted,droppedSeconds:dropped})};
 }
 function smoothFabric(T,geo){
  const p=geo.attributes.position,n=geo.attributes.normal,table=new Map(),keys=[];
@@ -754,7 +790,7 @@ export async function loadAvatar(T,GLTFLoader){
  model.getObjectByName('Torso').attach(carrier);carrier.add(cloak,trim);
  const a=cloak.geometry.attributes.position, b=trim.geometry.attributes.position;
  a.setUsage(T.DynamicDrawUsage);b.setUsage(T.DynamicDrawUsage);
- const clothReview=reviewParams.get('clothReview')==='1'?createCapeCloth():null;
+ const clothReview=reviewParams.get('gpuCape')==='1'?createHybridCapeCloth():reviewParams.get('clothReview')==='1'?createCapeCloth():null;
  let previousRoot=null,previousVelocity=null;
  function resetCloth(){clothReview?.reset();previousRoot=previousVelocity=null;}
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
@@ -798,5 +834,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth,ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }

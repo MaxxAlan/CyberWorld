@@ -1383,14 +1383,14 @@ fn clearance(@builtin(global_invocation_id) id:vec3<u32>){
  var a=nodes[id.x];if(a.p.w>0.0){a.p.z=min(a.p.z,-0.17);nodes[id.x]=a;}
 }
 `;
-export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[0,0,0],xpbd=false,hashed=false){
+export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[0,0,0],xpbd=false,hashed=false,startStep=0){
  if(!Number.isInteger(steps)||steps<1||steps>120||!Number.isInteger(passes)||passes<1||passes>12||![drive,...acceleration].every(Number.isFinite)||drive<0||drive>1)throw Error('invalid cloth controls');
  const a=fixture.state.slice(),n=a.length/8;
  for(let step=1;step<=steps;step++){
   const multipliers=new Map();
   for(let i=0;i<n;i++){
    const o=i*8;if(!a[o+3])continue;
-   const force=[-acceleration[0]*.7,-9.81,-drive*5.5+Math.sin(step/120*4.2+i*.12)*1.3*a[o+7]-acceleration[2]*.7];
+   const force=[-acceleration[0]*.7,-9.81,-drive*5.5+Math.sin((startStep+step)/120*4.2+i*.12)*1.3*a[o+7]-acceleration[2]*.7];
    for(let k=0;k<3;k++){const p=a[o+k];a[o+k]=p+(p-a[o+4+k])*.975+force[k]/14400;a[o+4+k]=p;}
   }
   for(let p=0;p<passes;p++){
@@ -2552,4 +2552,85 @@ export function coupledDestructionReference(fixture,steps=24){
   damage=raw.damage;
  }
  return {state:raw.state,damage,...components,rigid,corrected:state};
+}
+
+// Resident cloth buffers and pipelines persist between submissions.
+// Exactly one readback may be in flight.
+export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,cols=17,rows=21,passes=5}={}){
+ if(!gpuCapability(gpu).available)return null;
+ if(!Number.isInteger(passes)||passes<1||passes>12)throw Error('invalid cloth passes');
+ const fixture=makeGPUCloth(cols,rows),size=fixture.state.byteLength,groups=Math.ceil(cols*rows/64),buffers=[],xpbd=true,hashed=true;
+ let device=null,disposed=false,busy=false,lost=false,stepsDone=0;
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return null;
+  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:hashed?HASH_CLOTH_WGSL:xpbd?XPBD_CLOTH_WGSL:CLOTH_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('cloth WGSL compilation failed: '+info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
+  const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  const advance=await compile('advance'),tick=await compile('tick'),constrain=await compile(xpbd?'xpbd':'constrain'),clearance=await compile('clearance'),tether=xpbd?await compile('tether'):null,separate=xpbd?await compile(hashed?'separateHash':'separate'):null;
+  const clearHash=hashed?await compile('clearHash'):null,insertHash=hashed?await compile('insertHash'):null;
+
+  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+    const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),clock=alloc(4,U.STORAGE|U.COPY_DST),config=alloc(16,U.UNIFORM|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
+    device.queue.writeBuffer(config,0,new Float32Array([.6,0,0,cols]));
+    const bind=(p,entries)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
+    const ab=bind(advance,[[0,state],[2,clock],[3,config]]),tb=bind(tick,[[2,clock]]),cb=bind(clearance,[[0,state]]);
+    const scratch=xpbd?alloc(size,U.STORAGE|U.COPY_SRC):null,tethers=xpbd?alloc(fixture.tethers.byteLength,U.STORAGE|U.COPY_DST):null;
+    if(xpbd)device.queue.writeBuffer(tethers,0,fixture.tethers);
+    const buckets=hashed?Math.max(64,2**Math.ceil(Math.log2(cols*rows*4))):0;
+    const heads=hashed?alloc(buckets*4,U.STORAGE):null,links=hashed?alloc(cols*rows*4,U.STORAGE):null;
+    const clearBind=hashed?bind(clearHash,[[7,heads]]):null,insertBind=hashed?bind(insertHash,[[0,state],[3,config],[7,heads],[8,links]]):null;
+    const tetherBind=xpbd?bind(tether,[[0,state],[3,config],[6,tethers]]):null,selfBind=xpbd?bind(separate,hashed?[[0,state],[3,config],[5,scratch],[7,heads],[8,links]]:[[0,state],[3,config],[5,scratch]]):null;
+    const colorBinds=fixture.colors.map(color=>{
+     const data=new ArrayBuffer(color.length*16),v=new DataView(data);
+     color.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setFloat32(o+12,e.stiff,true);});
+     const buffer=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(buffer,0,data);
+     const lambda=xpbd?alloc(color.length*4,U.STORAGE|U.COPY_DST):null;
+     return {bind:bind(constrain,xpbd?[[0,state],[1,buffer],[4,lambda]]:[[0,state],[1,buffer]]),groups:Math.ceil(color.length/64),lambda};
+    });
+
+  device.queue.writeBuffer(state,0,fixture.state);device.queue.writeBuffer(clock,0,new Uint32Array([0]));
+  async function step(steps,drive=0,acceleration=[0,0,0],seed=null){
+   if(disposed||lost||busy)throw Error('cloth session unavailable or busy');
+   if(!Number.isInteger(steps)||steps<1||steps>6||!Number.isFinite(drive)||drive<0||drive>1||acceleration.length!==3||!acceleration.every(Number.isFinite))throw Error('invalid cloth step');
+   if(seed&&(!(seed.state instanceof Float32Array)||seed.state.length!==fixture.state.length||!seed.state.every(Number.isFinite)||!Number.isInteger(seed.steps)||seed.steps<0||seed.steps>0xffffff00))throw Error('invalid cloth seed');
+   busy=true;
+   try{
+    if(seed){device.queue.writeBuffer(state,0,seed.state);device.queue.writeBuffer(clock,0,new Uint32Array([seed.steps]));stepsDone=seed.steps;}
+    device.queue.writeBuffer(config,0,new Float32Array([drive,acceleration[0],acceleration[2],cols]));
+     const encoder=device.createCommandEncoder();
+     const pass=(p,b,n)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(n);c.end();};
+     for(let s=0;s<steps;s++){
+      if(xpbd)for(const color of colorBinds)encoder.clearBuffer(color.lambda);
+      pass(advance,ab,groups);pass(tick,tb,1);
+      for(let k=0;k<passes;k++){for(const color of colorBinds)pass(constrain,color.bind,color.groups);if(xpbd){pass(tether,tetherBind,groups);if(hashed){pass(clearHash,clearBind,Math.ceil(buckets/64));pass(insertHash,insertBind,groups);}pass(separate,selfBind,groups);encoder.copyBufferToBuffer(scratch,0,state,0,size);}pass(clearance,cb,groups);}
+     }
+
+    encoder.copyBufferToBuffer(state,0,read,0,size);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let actual;
+    try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    const metrics=clothMetrics(fixture,actual);
+    if(disposed||lost||!metrics.finite||metrics.anchorError>1e-6||metrics.maxBackPenetration>1e-6||metrics.maxStretch>1.5)throw Error('resident cloth safety gate failed');
+    stepsDone+=steps;return {state:actual,steps:stepsDone,metrics};
+   }finally{busy=false;}
+  }
+  return {step,dispose,fixture};
+ }catch(e){dispose();throw e;}
+}
+export async function probeResidentClothGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let session;
+ try{
+  session=await createResidentClothGPU({gpu});if(!session)return report;
+  const f=session.fixture,first=await session.step(3,.6),second=await session.step(3,.6),expected=clothReference(f,6,5,.6,[0,0,0],true,true);
+  const parity=compareGPUResult(second.state,expected,.001);
+  const reset=await session.step(3,.6,[0,0,0],{state:f.state,steps:0});
+  const resetParity=compareGPUResult(reset.state,first.state,.001);
+  const changed=await session.step(2,1,[4,0,-3]),changedExpected=clothReference({...f,state:reset.state},2,5,1,[4,0,-3],true,true,3);
+  const driveParity=compareGPUResult(changed.state,changedExpected,.001);
+  const pass=parity.pass&&resetParity.pass&&driveParity.pass&&second.steps===6&&reset.steps===3&&changed.steps===5;
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,parity,resetParity,driveParity,metrics:changed.metrics}]};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{session?.dispose();}
 }
