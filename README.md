@@ -746,3 +746,24 @@ commands, not a running scheduler. No all-world population, NPC spatial
 movement, economy, relation generation, autonomous dialogue, persistent
 world clock, browser synchronization or database acceptance is claimed.
 The public browser build is unchanged.
+
+### Persistent clock and autonomous shard scheduler (V1.11)
+
+Apply `server/schema/world-clock.sql` after the V1.10 migration.
+The clock begins at world minute 480, advances one minute per five seconds
+of database time and stores a monotonic high-water mark. Configure one
+development scheduler process with DATABASE_URL and WORLD_ACTIVE_SHARDS
+(e.g. 1,2), then run `node server/scheduler.mjs`. It ticks existing
+materialized shards sequentially, at most 64 per pass, without overlapping
+runs. Failed partial batches may retry; already written state rejects
+repeated minutes. The process resumes from the persistent clock, skipping
+intermediate offline minutes rather than replaying events.
+
+On startup the worker builds symmetric, deterministic district-local
+acquaintance links between existing generated NPCs, with at most two
+outgoing links per NPC in each generated pass. Inserts never replace
+existing relations. Relations are additive; later district changes do not
+remove old links. Shard zero remains reserved. Six new contract tests are
+wired into CI. No distributed scheduler lease, active-shard discovery,
+full-world simulation, dynamic social decisions, or database acceptance is
+claimed. The public game remains unchanged.
