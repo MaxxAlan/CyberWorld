@@ -38,7 +38,8 @@ def main():
                 browser = p.chromium.launch(channel="chromium", headless=True, args=FLAGS)
                 report["browser"] = browser.version
                 try:
-                    for name, mobile, checkpoint in [("desktop-entry", False, None), ("mobile-water", True, 5)]:
+                    for name, mobile, checkpoint in [("desktop-entry", False, None), ("mobile-water", True, 5),
+                                                       ("desktop-training", False, 3), ("desktop-boss", False, 4)]:
                         case = {"name": name, "pass": False, "checks": {}, "errors": [], "warnings": [], "requests_failed": []}
                         report["cases"].append(case)
                         context = browser.new_context(viewport={"width": 420 if mobile else 960, "height": 820 if mobile else 640},
@@ -76,7 +77,7 @@ def main():
                             check("all_physics_modules_registered", all(start.get(k) is not None for k in ["cloth", "ragdoll", "destruction", "softBody", "water"]))
                             check("adaptive_mode", start["adaptivePhysics"])
                             page.wait_for_function("window.__cwQA.cloth.steps > 0", timeout=30000)
-                            if not mobile:
+                            if name == "desktop-entry":
                                 z = start["z"]
                                 held("w", f"window.__cwQA.z > {z + 0.5}")
                                 check("forward_W", state()["z"] > z)
@@ -86,7 +87,7 @@ def main():
                                 page.keyboard.press("r")
                                 page.wait_for_function("window.__cwQA.step === 0 && Math.abs(window.__cwQA.z-16) < 0.15", timeout=30000)
                                 check("checkpoint_R", True)
-                            else:
+                            elif name == "mobile-water":
                                 check("checkpoint_resume", start["step"] == 5 and start["weapon"])
                                 # Real touch input through Chromium, not an injected mission-state change.
                                 pad = page.locator('[data-cw-dir="left"]')
@@ -104,9 +105,43 @@ def main():
                                 held("s", "window.__cwQA.z < 111.8")
                                 page.wait_for_function("window.__cwQA.water.awake && window.__cwQA.water.steps > 0 && window.__cwQA.water.maxWave > 0", timeout=40000)
                                 check("water_footstep_response", True)
+                            elif name == "desktop-training":
+                                check("training_checkpoint", start["step"] == 3 and start["weapon"])
+                                page.locator("#mapStage").focus()
+                                page.keyboard.press("e")
+                                page.keyboard.press("j")
+                                page.keyboard.press("Space")
+                                page.wait_for_function("window.__cwQA.step === 4", timeout=30000)
+                                check("strike_and_dodge_complete_training", True)
+                                saved = page.evaluate(f"JSON.parse(localStorage.getItem({json.dumps(SAVE)}))")
+                                check("training_progress_persisted", saved["step"] == 4)
+                            elif name == "desktop-boss":
+                                check("boss_checkpoint", start["step"] == 4 and start["weapon"])
+                                page.locator("#mapStage").focus()
+                                page.keyboard.press("e")
+                                page.wait_for_function("window.__cwQA.phase === 'warn'", timeout=60000)
+                                page.keyboard.press("Space")
+                                page.wait_for_function("window.__cwQA.phase === 'open'", timeout=60000)
+                                check("dodge_prevents_damage", page.locator("#cwHP").evaluate("(el) => el.value") == 100)
+                                page.keyboard.press("j")
+                                page.wait_for_function("document.querySelector('#cwBoss').value === 75", timeout=30000)
+                                check("strike_damages_exposed_boss", True)
+                                # Deliberately take damage in a new encounter, without state injection.
+                                page.keyboard.press("r")
+                                page.wait_for_function("!window.__cwQA.phase && !window.__cwQA.ragdoll.active", timeout=30000)
+                                page.keyboard.press("e")
+                                page.wait_for_function("window.__cwQA.ragdoll.active && window.__cwQA.ragdoll.steps > 0", timeout=120000)
+                                check("lethal_hit_activates_ragdoll", True)
+                                case["ragdoll_evidence"] = state()["ragdoll"]
+                                page.screenshot(path=str(out / "desktop-boss-ragdoll.png"), timeout=30000)
+                                page.keyboard.press("r")
+                                page.wait_for_function("!window.__cwQA.ragdoll.active && document.querySelector('#cwHP').value === 100", timeout=30000)
+                                check("recover_clears_ragdoll_and_restores_hp", True)
                             case["final"] = state()
                             # CPU fallback is functional but not evidence of GPU gameplay.
-                            case["gpu_backends"] = {key: case["final"][key].get("backend") for key in ("cloth", "water")}
+                            case["gpu_backends"] = {key: case["final"][key].get("backend") for key in ("cloth", "water", "ragdoll", "softBody")}
+                            if "ragdoll_evidence" in case:
+                                case["gpu_backends"]["ragdoll"] = case["ragdoll_evidence"].get("backend")
                             check("no_unhandled_js_errors", not case["errors"])
                             case["pass"] = True
                         except Exception as exc:
@@ -121,7 +156,7 @@ def main():
                             context.close()
                 finally:
                     browser.close()
-            report["status"] = "verified" if len(report["cases"]) == 2 and all(c["pass"] for c in report["cases"]) else "failed"
+            report["status"] = "verified" if len(report["cases"]) == 4 and all(c["pass"] for c in report["cases"]) else "failed"
             server.shutdown()
             server.server_close()
             server = None
