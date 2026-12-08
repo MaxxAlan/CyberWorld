@@ -40,7 +40,7 @@ BEGIN
    RAISE EXCEPTION 'Reserved family birth slot';
  END IF;
  RETURN NEW;
-END $$;
+END; $;
 CREATE TRIGGER world_family_slot_guard BEFORE INSERT ON world_entity
  FOR EACH ROW EXECUTE FUNCTION world_guard_family_slot();
 COMMIT;
