@@ -1067,3 +1067,14 @@ test('face microdetail maps are bounded, periodic and material-specific',async()
  }
  assert.notEqual(faceMicroHeight('skin',.03,.06),faceMicroHeight('hair',.03,.06));
 });
+
+
+test('facial morph deltas stay localized, finite and bounded',async()=>{
+ const {faceBlockout,faceRigDeltas,faceRigWeights}=await import('../assets/avatar.mjs');
+ const p=faceBlockout(true).positions,d=faceRigDeltas(p);
+ assert.deepEqual(Object.keys(d),['jawOpen','lipRound','browTension','eyeSquint']);
+ for(const v of Object.values(d)){assert.equal(v.length,p.length);assert.ok(v.every(x=>Number.isFinite(x)&&Math.abs(x)<=.025));assert.ok(v.some(x=>Math.abs(x)>.0001));}
+ const idle=faceRigWeights(),speaking=faceRigWeights({tension:1,breath:1},{open:1,round:1});
+ assert.ok(speaking.jawOpen>idle.jawOpen);assert.equal(speaking.lipRound,1);
+ assert.ok(Object.values(faceRigWeights({tension:Infinity,blink:-2},{open:NaN,round:10})).every(x=>x>=0&&x<=1));
+});

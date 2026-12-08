@@ -475,7 +475,31 @@ function faceDetailTexture(T,kind){
  map.wrapS=map.wrapT=T.RepeatWrapping;map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;map.needsUpdate=true;
  return map;
 }
-function makeHeadCandidate(T,highDetail=false,lookdev=false){
+// Four independent, bounded facial blendshape weights. Speech input is
+// normalized viseme weights, not audio recognition or phoneme generation.
+export function faceRigWeights(state={},speech={}){
+ const clamp=x=>Math.max(0,Math.min(1,Number.isFinite(x)?x:0));
+ const tension=clamp(state.tension),breath=clamp(state.breath);
+ return {jawOpen:Math.min(1,.08+.15*breath+.12*tension+.7*clamp(speech.open)),
+  lipRound:clamp(speech.round),browTension:tension,eyeSquint:Math.max(clamp(state.blink),.35*tension)};
+}
+export function faceRigDeltas(positions){
+ const out=Object.fromEntries(['jawOpen','lipRound','browTension','eyeSquint'].map(k=>[k,new Float32Array(positions.length)]));
+ const bell=(x,c,w)=>Math.exp(-(((x-c)/w)**2));
+ for(let i=0;i<positions.length;i+=3){
+  const [x,y,z]=positions.slice(i,i+3),s=Math.abs(x),front=Math.max(0,Math.min(1,z/.075));
+  const jaw=bell(y,1.379,.047)*bell(s,0,.10)*front;
+  const lip=bell(y,1.423,.014)*bell(s,0,.05)*front;
+  const brow=bell(y,1.544,.018)*bell(s,.047,.029)*front;
+  const lid=bell(y,1.514,.018)*bell(s,.046,.025)*front;
+  out.jawOpen[i+1]=-.014*jaw;out.jawOpen[i+2]=-.003*jaw;
+  out.lipRound[i]=-.22*x*lip;out.lipRound[i+2]=.006*lip;
+  out.browTension[i+1]=-.005*brow;out.browTension[i+2]=.003*brow;
+  out.eyeSquint[i+1]=-.18*(y-1.514)*lid;
+ }
+ return out;
+}
+function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false){
  const head=new T.Group();head.name=highDetail?'QA / refined anatomical head':'QA / unmasked anatomy blockout';
  const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
  const lips=new T.MeshStandardMaterial({color:0x8a4d44,roughness:.72});
@@ -488,14 +512,20 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false){
  if(lookdev){skin.bumpMap=skinMap;skin.bumpScale=.0012;hair.bumpMap=hairMap;hair.bumpScale=.0018;white.roughness=.31;iris.roughness=.24;lips.roughness=.48;}
  const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
  const {positions,indices}=faceBlockout(highDetail),geo=new T.BufferGeometry();
- head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3};
+ head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3,facialRig,morphTargets:0,rigFrames:0,maxJawOpen:0};
  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
  if(lookdev){const uv=[];for(let i=0;i<positions.length;i+=3)uv.push(positions[i]*22,positions[i+1]*22);geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));}
  const colors=[];
  for(let k=0;k<positions.length;k+=3)colors.push(...skinTone(positions[k],positions[k+1],positions[k+2]));
  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
  const complexion=skin.clone();complexion.vertexColors=true;
+ const morphs=facialRig?faceRigDeltas(positions):null;
+ if(morphs){
+  geo.morphTargetsRelative=true;
+  geo.morphAttributes.position=Object.entries(morphs).map(([name,delta])=>{const attr=new T.BufferAttribute(delta,3);attr.name=name;return attr;});
+ }
  const mesh=new T.Mesh(geo,complexion);head.add(mesh);
+ head.userData.meshStats.morphTargets=mesh.morphTargetInfluences?.length??0;
  const sphere=new T.SphereGeometry(1,highDetail?40:24,highDetail?24:16);
  const oval=(name,material,x,y,z,sx,sy,sz)=>{
   const o=new T.Mesh(sphere,material);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);head.add(o);return o;
@@ -535,6 +565,13 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false){
    p.needsUpdate=true;g.computeVertexNormals();
   }
   const {blink,gazeX,gazeY,tension,breath}=state;
+  const weights=facialRig?faceRigWeights(state,run.viseme):null;
+  if(weights&&mesh.morphTargetDictionary){
+   for(const [name,value] of Object.entries(weights))mesh.morphTargetInfluences[mesh.morphTargetDictionary[name]]=value;
+   head.userData.meshStats.rigFrames++;
+   head.userData.meshStats.maxJawOpen=Math.max(head.userData.meshStats.maxJawOpen,weights.jawOpen);
+   head.userData.meshStats.weights=weights;
+  }
   for(const {s,globe,eyeIris,eyePupil,brow,lid,gloss} of eyes){
    const aperture=Math.max(.05,1-blink);
    globe.scale.y=.009*aperture;
@@ -546,7 +583,8 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false){
   }
   upper.scale.x=.030*(1-.08*tension);
   lower.scale.x=.028*(1-.08*tension);
-  lower.position.y=1.418-.002*breath-.002*tension;
+  lower.position.y=1.418-.002*breath-.002*tension-(weights?.jawOpen??0)*.008;
+  if(weights){upper.scale.x*=1-.18*weights.lipRound;lower.scale.x*=1-.18*weights.lipRound;}
  };
  return head;
 }
@@ -891,7 +929,7 @@ export async function loadAvatar(T,GLTFLoader){
  let headCandidate=false,faceStep=null,faceTime=0,headMeshStats=null;
  if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
   const headParams=new URLSearchParams(globalThis.location?.search??'');
-  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1'),bone=model.getObjectByName('Head');
+  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1',headParams.get('facialRig')==='1'),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
    const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;faceStep=candidate.userData.stepFace;}
  }

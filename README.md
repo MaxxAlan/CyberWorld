@@ -277,3 +277,13 @@ ribbons have explicit UVs. These are local material approximations, not a
 photographic skin scan, subsurface scattering solver or strand groom.
 The boss browser QA now confirms the recovery generation and restarted warning
 phase before waiting for actual lethal ragdoll simulation; no damage is injected.
+
+### Facial morph rig (V0.74)
+
+`facialRig=1` with the head review enables four relative mesh morph targets:
+jaw opening, lip rounding, brow tension and eye squint. Localized analytic
+deltas preserve mesh topology and the existing skeleton. Breathing, combat
+tension and blink channels drive weights; optional `run.viseme.open/round`
+accept normalized external viseme values. No audio-to-phoneme or dialogue
+synchronization system is implemented yet. This is a procedural expression
+prototype, not an anatomical muscle solver or a production facial rig.
