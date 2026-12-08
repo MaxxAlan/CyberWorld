@@ -853,3 +853,27 @@ are not yet verified. The prototype has no real dialogue, completed help,
 economic exchange, player interactions, authored-map collision or
 browser synchronization; social relations and event ledger can grow
 over time and require a retention policy. Shard zero is unchanged.
+
+### NPC economy and subsistence (V1.16)
+
+Apply `server/schema/world-economy.sql` after the contact migration.
+Enable WORLD_NPC_ECONOMY=1 on the scheduler. Each materialized generated
+NPC receives an initial endowment of 20 coins and four food units.
+Each observed economic hour applies bounded occupation-dependent
+production, hunger, consumption and a fixed-price abstract shard market.
+Farmers and cooks produce food; several other occupations produce
+generic goods. Food and goods transfers conserve money and inventory;
+production and consumption are explicitly counted. At most 32 trades
+occur per shard hour. Balances, inventory and hunger have explicit caps.
+A shard advisory lock, persistent hour watermark and checked atomic
+upserts prevent replay and partial settlement. Missed hours are not
+replayed and NPCs first appearing mid-hour wait until the next hour.
+
+Seven contract tests passed using a JavaScript assertion harness with
+mock SQL against committed source. Node CI and actual PostgreSQL
+acceptance remain unverified. The prototype does not yet model wages,
+production inputs, merchant resale profit, starvation death, price
+formation, trade proximity, durable per-trade ledger, player economy,
+or economy-driven NPC intentions. Market access is shard-wide and
+deterministic ordering may favor lower IDs. Shard zero and the browser
+game remain unchanged.
