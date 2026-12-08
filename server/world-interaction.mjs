@@ -34,6 +34,13 @@ export function createNPCInteractionEngine(pool){
       await db.query('BEGIN');
       // Same lock as V1.14: no concurrent motion update during contact validation.
       await db.query('SELECT pg_advisory_xact_lock($1::integer,$2::integer)',[1414,shard]);
+      const tick=await db.query(`INSERT INTO world_contact_tick(shard,last_minute) VALUES($1,$2)
+        ON CONFLICT(shard) DO UPDATE SET last_minute=EXCLUDED.last_minute
+        WHERE world_contact_tick.last_minute<EXCLUDED.last_minute`,[shard,minute]);
+      if(!tick.rowCount){
+        await db.query('COMMIT');
+        return {shard,visited:0,completed:0,shared:0};
+      }
       const {rows}=await db.query(`SELECT e.entity_id,s.action,i.intent,i.target_id,m.x,m.z,m.activity
         FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
         JOIN world_npc_intent i ON i.npc_id=e.entity_id JOIN world_npc_motion m ON m.npc_id=e.entity_id
