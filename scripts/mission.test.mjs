@@ -854,3 +854,22 @@ test('hybrid cape discards stale GPU results after reset and falls back on failu
  c.advance(.025,.5,[0,0,0]);await flush();reject(Error('device lost'));await flush();assert.equal(c.stats().backend,'cpu');assert.equal(closed,1);
  assert.ok(c.advance(.025,.5,[0,0,0])>0);c.dispose();
 });
+
+test('real pose ragdoll fixture preserves world positions, constraints and active boxes',async()=>{
+ const {createRagdoll}=await import('../assets/ragdoll.mjs');
+ const {makeGPURagdoll}=await import('../assets/physics-webgpu.mjs');
+ const source=makeGPURagdoll(1).state,pose=Array.from({length:16},(_,i)=>Array.from(source.subarray(i*8,i*8+3)));
+ const c=createRagdoll(pose,[1,0,0],{selfCollision:true,capsuleCollision:true,boxes:[{id:1,min:[0,0,0],max:[1,1,1]},{id:2,min:[2,0,0],max:[3,1,1]}],isBoxActive:id=>id===2});
+ const f=c.fixture();assert.equal(f.constraints.filter(e=>e.minimum===0).length,21);assert.equal(f.boxes.length,1);assert.deepEqual(f.boxes[0].min,[2,0,0]);assert.deepEqual(Array.from(f.state.slice(0,3)),pose[0]);assert.ok(f.capsulePairs.length>0);
+});
+test('hybrid ragdoll keeps one submission and falls back after a prop changes',async()=>{
+ const {createHybridRagdoll}=await import('../assets/ragdoll.mjs');
+ const {makeGPURagdoll}=await import('../assets/physics-webgpu.mjs');
+ const source=makeGPURagdoll(1).state,pose=Array.from({length:16},(_,i)=>Array.from(source.subarray(i*8,i*8+3)));
+ let active=true,resolve,calls=0,closed=0;const flush=()=>new Promise(r=>setTimeout(r,0));
+ const c=createHybridRagdoll(pose,[1,0,0],{clock:()=>0,boxes:[{id:1,min:[10,0,0],max:[11,1,1]}],isBoxActive:()=>active,openGPU:async()=>({step(){calls++;return new Promise(r=>resolve=r);},dispose(){closed++;}})});
+ await flush();assert.equal(c.stats().backend,'gpu');
+ c.advance(.025,()=>0);await flush();c.advance(.025,()=>0);assert.equal(calls,1);
+ active=false;c.advance(.025,()=>0);assert.equal(c.stats().backend,'cpu');assert.equal(closed,1);const steps=c.stats().steps;
+ resolve({state:source,steps:99});await flush();assert.equal(c.stats().steps,steps);c.dispose();
+});

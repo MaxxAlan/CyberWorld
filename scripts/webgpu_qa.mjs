@@ -20,6 +20,7 @@ export const CASES=[
  ['ragdoll-self','probeRagdollGPU',{steps:120,selfCollision:true}],
  ['ragdoll-capsule','probeRagdollGPU',{steps:120,selfCollision:true,capsuleCollision:true}],
  ['ragdoll-props','probeRagdollGPU',{steps:120,propCollision:true}],
+ ['ragdoll-resident','probeResidentRagdollGPU',{}],
  ['soft-body','probeSoftBodyGPU',{steps:120}],
  ['soft-impact','probeSoftBodyGPU',{steps:120,impact:true}],
  ['destruction','probeDestructionGPU',{steps:24}],

@@ -2634,3 +2634,70 @@ export async function probeResidentClothGPU({gpu=globalThis.navigator?.gpu}={}){
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{session?.dispose();}
 }
+
+// A single spawned ragdoll owns its real pose, constraints and world-space
+// static colliders. The caller can retire it when scene colliders change.
+export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator?.gpu}={}){
+ if(!gpuCapability(gpu).available)return null;
+ if(fixture.count!==1||fixture.state.length!==128||!fixture.state.every(Number.isFinite)||!fixture.constraints.length)throw Error('invalid resident ragdoll');
+ const propCollision=fixture.boxes.length>0,capsuleCollision=fixture.capsulePairs.length>0||propCollision;
+ const buffers=[],size=fixture.state.byteLength;
+ let device=null,disposed=false,busy=false,lost=false,stepsDone=0;
+ function dispose(){if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();}
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return null;
+  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;
+  if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:propCollision?RAGDOLL_PROP_WGSL:capsuleCollision?RAGDOLL_CAPSULE_WGSL:RAGDOLL_GPU_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
+  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),read=alloc(size,U.COPY_DST|U.MAP_READ);
+  const data=new ArrayBuffer(fixture.constraints.length*16),v=new DataView(data);
+  fixture.constraints.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setUint32(o+12,e.minimum,true);});
+  const constraints=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(constraints,0,data);
+  const bindings=[state,constraints];
+  if(capsuleCollision){
+   const pairs=fixture.capsulePairs,data=new ArrayBuffer(Math.max(1,pairs.length)*32),v=new DataView(data);
+   pairs.forEach((e,i)=>{const o=i*32;[e.a,e.b,e.c,e.d].forEach((x,k)=>v.setUint32(o+k*4,x,true));v.setFloat32(o+16,e.len,true);});
+   const buffer=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(buffer,0,data);bindings.push(buffer);
+  }
+  if(propCollision){const data=new Float32Array(fixture.boxes.length*8);fixture.boxes.forEach((box,i)=>data.set([...box.min,0,...box.max,0],i*8));const buffer=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(buffer,0,data);bindings.push(buffer);}
+  const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:bindings.map((buffer,binding)=>({binding,resource:{buffer}}))});
+  device.queue.writeBuffer(state,0,fixture.state);
+  async function step(steps,seed=null){
+   if(disposed||busy||lost)throw Error('ragdoll session unavailable or busy');
+   if(!Number.isInteger(steps)||steps<1||steps>6)throw Error('invalid ragdoll steps');
+   if(seed&&(!(seed.state instanceof Float32Array)||seed.state.length!==128||!seed.state.every(Number.isFinite)||!Number.isSafeInteger(seed.steps)||seed.steps<0))throw Error('invalid ragdoll seed');
+   busy=true;
+   try{
+    if(seed){device.queue.writeBuffer(state,0,seed.state);stepsDone=seed.steps;}
+    const encoder=device.createCommandEncoder();
+    for(let i=0;i<steps;i++){const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(1);p.end();}
+    encoder.copyBufferToBuffer(state,0,read,0,size);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let actual;
+    try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    const metrics=ragdollGPUMetrics(fixture,actual);
+    if(disposed||lost||!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04||metrics.maxSelfOverlap>.02||metrics.maxCapsuleOverlap>.02||metrics.maxPropOverlap>.001)throw Error('resident ragdoll safety gate failed');
+    stepsDone+=steps;return {state:actual,steps:stepsDone,metrics};
+   }finally{busy=false;}
+  }
+  return {step,dispose};
+ }catch(e){dispose();throw e;}
+}
+export async function probeResidentRagdollGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let session;
+ try{
+  const f=makeGPURagdoll(1,true,true,true);
+  // Translate both the rig and colliders to a non-origin gameplay position.
+  for(let i=0;i<16;i++){f.state[i*8]+=12;f.state[i*8+4]+=12;f.state[i*8+2]+=20;f.state[i*8+6]+=20;}
+  f.boxes=f.boxes.map(b=>({min:b.min.map((x,k)=>x+[12,0,20][k]),max:b.max.map((x,k)=>x+[12,0,20][k])}));
+  session=await createResidentRagdollGPU(f,{gpu});if(!session)return report;
+  const first=await session.step(3),second=await session.step(3),expected=ragdollGPUReference(f,6),parity=compareGPUResult(second.state,expected,.025);
+  const reset=await session.step(3,{state:f.state,steps:0}),resetParity=compareGPUResult(reset.state,first.state,.001);
+  const pass=parity.pass&&resetParity.pass&&second.steps===6&&reset.steps===3;
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,parity,resetParity,metrics:second.metrics}]};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{session?.dispose();}
+}

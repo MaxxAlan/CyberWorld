@@ -1,3 +1,4 @@
+import {createResidentRagdollGPU} from './physics-webgpu.mjs';
 // Debug ragdoll: distance-constrained particle rig. No skinned mesh replacement.
 export const RAGDOLL_JOINTS=['Hips','Torso','Neck','Head','UpperArmL','LowerArmL','PalmL','UpperArmR','LowerArmR','PalmR','UpperLegL','LowerLegL','FootL','UpperLegR','LowerLegR','FootR'];
 const links=[[0,1],[1,2],[2,3],[1,4],[4,5],[5,6],[1,7],[7,8],[8,9],[0,10],[10,11],[11,12],[0,13],[13,14],[14,15]];
@@ -147,7 +148,50 @@ export function createRagdoll(positions,impulse=[0,0,0],options={}){
   return n;
  }
  function stats(){return {joints:points.length,constraints:constraints.length,angleLimits:hinges.length,maxSpanViolation:Math.max(0,...hinges.map(([i,j,min])=>min-dist(points[i],points[j]))),steps,groundContacts,selfPairs:pairs.length,selfContacts,propContacts,capsulePairs:capsulePairs.length,capsuleContacts,maxCapsuleOverlap:Math.max(0,...capsulePairs.map(([a,b,c,d,min])=>min-closestSegments(points[a],points[b],points[c],points[d]).distance)),maxSelfOverlap:Math.max(0,...pairs.map(([i,j,min])=>min-dist(points[i],points[j]))),maxLengthError:Math.max(...constraints.map(([i,j,len])=>Math.abs(dist(points[i],points[j])-len)))};}
- return {points,advance,stats};
+ function snapshot(){
+  const state=new Float32Array(128);
+  for(let i=0;i<16;i++)state.set([...points[i],radius[i],...prior[i],0],i*8);
+  return {state,steps};
+ }
+ function activeProps(){return activeBoxes.filter(b=>!options.isBoxActive||options.isBoxActive(b.id));}
+ function fixture(){
+  return {count:1,state:snapshot().state,constraints:[...constraints.map(([a,b,len])=>({a,b,len:Math.fround(len),minimum:0})),...hinges.map(([a,b,len])=>({a,b,len:Math.fround(len),minimum:1})),...pairs.filter(e=>e[2]>1e-6).map(([a,b,len])=>({a,b,len:Math.fround(len),minimum:2}))],capsulePairs:capsulePairs.map(([a,b,c,d,len])=>({a,b,c,d,len:Math.fround(len)})),boxes:activeProps().map(b=>({min:[...b.min],max:[...b.max]}))};
+ }
+ function adopt(s){
+  for(let i=0;i<16;i++){points[i].splice(0,3,...s.state.subarray(i*8,i*8+3));prior[i].splice(0,3,...s.state.subarray(i*8+4,i*8+7));}
+  steps=s.steps;accumulator=0;groundContacts=s.metrics?.grounded??0;selfContacts=s.metrics?.selfOverlaps??0;propContacts=0;capsuleContacts=0;
+ }
+ return {points,advance,stats,snapshot,fixture,activeProps,adopt};
+}
+// The CPU rig retains the last valid snapshot; no concurrent simulation.
+export function createHybridRagdoll(positions,impulse,options={}){
+ const cpu=createRagdoll(positions,impulse,options);if(!cpu)return null;
+ const open=options.openGPU??createResidentRagdollGPU,clock=options.clock??(()=>globalThis.performance?.now()??Date.now());
+ const f=cpu.fixture(),props=cpu.activeProps().map(b=>b.id);
+ let session=null,backend='initializing',pending=false,disposed=false,reason=null,acc=0,submitted=0,seed=true,started=0,dropped=0;
+ function fallback(e){reason=String(e?.message??e);backend='cpu';session?.dispose();session=null;pending=false;acc=0;}
+ Promise.resolve().then(()=>open(f)).then(s=>{if(disposed||backend!=='initializing'){s?.dispose();return;}if(!s){fallback('WebGPU unavailable');return;}session=s;backend='gpu';},e=>{if(!disposed)fallback(e);});
+ function advance(dt,terrain){
+  if(disposed)return 0;
+  if(backend==='gpu'||backend==='initializing'){
+   const active=cpu.activeProps();
+   if(active.length!==props.length||active.some((b,i)=>b.id!==props[i]))fallback('scene colliders changed');
+  }
+  if(backend!=='gpu')return cpu.advance(dt,terrain);
+  if(pending&&clock()-started>250){fallback('ragdoll readback timeout');return cpu.advance(dt,terrain);}
+  const total=acc+Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));dropped+=Math.max(0,total-.05);acc=Math.min(.05,total);
+  if(pending)return 0;
+  const n=Math.min(6,Math.floor((acc+1e-10)*120));if(!n)return 0;
+  acc=Math.max(0,acc-n/120);pending=true;started=clock();submitted+=n;
+  const active=session,initial=seed?cpu.snapshot():null;seed=false;
+  Promise.resolve().then(()=>active.step(n,initial)).then(s=>{
+   if(disposed||backend!=='gpu')return;
+   cpu.adopt(s);pending=false;
+  },e=>{if(!disposed&&backend==='gpu')fallback(e);});
+  return n;
+ }
+ function dispose(){if(disposed)return;disposed=true;session?.dispose();session=null;pending=false;backend='disposed';}
+ return {points:cpu.points,advance,dispose,stats:()=>({...cpu.stats(),backend,reason,pending,submitted,droppedSeconds:dropped})};
 }
 export function createRagdollReview(T,scene,options={}){
  let sim=null,age=0;
@@ -159,9 +203,9 @@ export function createRagdollReview(T,scene,options={}){
  const jointMat=new T.PointsMaterial({color:0xffdfab,size:.075,transparent:true,opacity:.85});
  const line=new T.LineSegments(lineGeo,lineMat),joints=new T.Points(pointGeo,jointMat);
  line.frustumCulled=joints.frustumCulled=false;scene.add(line,joints);
- function reset(){sim=null;age=0;line.visible=joints.visible=false;}
+ function reset(){sim?.dispose?.();sim=null;age=0;line.visible=joints.visible=false;}
  reset();
- function spawn(pose,impulse){reset();sim=createRagdoll(pose,impulse,options);return Boolean(sim);}
+ function spawn(pose,impulse){reset();sim=(options.gpu?createHybridRagdoll:createRagdoll)(pose,impulse,options);return Boolean(sim);}
  function step(dt,terrain){
   if(!sim)return;
   age+=Math.max(0,Math.min(.1,dt));if(age>=3){reset();return;}
