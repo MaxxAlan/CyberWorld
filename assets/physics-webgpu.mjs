@@ -1307,7 +1307,12 @@ export function makeGPUCloth(cols=17,rows=21){
   if(i+2<cols)add(k,k+2,.18);
   if(j+2<rows)add(k,k+cols*2,.18);
  }
- return {cols,rows,state,edges,colors};
+ const tethers=new Float32Array(count);
+ for(let j=1;j<rows;j++)for(let i=0;i<cols;i++){
+  const k=j*cols+i,a=k*8,b=(k-cols)*8;
+  tethers[k]=tethers[k-cols]+Math.hypot(...[0,1,2].map(l=>state[a+l]-state[b+l]));
+ }
+ return {cols,rows,state,edges,colors,tethers};
 }
 export const CLOTH_WGSL=`
 struct Node { p:vec4<f32>, prior:vec4<f32> }
@@ -1349,10 +1354,11 @@ fn clearance(@builtin(global_invocation_id) id:vec3<u32>){
  var a=nodes[id.x];if(a.p.w>0.0){a.p.z=min(a.p.z,-0.17);nodes[id.x]=a;}
 }
 `;
-export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[0,0,0]){
+export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[0,0,0],xpbd=false){
  if(!Number.isInteger(steps)||steps<1||steps>120||!Number.isInteger(passes)||passes<1||passes>12||![drive,...acceleration].every(Number.isFinite)||drive<0||drive>1)throw Error('invalid cloth controls');
  const a=fixture.state.slice(),n=a.length/8;
  for(let step=1;step<=steps;step++){
+  const multipliers=new Map();
   for(let i=0;i<n;i++){
    const o=i*8;if(!a[o+3])continue;
    const force=[-acceleration[0]*.7,-9.81,-drive*5.5+Math.sin(step/120*4.2+i*.12)*1.3*a[o+7]-acceleration[2]*.7];
@@ -1362,9 +1368,11 @@ export function clothReference(fixture,steps=12,passes=5,drive=.6,acceleration=[
    for(const color of fixture.colors)for(const e of color){
     const i=e.a*8,j=e.b*8,wa=a[i+3],wb=a[j+3],d=[0,1,2].map(k=>a[j+k]-a[i+k]),len=Math.hypot(...d);
     if(len<1e-8||wa+wb===0)continue;
-    const s=(len-e.len)/len*e.stiff/(wa+wb);
+    let s=(len-e.len)/len*e.stiff/(wa+wb);
+    if(xpbd){const alpha=clothCompliance(e.stiff)*14400,old=multipliers.get(e)??0,delta=(len-e.len-alpha*old)/(wa+wb+alpha);multipliers.set(e,Math.fround(old+delta));s=delta/len;}
     for(let k=0;k<3;k++){a[i+k]+=d[k]*s*wa;a[j+k]-=d[k]*s*wb;}
    }
+   if(xpbd){clothTetherReference(fixture,a);a.set(clothSelfReference(fixture,a));}
    for(let i=0;i<n;i++)if(a[i*8+3])a[i*8+2]=Math.min(-.17,a[i*8+2]);
   }
  }
@@ -1380,8 +1388,8 @@ export function clothMetrics(fixture,state){
  }
  return {finite:state.every(Number.isFinite),maxStretch,anchorError,maxBackPenetration,maxDisplacement};
 }
-export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,grids=[[17,21],[33,41]],steps=12,passes=5,samples=3}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'colored PBD cape; fixed anchors and back-plane proxy, no self collision',rows:[]};
+export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,grids=[[17,21],[33,41]],steps=12,passes=5,samples=3,xpbd=false}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:xpbd?'colored XPBD cape, tethers and nonlocal point separation':'colored PBD cape; fixed anchors and back-plane proxy, no self collision',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -1390,30 +1398,38 @@ export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>perfo
   if(signal?.aborted)return {...report,status:'cancelled'};
   device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
-  const module=device.createShaderModule({code:CLOTH_WGSL});
+  const module=device.createShaderModule({code:xpbd?XPBD_CLOTH_WGSL:CLOTH_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('cloth WGSL compilation failed: '+info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
   const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
-  const advance=await compile('advance'),tick=await compile('tick'),constrain=await compile('constrain'),clearance=await compile('clearance');
+  const advance=await compile('advance'),tick=await compile('tick'),constrain=await compile(xpbd?'xpbd':'constrain'),clearance=await compile('clearance'),tether=xpbd?await compile('tether'):null,separate=xpbd?await compile('separate'):null;
   for(const [cols,rows] of grids){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const fixture=makeGPUCloth(cols,rows),expected=clothReference(fixture,steps,passes),size=fixture.state.byteLength,buffers=[],groups=Math.ceil(cols*rows/64);
+   const fixture=makeGPUCloth(cols,rows),expected=clothReference(fixture,steps,passes,.6,[0,0,0],xpbd),size=fixture.state.byteLength,buffers=[],groups=Math.ceil(cols*rows/64);
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
    try{
     const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),clock=alloc(4,U.STORAGE|U.COPY_DST),config=alloc(16,U.UNIFORM|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
-    device.queue.writeBuffer(config,0,new Float32Array([.6,0,0,0]));
+    device.queue.writeBuffer(config,0,new Float32Array([.6,0,0,cols]));
     const bind=(p,entries)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
     const ab=bind(advance,[[0,state],[2,clock],[3,config]]),tb=bind(tick,[[2,clock]]),cb=bind(clearance,[[0,state]]);
+    const scratch=xpbd?alloc(size,U.STORAGE|U.COPY_SRC):null,tethers=xpbd?alloc(fixture.tethers.byteLength,U.STORAGE|U.COPY_DST):null;
+    if(xpbd)device.queue.writeBuffer(tethers,0,fixture.tethers);
+    const tetherBind=xpbd?bind(tether,[[0,state],[3,config],[6,tethers]]):null,selfBind=xpbd?bind(separate,[[0,state],[3,config],[5,scratch]]):null;
     const colorBinds=fixture.colors.map(color=>{
      const data=new ArrayBuffer(color.length*16),v=new DataView(data);
      color.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setFloat32(o+12,e.stiff,true);});
      const buffer=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(buffer,0,data);
-     return {bind:bind(constrain,[[0,state],[1,buffer]]),groups:Math.ceil(color.length/64)};
+     const lambda=xpbd?alloc(color.length*4,U.STORAGE|U.COPY_DST):null;
+     return {bind:bind(constrain,xpbd?[[0,state],[1,buffer],[4,lambda]]:[[0,state],[1,buffer]]),groups:Math.ceil(color.length/64),lambda};
     });
     const dispatch=async()=>{
      device.queue.writeBuffer(state,0,fixture.state);device.queue.writeBuffer(clock,0,new Uint32Array([0]));
      const encoder=device.createCommandEncoder();
      const pass=(p,b,n)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(n);c.end();};
-     for(let s=0;s<steps;s++){pass(advance,ab,groups);pass(tick,tb,1);for(let k=0;k<passes;k++){for(const color of colorBinds)pass(constrain,color.bind,color.groups);pass(clearance,cb,groups);}}
+     for(let s=0;s<steps;s++){
+      if(xpbd)for(const color of colorBinds)encoder.clearBuffer(color.lambda);
+      pass(advance,ab,groups);pass(tick,tb,1);
+      for(let k=0;k<passes;k++){for(const color of colorBinds)pass(constrain,color.bind,color.groups);if(xpbd){pass(tether,tetherBind,groups);pass(separate,selfBind,groups);encoder.copyBufferToBuffer(scratch,0,state,0,size);}pass(clearance,cb,groups);}
+     }
      encoder.copyBufferToBuffer(state,0,read,0,size);device.queue.submit([encoder.finish()]);
      await read.mapAsync(M.READ);try{return new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
     };
@@ -1421,15 +1437,94 @@ export async function probeClothGPU({gpu=globalThis.navigator?.gpu,now=()=>perfo
     const n=Math.max(1,Math.min(10,Math.floor(samples)||1));
     for(let i=0;i<n;i++){
      if(signal?.aborted)return {...report,status:'cancelled'};
-     let start=now();clothReference(fixture,steps,passes);cpu+=now()-start;
+     let start=now();clothReference(fixture,steps,passes,.6,[0,0,0],xpbd);cpu+=now()-start;
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,1e-3);if(!cmp.pass)parity=cmp;
      metrics=clothMetrics(fixture,actual);if(!metrics.finite||metrics.anchorError>1e-6||metrics.maxBackPenetration>1e-6)parity={...parity,pass:false};
     }
-    report.rows.push({cols,rows,vertices:cols*rows,constraints:fixture.edges.length,colors:fixture.colors.length,steps,passes,dispatches:steps*(2+passes*(fixture.colors.length+1)),cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({cols,rows,vertices:cols*rows,constraints:fixture.edges.length,colors:fixture.colors.length,steps,passes,xpbd,dispatches:steps*(2+passes*(fixture.colors.length+(xpbd?3:1))),cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+// XPBD uses compliant distance constraints with per-substep multipliers.
+// Tethers bound long-range stretch; nonlocal vertex separation is only a
+// point proxy, not full vertex-triangle/edge-edge cloth collision.
+export const clothCompliance=stiff=>stiff===1?1e-9:stiff>.5?2e-6:2e-5;
+export function clothTetherReference(fixture,state){
+ for(let i=fixture.cols;i<state.length/8;i++){
+  const o=i*8,a=(i%fixture.cols)*8,d=[0,1,2].map(k=>state[o+k]-state[a+k]),len=Math.hypot(...d),limit=fixture.tethers[i]*1.01;
+  if(len>limit)for(let k=0;k<3;k++)state[o+k]=state[a+k]+d[k]*limit/len;
+ }
+}
+export function clothSelfReference(fixture,state){
+ const out=state.slice(),n=state.length/8,cols=fixture.cols,thickness=Math.min(.015,.25/(cols-1),.4/(fixture.rows-1));
+ for(let i=0;i<n;i++){
+  const a=i*8;if(!state[a+3])continue;
+  const dp=[0,0,0];let hits=0;
+  for(let j=0;j<n;j++){
+   if(Math.abs(i%cols-j%cols)<=2&&Math.abs(Math.floor(i/cols)-Math.floor(j/cols))<=2)continue;
+   const b=j*8,dx=state[a]-state[b],dy=state[a+1]-state[b+1],dz=state[a+2]-state[b+2],d2=dx*dx+dy*dy+dz*dz;
+   if(d2>=thickness*thickness)continue;
+   const len=Math.sqrt(d2),s=(thickness-len)/(1+state[b+3]);
+   if(len>1e-8){dp[0]+=dx/len*s;dp[1]+=dy/len*s;dp[2]+=dz/len*s;}
+   else dp[0]+=(i<j?-1:1)*s;
+   hits++;
+  }
+  if(hits)for(let k=0;k<3;k++)out[a+k]+=dp[k]/hits;
+ }
+ return out;
+}
+export const XPBD_CLOTH_WGSL=CLOTH_WGSL+`
+@group(0) @binding(4) var<storage,read_write> multipliers:array<f32>;
+@group(0) @binding(5) var<storage,read_write> scratch:array<Node>;
+@group(0) @binding(6) var<storage,read> tethers:array<f32>;
+@compute @workgroup_size(64)
+fn xpbd(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ if(i>=arrayLength(&edges)){return;}
+ let e=edges[i];var a=nodes[e.a];var b=nodes[e.b];
+ let d=b.p.xyz-a.p.xyz;let len=length(d);let mass=a.p.w+b.p.w;
+ if(len<1e-8||mass==0.0){return;}
+ let compliance=select(select(2e-5,2e-6,e.stiff>0.5),1e-9,e.stiff==1.0);
+ let alpha=compliance*14400.0;
+ let dl=(len-e.len-alpha*multipliers[i])/(mass+alpha);
+ multipliers[i]+=dl;
+ let delta=d*(dl/len);
+ a.p=vec4<f32>(a.p.xyz+delta*a.p.w,a.p.w);
+ b.p=vec4<f32>(b.p.xyz-delta*b.p.w,b.p.w);
+ nodes[e.a]=a;nodes[e.b]=b;
+}
+@compute @workgroup_size(64)
+fn tether(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;let cols=u32(config.pad);
+ if(i>=arrayLength(&nodes)||i<cols){return;}
+ var a=nodes[i];let anchor=nodes[i%cols].p.xyz;
+ let d=a.p.xyz-anchor;let len=length(d);let limit=tethers[i]*1.01;
+ if(len>limit){a.p=vec4<f32>(anchor+d*(limit/len),a.p.w);nodes[i]=a;}
+}
+@compute @workgroup_size(64)
+fn separate(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;let count=arrayLength(&nodes);
+ if(i>=count){return;}
+ let cols=u32(config.pad);let rows=count/cols;
+ let thickness=min(0.015,min(0.25/f32(cols-1u),0.4/f32(rows-1u)));
+ var a=nodes[i];var dp=vec3<f32>(0.0);var hits=0u;
+ if(a.p.w>0.0){
+  for(var j=0u;j<count;j++){
+   if(abs(i32(i%cols)-i32(j%cols))<=2 && abs(i32(i/cols)-i32(j/cols))<=2){continue;}
+   let b=nodes[j];let d=a.p.xyz-b.p.xyz;let d2=dot(d,d);
+   if(d2>=thickness*thickness){continue;}
+   let len=sqrt(d2);let s=(thickness-len)/(1.0+b.p.w);
+   var dir=vec3<f32>(select(1.0,-1.0,i<j),0.0,0.0);
+   if(len>1e-8){dir=d/len;}
+   dp+=dir*s;hits++;
+  }
+  if(hits>0u){a.p=vec4<f32>(a.p.xyz+dp/f32(hits),a.p.w);}
+ }
+ scratch[i]=a;
+}
+`;

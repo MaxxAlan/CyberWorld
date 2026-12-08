@@ -43,7 +43,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const spatialPipelineReview=params.get('gpuSpatialPipelineReview')==='1',terrainReview=params.get('gpuTerrainReview')==='1',dynamicReview=params.get('gpuDynamicReview')==='1'||terrainReview||spatialPipelineReview,residentReview=params.get('gpuPipelineReview')==='1'||dynamicReview;let gpuPipeline=residentReview?{status:'pending',backend:'cpu'}:null;
  const ccdGPUReview=params.get('gpuCCDReview')==='1';let gpuCCD=ccdGPUReview?{status:'pending',backend:'cpu'}:null;
  const spatialReview=params.get('gpuSpatialReview')==='1';let gpuSpatial=spatialReview?{status:'pending',backend:'cpu'}:null;
- const clothGPUReview=params.get('gpuClothReview')==='1';let gpuCloth=clothGPUReview?{status:'pending',backend:'cpu'}:null;
+ const xpbdReview=params.get('gpuXPBDReview')==='1',clothGPUReview=params.get('gpuClothReview')==='1'||xpbdReview;let gpuCloth=clothGPUReview?{status:'pending',backend:'cpu'}:null;
  // Avoid simultaneous diagnostic GPU device workloads.
  if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview||residentReview||ccdGPUReview||spatialReview||clothGPUReview)(async()=>{
   if(gpuReview){const r=await probePhysicsGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuReport=r;}
@@ -54,7 +54,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(residentReview&&!gpuAbort.signal.aborted){const r=await probeResidentGPU({signal:gpuAbort.signal,dynamic:dynamicReview,terrain:terrainReview,spatial:spatialPipelineReview});if(!gpuAbort.signal.aborted)gpuPipeline=r;}
   if(ccdGPUReview&&!gpuAbort.signal.aborted){const r=await probeCCD_GPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuCCD=r;}
   if(spatialReview&&!gpuAbort.signal.aborted){const r=await probeSpatialGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSpatial=r;}
-  if(clothGPUReview&&!gpuAbort.signal.aborted){const r=await probeClothGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuCloth=r;}
+  if(clothGPUReview&&!gpuAbort.signal.aborted){const r=await probeClothGPU({signal:gpuAbort.signal,xpbd:xpbdReview});if(!gpuAbort.signal.aborted)gpuCloth=r;}
  })();
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
