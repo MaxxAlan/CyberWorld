@@ -159,3 +159,19 @@ test('wardrobe material profiles distinguish steel, bronze, cloth and leather',a
  assert.equal(wardrobeProfile('Unknown'),null);
  steel.roughness=1;assert.equal(wardrobeProfile('08 / Sharpened edge').roughness,.25);
 });
+
+test('unmasked head blockout has closed, finite indexed geometry and human-scale bounds',async()=>{
+ const {faceBlockout}=await import('../assets/avatar.mjs');
+ const m=faceBlockout(),count=m.positions.length/3;
+ assert.equal(count,m.rings*m.segments+2);
+ assert.ok(m.positions.every(Number.isFinite));
+ assert.ok(m.indices.every(i=>Number.isInteger(i)&&i>=0&&i<count));
+ const edges=new Map();
+ for(let k=0;k<m.indices.length;k+=3){
+  const tri=m.indices.slice(k,k+3);assert.equal(new Set(tri).size,3);
+  for(let j=0;j<3;j++){const key=[tri[j],tri[(j+1)%3]].sort((a,b)=>a-b).join(':');edges.set(key,(edges.get(key)||0)+1);}
+ }
+ assert.ok([...edges.values()].every(n=>n===2));
+ const ys=m.positions.filter((_,i)=>i%3===1);
+ assert.ok(Math.min(...ys)>1.2&&Math.max(...ys)<1.75);
+});

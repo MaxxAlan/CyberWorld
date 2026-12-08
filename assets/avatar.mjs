@@ -1,3 +1,73 @@
+// Experimental unmasked head blockout. Not a production facial rig.
+export function faceBlockout(){
+ const rings=[
+  [1.235,.057,.055,-.005],[1.29,.062,.059,0],[1.33,.055,.071,.016],
+  [1.355,.075,.084,.013],[1.385,.092,.094,.007],[1.415,.103,.104,.001],
+  [1.445,.110,.109,-.002],[1.475,.117,.114,-.006],[1.505,.115,.117,-.011],
+  [1.535,.110,.117,-.014],[1.565,.107,.114,-.016],[1.595,.105,.110,-.019],
+  [1.625,.101,.104,-.021],[1.655,.087,.092,-.023],[1.68,.063,.072,-.024],
+  [1.695,.035,.042,-.025],[1.701,.006,.007,-.025]
+ ];
+ const n=64,positions=[],indices=[];
+ const bell=(x,c,s)=>Math.exp(-(((x-c)/s)**2));
+ for(const [y,w,d,offset] of rings){
+  for(let i=0;i<n;i++){
+   const angle=2*Math.PI*i/n,x=Math.sin(angle)*w,front=Math.cos(angle);
+   const mask=Math.max(0,front)**4,abs=Math.abs(x);
+   const nose=.035*bell(abs,0,.021)*bell(y,1.483,.037)+.014*bell(abs,0,.014)*bell(y,1.517,.05);
+   const sockets=-.016*bell(abs,.046,.026)*bell(y,1.514,.019);
+   const brow=.011*bell(abs,.047,.034)*bell(y,1.544,.014);
+   const cheek=.012*bell(abs,.079,.025)*bell(y,1.474,.028);
+   const lips=.011*bell(abs,0,.042)*bell(y,1.423,.012);
+   const chin=.008*bell(abs,0,.046)*bell(y,1.37,.014);
+   positions.push(x,y,offset+d*front+mask*(nose+sockets+brow+cheek+lips+chin));
+  }
+ }
+ for(let j=0;j<rings.length-1;j++)for(let i=0;i<n;i++){
+  const a=j*n+i,b=j*n+(i+1)%n;indices.push(a,b,a+n,b,b+n,a+n);
+ }
+ const top=positions.length/3;positions.push(0,rings.at(-1)[0],-.025);
+ const bottom=positions.length/3;positions.push(0,rings[0][0],-.005);
+ for(let i=0;i<n;i++){
+  const k=(rings.length-1)*n+i,q=(rings.length-1)*n+(i+1)%n;
+  indices.push(top,k,q,bottom,(i+1)%n,i);
+ }
+ return {positions,indices,rings:rings.length,segments:n};
+}
+function makeHeadCandidate(T){
+ const head=new T.Group();head.name='QA / unmasked anatomy blockout';
+ const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
+ const lips=new T.MeshStandardMaterial({color:0x8a4d44,roughness:.72});
+ const dark=new T.MeshStandardMaterial({color:0x3f211c,roughness:.75});
+ const hair=new T.MeshStandardMaterial({color:0x52281d,roughness:.72});
+ const white=new T.MeshStandardMaterial({color:0xe5d6cb,roughness:.45});
+ const iris=new T.MeshStandardMaterial({color:0x703b27,roughness:.35});
+ const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
+ const {positions,indices}=faceBlockout(),geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
+ const mesh=new T.Mesh(geo,skin);head.add(mesh);
+ const sphere=new T.SphereGeometry(1,24,16);
+ const oval=(name,material,x,y,z,sx,sy,sz)=>{
+  const o=new T.Mesh(sphere,material);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);head.add(o);return o;
+ };
+ for(const s of [-1,1]){
+  oval('Ear',skin,s*.107,1.484,-.006,.017,.034,.021);
+  oval('Eye',white,s*.045,1.514,.092,.027,.009,.012);
+  oval('Iris',iris,s*.045,1.514,.103,.007,.007,.003);
+  oval('Pupil',pupil,s*.045,1.514,.105,.003,.004,.0015);
+  const brow=oval('Brow',dark,s*.048,1.539,.097,.031,.004,.009);brow.rotation.z=s*.13;
+  oval('Nostril',dark,s*.013,1.469,.119,.006,.003,.004);
+ }
+ oval('Upper lip',lips,0,1.425,.104,.030,.004,.006);
+ oval('Lower lip',lips,0,1.418,.104,.028,.004,.006);
+ oval('Scalp',hair,0,1.627,-.028,.110,.081,.111);
+ for(let i=0;i<8;i++){
+  const lock=oval('Swept hair volume',hair,-.074+i*.019,1.658+(i%3)*.008,.014-i*.003,.029,.041,.104);
+  lock.rotation.y=-.53;lock.rotation.z=-.35;
+ }
+ head.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+ return head;
+}
 // PBR tuning for each material in the original wardrobe export.
 const profiles={
  '01':[.56,.38,.70],'02':[.42,.30,.72],'03':[.82,.43,.64],
@@ -85,6 +155,15 @@ export async function loadAvatar(T,GLTFLoader){
   target.attach(gear);mounts.set(key,gear);
  }
  if(mounts.size!==14)throw new Error('Incomplete wardrobe');
+ // Default gameplay retains the approved existing helmet silhouette. Opt-in
+ // QA only, until visual comparison and deformation review approve replacement.
+ let headCandidate=false;
+ if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
+  const candidate=makeHeadCandidate(T),bone=model.getObjectByName('Head');
+  if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
+   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;}
+ }
+
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);
@@ -142,5 +221,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate};
 }
