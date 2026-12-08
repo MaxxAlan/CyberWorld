@@ -940,3 +940,170 @@ export function terrainMetrics(bodies,rest){
  }
  return {sleeping,maxGroundPenetration,...residentMetrics(bodies)};
 }
+
+// Chronological swept-sphere diagnostic. Parallel row minima, deterministic
+// global reduction, then one writer per body. No angular/terrain impulses.
+// If the event budget is exhausted, retain unsimulated time instead of
+// blindly advancing through unprocessed collisions.
+export const CCD_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32> }
+@group(0) @binding(0) var<storage,read> bodies: array<Body>;
+@group(0) @binding(1) var<storage,read_write> rowHits: array<vec4<f32>>;
+@group(0) @binding(2) var<storage,read_write> control: array<vec4<f32>>;
+@group(0) @binding(3) var<storage,read_write> output: array<Body>;
+fn velocity(b:Body)->vec3<f32>{
+ return select(vec3<f32>(0.0),b.v.xyz,b.v.w>0.0);
+}
+fn toi(a:Body,b:Body,dt:f32)->f32{
+ let p=b.p.xyz-a.p.xyz;
+ let v=velocity(b)-velocity(a);
+ let r=a.p.w+b.p.w;
+ let c=dot(p,p)-r*r;
+ let pv=dot(p,v);
+ let vv=dot(v,v);
+ if(dt<=0.0 || vv<1e-12 || pv>=0.0 || c< -1e-6){return -1.0;}
+ if(c<=0.0){return 0.0;}
+ let disc=pv*pv-vv*c;
+ if(disc<=1e-7*vv*r*r){return -1.0;}
+ let time=c/(-pv+sqrt(disc));
+ if(time>dt || time<0.0 || pv+vv*time>= -1e-8){return -1.0;}
+ return time;
+}
+@compute @workgroup_size(64)
+fn find(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ let n=arrayLength(&bodies);
+ if(i>=n){return;}
+ let dt=control[0].x;
+ var hit=vec4<f32>(dt,f32(i),0.0,0.0);
+ if(dt>0.0){
+  for(var j=i+1u;j<n;j++){
+   let time=toi(bodies[i],bodies[j],dt);
+   if(time>=0.0 && (hit.w==0.0 || time<hit.x)){hit=vec4<f32>(time,f32(i),f32(j),1.0);}
+  }
+ }
+ rowHits[i]=hit;
+}
+@compute @workgroup_size(1)
+fn reduce(){
+ let dt=control[0].x;
+ var hit=vec4<f32>(dt,0.0,0.0,0.0);
+ for(var i=0u;i<arrayLength(&rowHits);i++){
+  let row=rowHits[i];
+  if(row.w>0.0 && (hit.w==0.0 || row.x<hit.x)){hit=row;}
+ }
+ control[1]=hit;
+ control[0]=vec4<f32>(max(0.0,dt-hit.x),control[0].y+hit.w,0.0,0.0);
+}
+@compute @workgroup_size(64)
+fn move(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ if(i>=arrayLength(&bodies)){return;}
+ var a=bodies[i];
+ let hit=control[1];
+ if(a.v.w>0.0){
+  a.p=vec4<f32>(a.p.xyz+a.v.xyz*hit.x,a.p.w);
+  let l=u32(hit.y);let r=u32(hit.z);
+  if(hit.w>0.0 && (i==l || i==r)){
+   let left=bodies[l];let right=bodies[r];
+   let d=right.p.xyz-left.p.xyz+(velocity(right)-velocity(left))*hit.x;
+   let n=normalize(d);
+   let vn=dot(velocity(right)-velocity(left),n);
+   let impulse=max(0.0,-2.0*vn)/(left.v.w+right.v.w);
+   let sign=select(1.0,-1.0,i==l);
+   a.v=vec4<f32>(a.v.xyz+n*(sign*impulse*a.v.w),a.v.w);
+  }
+ }
+ output[i]=a;
+}
+`;
+export function sweptTOIReference(a,b,dt){
+ const p=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[0,1,2].map(k=>(b[7]>0?b[k+4]:0)-(a[7]>0?a[k+4]:0)),r=a[3]+b[3];
+ const c=dot3(p,p)-r*r,pv=dot3(p,v),vv=dot3(v,v);
+ if(dt<=0||vv<1e-12||pv>=0||c< -1e-6)return null;
+ if(c<=0)return 0;
+ const disc=pv*pv-vv*c;
+ if(disc<=1e-7*vv*r*r)return null;
+ const time=c/(-pv+Math.sqrt(disc));
+ return time<0||time>dt||pv+vv*time>=-1e-8?null:time;
+}
+export function ccdReference(input,dt=GPU_DT,budget=8){
+ if(!(input instanceof Float32Array)||input.length%8||input.length<8||input.length>2048*8||!input.every(Number.isFinite)||!Number.isFinite(dt)||dt<0||dt>.05||!Number.isInteger(budget)||budget<1||budget>32)throw Error('invalid CCD input');
+ for(let i=0;i<input.length;i+=8)if(input[i+3]<=0||input[i+7]<0)throw Error('invalid CCD body');
+ const out=input.slice(),n=out.length/8;
+ let remaining=dt,events=0;
+ for(let iter=0;iter<budget&&remaining>0;iter++){
+  let time=remaining,left=-1,right=-1;
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+   const hit=sweptTOIReference(out.subarray(i*8,i*8+8),out.subarray(j*8,j*8+8),remaining);
+   if(hit!==null&&(left<0||hit<time)){time=hit;left=i;right=j;}
+  }
+  let normal=null,impulse=0;
+  if(left>=0){
+   const a=left*8,b=right*8,d=[0,1,2].map(k=>out[b+k]-out[a+k]),v=[0,1,2].map(k=>(out[b+7]>0?out[b+4+k]:0)-(out[a+7]>0?out[a+4+k]:0));
+   const contact=d.map((x,k)=>x+v[k]*time);
+   normal=scale3(contact,1/Math.hypot(...contact));
+   impulse=Math.max(0,-2*dot3(v,normal))/(out[a+7]+out[b+7]);
+  }
+  for(let i=0;i<n;i++){const o=i*8;if(out[o+7]<=0)continue;for(let k=0;k<3;k++)out[o+k]+=out[o+4+k]*time;}
+  if(left>=0){
+   for(const [i,sign] of [[left,-1],[right,1]])if(out[i*8+7]>0)for(let k=0;k<3;k++)out[i*8+4+k]+=sign*normal[k]*impulse*out[i*8+7];
+   events++;
+  }
+  remaining=Math.max(0,remaining-time);
+ }
+ return {bodies:out,remaining,events,capped:remaining>1e-9};
+}
+export function makeCCDFixture(count=48){
+ if(!Number.isInteger(count)||count<2||count>2048)throw Error('invalid CCD count');
+ const out=new Float32Array(count*8);
+ for(let i=0;i<count;i++)out.set([i===0?-1:i===1?1:10+(i-2)*2,2,0,.1,i===0?300:i===1?-300:0,0,0,1],i*8);
+ return out;
+}
+export async function probeCCD_GPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3,budget=8}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'chronological elastic swept spheres, bounded event budget; no terrain or angular CCD',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:CCD_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(x=>x.type==='error'))throw Error('CCD WGSL compilation failed');}
+  const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  const find=await compile('find'),reduce=await compile('reduce'),move=await compile('move');
+  for(const count of counts){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const input=makeCCDFixture(count),expected=ccdReference(input,GPU_DT,budget),size=input.byteLength,groups=Math.ceil(count/64),buffers=[];
+   if(Math.max(size,count*16)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),hits=alloc(count*16,U.STORAGE),control=alloc(32,U.STORAGE|U.COPY_DST|U.COPY_SRC),read=alloc(size+32,U.COPY_DST|U.MAP_READ);
+    const bind=(p,entries)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
+    const f=[bind(find,[[0,a],[1,hits],[2,control]]),bind(find,[[0,b],[1,hits],[2,control]])],r=bind(reduce,[[1,hits],[2,control]]),mv=[bind(move,[[0,a],[2,control],[3,b]]),bind(move,[[0,b],[2,control],[3,a]])];
+    const dispatch=async()=>{
+     device.queue.writeBuffer(a,0,input);device.queue.writeBuffer(control,0,new Float32Array([GPU_DT,0,0,0,0,0,0,0]));
+     const encoder=device.createCommandEncoder();let slot=0;
+     const pass=(p,bg,n)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,bg);c.dispatchWorkgroups(n);c.end();};
+     for(let i=0;i<budget;i++){pass(find,f[slot],groups);pass(reduce,r,1);pass(move,mv[slot],groups);slot=1-slot;}
+     encoder.copyBufferToBuffer(slot?b:a,0,read,0,size);encoder.copyBufferToBuffer(control,0,read,size,32);device.queue.submit([encoder.finish()]);
+     await read.mapAsync(M.READ);try{const data=new Float32Array(read.getMappedRange());return {bodies:data.slice(0,size/4),remaining:data[size/4],events:data[size/4+1]};}finally{read.unmap();}
+    };
+    const check=actual=>{const cmp=compareGPUResult(actual.bodies,expected.bodies,1e-3);return {...cmp,pass:cmp.pass&&actual.events===expected.events&&Math.abs(actual.remaining-expected.remaining)<1e-6,events:actual.events,remaining:actual.remaining};};
+    let parity=check(await dispatch()),cpu=0,gpuTime=0;
+    const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();ccdReference(input,GPU_DT,budget);cpu+=now()-start;
+     start=now();const result=check(await dispatch());gpuTime+=now()-start;if(!result.pass)parity=result;
+    }
+    report.rows.push({count,budget,dispatches:budget*3,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}

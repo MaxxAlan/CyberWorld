@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -216,4 +216,30 @@ test('terrain fixtures remain finite with bounded ground penetration',async()=>{
  const f=makeResidentFixture(48),out=terrainPipelineReference(f.bodies,4,4),metrics=terrainMetrics(out.bodies,out.rest);
  assert.ok(metrics.finite&&metrics.maxQuaternionError<1e-6&&metrics.maxGroundPenetration<1e-6);
  assert.equal((await probeResidentGPU({gpu:null,terrain:true})).backend,'cpu');
+});
+
+test('CCD detects fast sphere crossing and conserves elastic momentum and energy',()=>{
+ const b=makeCCDFixture(48),out=ccdReference(b);
+ assert.equal(out.events,1);assert.equal(out.capped,false);
+ assert.ok(out.bodies[0]<out.bodies[8]&&out.bodies[4]<0&&out.bodies[12]>0);
+ assert.ok(Math.abs(out.bodies[4]+out.bodies[12])<1e-5);
+ assert.ok(Math.abs(out.bodies[4]**2+out.bodies[12]**2-180000)<.1);
+ assert.ok(Math.abs(sweptTOIReference(b.subarray(0,8),b.subarray(8,16),1/120)-.003)<1e-7);
+});
+test('CCD rejects miss and tangent and respects static collider',()=>{
+ const b=makeCCDFixture(2);b[9]=2.3;
+ assert.equal(ccdReference(b).events,0);
+ b[9]=2.200001;assert.equal(ccdReference(b).events,0);
+ b[9]=2;b[15]=0;
+ const out=ccdReference(b);
+ assert.equal(out.events,1);assert.equal(out.bodies[8],1);assert.ok(out.bodies[4]<0);
+});
+test('CCD event cap retains unsimulated time and supports repeated collisions',async()=>{
+ const b=makeCCDFixture(2),out=ccdReference(b,1/120,1);
+ assert.equal(out.events,1);assert.equal(out.capped,true);assert.ok(out.remaining>0);
+ const continued=ccdReference(out.bodies,out.remaining,8);
+ assert.equal(continued.capped,false);
+ const full=ccdReference(b);
+ assert.ok(Math.abs(continued.bodies[0]-full.bodies[0])<1e-6);
+ assert.equal((await probeCCD_GPU({gpu:null})).backend,'cpu');
 });
