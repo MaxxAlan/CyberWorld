@@ -81,3 +81,52 @@ export function createEffects(T,scene){
  }
  return {burst,step};
 }
+
+// World-space sword ribbon. Fixed storage, a short lifetime, and explicit
+// discontinuity handling prevent a sweep from connecting across teleports.
+export function trailHistory(state,time,points,active){
+ const ttl=.18,limit=16;
+ const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+ if(!Number.isFinite(time))return {samples:[],active:false};
+ let samples=state.samples.filter(s=>time>=s.time&&time-s.time<ttl);
+ const valid=points&&['base','tip'].every(k=>Array.isArray(points[k])&&points[k].length===3&&points[k].every(Number.isFinite));
+ if(!active||!valid)return {samples,active:false};
+ if(!state.active)samples=[];
+ let last=samples.at(-1);
+ if(last&&(time-last.time>.105||distance(last.tip,points.tip)>1.5||distance(last.base,points.base)>1.5)){samples=[];last=null;}
+ if(!last||distance(last.tip,points.tip)+distance(last.base,points.base)>.003){
+  samples.push({time,base:[...points.base],tip:[...points.tip]});
+ }
+ return {samples:samples.slice(-limit),active:true};
+}
+export function createWeaponTrail(T,scene){
+ const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+ let state={samples:[],active:false};
+ if(reduced)return {step(){},reset(){},dispose(){},stats:()=>({samples:0,reduced:true})};
+ const capacity=16,geometry=new T.BufferGeometry();
+ const position=new T.BufferAttribute(new Float32Array(capacity*6),3).setUsage(T.DynamicDrawUsage);
+ const opacity=new T.BufferAttribute(new Float32Array(capacity*2),1).setUsage(T.DynamicDrawUsage);
+ const indices=[];
+ for(let i=0;i<capacity-1;i++){const j=i*2;indices.push(j,j+1,j+2,j+1,j+3,j+2);}
+ geometry.setAttribute('position',position);geometry.setAttribute('aOpacity',opacity);geometry.setIndex(indices);geometry.setDrawRange(0,0);
+ const material=new T.ShaderMaterial({
+  uniforms:{tint:{value:new T.Color(0x8affda)}},
+  vertexShader:'attribute float aOpacity; varying float vOpacity; void main(){vOpacity=aOpacity;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+  fragmentShader:'uniform vec3 tint; varying float vOpacity; void main(){gl_FragColor=vec4(tint,vOpacity);}',
+  transparent:true,side:T.DoubleSide,depthWrite:false,blending:T.AdditiveBlending
+ });
+ const mesh=new T.Mesh(geometry,material);mesh.name='Sword motion ribbon';mesh.frustumCulled=false;mesh.visible=false;scene.add(mesh);
+ function reset(){state={samples:[],active:false};mesh.visible=false;geometry.setDrawRange(0,0);}
+ function step(time,points,active){
+  state=trailHistory(state,time,points,active);
+  const n=state.samples.length;
+  for(let i=0;i<n;i++){
+   const s=state.samples[i],alpha=Math.max(0,1-(time-s.time)/.18);
+   position.setXYZ(i*2,...s.base);position.setXYZ(i*2+1,...s.tip);
+   opacity.setX(i*2,alpha*.24);opacity.setX(i*2+1,alpha*.72);
+  }
+  position.needsUpdate=opacity.needsUpdate=true;
+  geometry.setDrawRange(0,Math.max(0,n-1)*6);mesh.visible=n>1;
+ }
+ return {step,reset,dispose(){scene.remove(mesh);geometry.dispose();material.dispose();},stats:()=>({samples:state.samples.length,reduced:false})};
+}

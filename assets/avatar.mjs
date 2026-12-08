@@ -610,6 +610,26 @@ export async function loadAvatar(T,GLTFLoader){
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
+ // Derive the trail endpoints once from the actual mounted mesh, rather than
+ // relying on a fixed world offset that would break when the wrist rotates.
+ root.updateMatrixWorld(true);
+ const grip=weapon.parent.getWorldPosition(new T.Vector3()),tip=grip.clone(),tmp=new T.Vector3();
+ let reach=0;
+ weapon.traverse(o=>{
+  const p=o.geometry?.attributes.position;
+  if(!o.isMesh||!p)return;
+  for(let i=0;i<p.count;i++){
+   tmp.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld);
+   const d=tmp.distanceToSquared(grip);
+   if(d>reach){reach=d;tip.copy(tmp);}
+  }
+ });
+ const trailSocket=reach>.01?{base:weapon.worldToLocal(grip.clone().lerp(tip,.24)),tip:weapon.worldToLocal(tip.clone())}:null;
+ function weaponTrailPoints(){
+  if(!trailSocket||!weapon.visible)return null;
+  weapon.updateWorldMatrix(true,false);
+  return {base:weapon.localToWorld(trailSocket.base.clone()).toArray(),tip:weapon.localToWorld(trailSocket.tip.clone()).toArray()};
+ }
  const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
  const balanceReview=reviewParams.get('balanceReview')==='1';
  const combatReview=reviewParams.get('combatReview')==='1'?makeCombatReview(T,root,model):null;
@@ -677,5 +697,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints};
 }

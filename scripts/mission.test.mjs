@@ -383,3 +383,21 @@ test('combo dodge cancels queued attacks; boss still takes one hit per open phas
  assert.equal(c.queued,0);assert.equal(r.attack,0);assert.equal(frame(.1),false);
  rules.resetCombo(c);assert.equal(c.index,0);
 });
+
+test('weapon trail tracks sampled endpoints, expires and caps history',async()=>{
+ const {trailHistory}=await import('../assets/feedback.mjs');
+ let s={samples:[],active:false};const p=x=>({base:[x,1,0],tip:[x,1,1]});
+ for(let i=0;i<40;i++)s=trailHistory(s,i*.005,p(i*.01),true);
+ assert.equal(s.samples.length,16);assert.deepEqual(s.samples.at(-1).tip,p(.39).tip);
+ s=trailHistory(s,.22,p(.39),false);assert.ok(s.samples.length>0);assert.equal(s.active,false);
+ s=trailHistory(s,.5,null,false);assert.equal(s.samples.length,0);
+});
+test('weapon trail never bridges teleport, idle or invalid sample',async()=>{
+ const {trailHistory}=await import('../assets/feedback.mjs');
+ const p=x=>({base:[x,1,0],tip:[x,1,1]});
+ let s=trailHistory({samples:[],active:false},0,p(0),true);
+ s=trailHistory(s,.016,p(.1),true);assert.equal(s.samples.length,2);
+ s=trailHistory(s,.032,p(50),true);assert.equal(s.samples.length,1);
+ s=trailHistory(s,.048,p(50),false);s=trailHistory(s,.064,p(50.1),true);assert.equal(s.samples.length,1);
+ s=trailHistory(s,.08,{base:[NaN,0,0],tip:[0,0,0]},true);assert.equal(s.active,false);
+});
