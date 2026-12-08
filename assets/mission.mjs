@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -7,7 +7,7 @@ import {missionTerrainHeight,missionBaseTerrainHeight} from './physics-worker-cl
 import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU,probeDestructionGPU,gameplayGPUStats,getGameplayGPUManager,makeCrowdActors,makeCrowdNavigation,advanceCrowdNavigation,createCrowdNavGrid,placeCrowdOnGrid,crowdActorPose,packCrowdActors,armorCrowdReference,createCrowdPhysicsSession,compareGPUResult} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
-function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine){
+function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
  const boxes=[];
  if(pathfinding){scene.updateMatrixWorld(true);scene.traverse(o=>{
@@ -24,7 +24,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   mesh.setColorAt(c*16+i,color);
  }
  let time=0,elapsed=.2,navElapsed=0,previous=null,correction=new Float32Array(count*64),session=null,pending=false,disposed=false,generation=0;
- const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:480,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
+ const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:480,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
  function step(dt,player){
   if(disposed)return;
@@ -64,7 +64,14 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   }
   mesh.instanceMatrix.needsUpdate=true;stats.frames++;
  }
- return {step,stats:()=>({...stats}),dispose(){disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ function nearby(player){return dialogueEnabled&&graph?nearestEntryNPC(actors,player,3):null;}
+ function talk(player,topic,locale,id=null){
+  const a=nearby(player);if(!a||id&&a.id!==id)return null;
+  const minute=480+Math.floor(time),line=entryNPCDialogue(graph.context(a.id,minute),topic,locale);if(!line)return null;
+  if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});}
+  stats.dialogue.turns++;stats.dialogue.last=line;return line;
+ }
+ return {step,nearby,talk,stats:()=>({...stats}),dispose(){disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
@@ -104,7 +111,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const strikeCue=()=>combatFX&&comboReview&&combo.index>1?'strike'+combo.index:'strike';
   const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
  const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
- const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1',params.get('crowdDecisions')==='1'):null;
+ const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'):null;
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
@@ -151,6 +158,15 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const gateParts=scene.children.filter(o=>o.name.startsWith('Entry to first region'));
  const wall=gateParts.find(o=>o.name.endsWith('shadowed inner depth'));
  const glow=new THREE.Mesh(new THREE.TorusGeometry(1.7,.04,10,68),new THREE.MeshBasicMaterial({color:0xffd99a}));glow.position.set(0,2.25,145);scene.add(glow);
+ let dialogue=null;
+ const dialoguePanel=document.createElement('section');dialoguePanel.className='cwNpcDialogue';dialoguePanel.hidden=true;dialoguePanel.setAttribute('aria-label',locale==='vi'?'Hội thoại NPC':'NPC dialogue');hud.append(dialoguePanel);
+ const closeDialogue=()=>{dialogue=null;dialoguePanel.hidden=true;dialoguePanel.replaceChildren();signature='';};
+ function showDialogue(line){
+  dialogue=line;dialoguePanel.hidden=false;dialoguePanel.replaceChildren();const name=document.createElement('strong'),speech=document.createElement('p'),buttons=document.createElement('div');
+  name.textContent=line.name;speech.textContent=line.line;speech.setAttribute('aria-live','polite');dialoguePanel.append(name,speech,buttons);
+  const labels=locale==='vi'?['Nghề nghiệp','Khu vực','Ký ức','Đóng']:['Work','District','Memory','Close'];
+  for(const [i,topic] of ['work','place','memory','close'].entries()){const b=document.createElement('button');b.type='button';b.textContent=labels[i];b.onclick=()=>{if(topic==='close'){closeDialogue();update();go();return;}const next=crowd?.talk(run,topic,locale,line.id);if(next)showDialogue(next);else{closeDialogue();update();go();}};buttons.append(b);}
+ }
  const go=()=>{stage.focus({preventScroll:true});};
  const update=()=>{
   const checkpoint=JSON.stringify(saveData(run));
@@ -158,7 +174,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
    record=checkpoint;
    try{if(run.step)localStorage.setItem(SAVE_KEY,checkpoint);else localStorage.removeItem(SAVE_KEY);}catch{}
   }
-  const f=run.fight,state=[run.step,run.hp,run.open,run.complete,run.choice,run.notes,run.reward,JSON.stringify(run.lesson),f?.phase,f?.hp,near(run)].join(':');
+  const f=run.fight,npc=!f&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&!near(run)?crowd?.nearby(run):null;
+  if(dialogue&&(!npc||npc.id!==dialogue.id))closeDialogue();
+  const state=[run.step,run.hp,run.open,run.complete,run.choice,run.notes,run.reward,JSON.stringify(run.lesson),f?.phase,f?.hp,near(run),npc?.id,dialogue?.topic].join(':');
   if(signature===state)return;signature=state;
   hud.dataset.phase=f?.phase??'';
   el('cwCount').textContent=String(run.step+1).padStart(2,'0')+' / 09';
@@ -167,9 +185,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   el('cwHP').value=run.hp;el('cwHP').setAttribute('aria-label',words.hp);
   el('cwBoss').hidden=f?.kind!=='boss';el('cwBoss').value=f?.hp??0;el('cwBoss').setAttribute('aria-label',words.fight);
   el('cwHint').textContent=run.complete?'':run.open?words.closed:run.choice?words[run.choice]:f?words[f.phase==='open'&&f.kind==='wraith'?'survive':f.phase==='rest'?'ready':f.phase]:run.lesson?words[run.step===3?'train':'practice']:run.notes?words.retry:near(run)?(run.step===0?words.voc:words.use):words.walk;
-  const use=el('cwUse'),canUse=near(run)&&!f&&!run.lesson&&!run.choice&&!run.complete&&!run.open;
+  const use=el('cwUse'),canUse=(near(run)||!!npc)&&!f&&!run.lesson&&!run.choice&&!run.complete&&!run.open;
   if(!canUse&&document.activeElement===use)go();
-  use.disabled=!canUse;use.hidden=!canUse;use.textContent='E  ·  '+localized[run.step+2];
+  use.disabled=!canUse;use.hidden=!canUse;use.textContent='E  ·  '+(npc?(locale==='vi'?'Trò chuyện':'Talk'):localized[run.step+2]);
   el('cwHint').hidden=canUse;
   el('cwMute').textContent=localized[sound.enabled?0:1];el('cwMute').setAttribute('aria-pressed',String(!sound.enabled));
   el('cwStrike').hidden=!run.blade||!!run.choice||run.complete;
@@ -202,9 +220,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
    e.preventDefault();if(k==='e')doUse();else doAction(k==='j'?'attack':k==='k'?'guard':'dodge');update();
   }
  }
- function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run))sound.sfx(run.open&&!wasOpen?'gate':'interact');}
+ function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run)){closeDialogue();sound.sfx(run.open&&!wasOpen?'gate':'interact');return;}if(!near(run)&&!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open){if(dialogue){closeDialogue();return;}const line=crowd?.talk(run,'greet',locale);if(line){showDialogue(line);sound.sfx('interact');}}}
  function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());}}
- function recoverHere(){if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
+ function recoverHere(){closeDialogue();if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};resetCombo(combo);hitStop.reset();impactCamera.reset();weaponTrail?.reset();weaponContact?.reset();};
  function start(){
   if(started)return;started=true;hud.hidden=false;
@@ -328,5 +346,5 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
  }
- return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();}};
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){closeDialogue();dialoguePanel.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();}};
 }

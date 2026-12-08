@@ -1325,3 +1325,18 @@ test('NPC decisions consume graph schedules and recent player memory',async()=>{
  assert.equal(decideEntryNPC(graph.context('b',520),actors[1],{x:8,z:26},520).action,'work');
  assert.equal(result.changed,2);assert.equal(updateEntryDecisions(graph,actors,{x:8,z:26},481).changed,0);
 });
+
+
+test('NPC dialogue is grounded in identity, schedule and actual dialogue memory',async()=>{
+ const {createEntryKnowledgeGraph,entryNPCDialogue,nearestEntryNPC}=await import('../assets/rules.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:24,navActive:false}];
+ const graph=createEntryKnowledgeGraph(actors);
+ assert.equal(nearestEntryNPC(actors,{x:6,z:24}).id,'a');assert.equal(nearestEntryNPC(actors,{x:0,z:24}),null);
+ assert.equal(entryNPCDialogue(graph.context('a',480),'greet','vi').known,false);
+ assert.match(entryNPCDialogue(graph.context('a',480),'work','vi').line,/lính gác/);
+ graph.remember('a',{kind:'dialogue',subject:'player:local',minute:480});
+ assert.equal(entryNPCDialogue(graph.context('a',481),'greet','en').known,true);
+ assert.match(entryNPCDialogue(graph.context('a',481),'memory','en').line,/remember/);
+ assert.equal(entryNPCDialogue(graph.context('b',481),'greet','en').known,false);
+ assert.equal(entryNPCDialogue(graph.context('a',481),'unknown','en'),null);
+});

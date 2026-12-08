@@ -46,3 +46,10 @@
 .cw-center .cw-use:focus-visible,.cw-center .cw-use:hover{color:#132019;background:#f8e4b6}
 #cwMute{font-size:.72rem}#cwMute[aria-pressed=true]{opacity:.65}
 @media(max-width:600px){.cw-center .cw-use{min-height:52px;padding:.5rem .85rem}.cw-menu button{min-width:44px}.world-sign{max-width:118px;padding:4px 5px}.world-sign small{font-size:.50rem}.world-sign[data-far=true]{opacity:.42}}
+
+/* Compact, non-modal NPC conversation; mission controls remain available. */
+.cwNpcDialogue { position:absolute; bottom:18%; left:50%; transform:translateX(-50%); width:min(88%,34rem); box-sizing:border-box; padding:1rem; background:rgba(12,25,23,.94); color:#e8efe4; border:1px solid #789b83; border-radius:.65rem; pointer-events:auto; z-index:12; }
+.cwNpcDialogue[hidden] { display:none; }
+.cwNpcDialogue p { margin:.5rem 0; line-height:1.5; }
+.cwNpcDialogue div { display:flex; gap:.4rem; flex-wrap:wrap; }
+.cwNpcDialogue button { color:inherit; background:#294638; border:1px solid #789b83; border-radius:.35rem; padding:.45rem .65rem; cursor:pointer; }

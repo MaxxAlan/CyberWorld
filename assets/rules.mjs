@@ -300,3 +300,27 @@ export function updateEntryDecisions(graph,actors,player,minute){
  }
  return {counts,changed,recognized};
 }
+
+// Grounded, bounded dialogue: each line is derived from known graph fields.
+// No generated promises, invented quest rewards or changes to mission state.
+export function nearestEntryNPC(actors,player,radius=3){
+ if(!player||!Number.isFinite(player.x)||!Number.isFinite(player.z))return null;
+ let nearest=null,best=radius;
+ for(const a of actors){if(a.navActive===false)continue;const dist=Math.hypot(a.x-player.x,a.z-player.z);if(dist<best){best=dist;nearest=a;}}
+ return nearest;
+}
+export function entryNPCDialogue(context,topic='greet',locale='en'){
+ if(!context?.profile||!['greet','work','place','memory'].includes(topic))return null;
+ const vi=locale==='vi',p=context.profile,known=context.memories.some(e=>e.kind==='dialogue'&&e.subject==='player:local');
+ const occupations={guard:'lính gác',herbalist:'thầy thuốc',smith:'thợ rèn',merchant:'thương nhân',carpenter:'thợ mộc',farmer:'nông dân',scribe:'thư lại',cook:'đầu bếp',weaver:'thợ dệt'};
+ const places={awakening:'Khởi Nguyên',training:'Luyện Võ',ravine:'Khe Núi',instructor:'Giáo Quan',garden:'Vườn Sương',gate:'Cổng Trắng'};
+ const schedules={rest:'nghỉ ngơi',patrol:'tuần tra',watch:'canh gác',prepare:'chuẩn bị',work:'làm việc',meal:'dùng bữa',social:'giao lưu'};
+ const occupation=vi?(occupations[p.occupation]??p.occupation):p.occupation;
+ const district=vi?(places[p.district]??p.district):p.district;
+ let line;
+ if(topic==='greet')line=vi?(known?'Lại gặp lữ khách rồi.':'Chào lữ khách.'):(known?'Good to see you again, traveler.':'Greetings, traveler.');
+ if(topic==='work')line=vi?'Tôi là '+occupation+'. Hiện tôi đang '+(schedules[context.schedule]??'chờ')+'.':'I am a '+occupation+'. My current duty is '+context.schedule+'.';
+ if(topic==='place')line=vi?'Tôi sống ở khu '+district+'.':'I live in the '+district+' district.';
+ if(topic==='memory')line=vi?(known?'Tôi nhớ chúng ta từng trò chuyện.':'Chúng ta chưa từng trò chuyện trước đây.'):(known?'I remember our earlier conversation.':'We have not spoken before.');
+ return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};
+}

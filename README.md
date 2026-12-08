@@ -616,3 +616,16 @@ rule-based decisions and placeholder local destinations; no LLM dialogue,
 actual profession economy, or persistent world simulation is implemented.
 Browser QA records counts, changes and recognition. No live acceptance
 claim is made before CI completes.
+
+### Contextual NPC dialogue review (V1.03)
+
+`crowdDialogue=1` enables a non-modal conversation panel for nearby
+placed NPCs. Existing E/touch interaction prioritizes mission objectives;
+conversation is available outside combat and mission interactions, and
+closes on range loss or recovery. Work, district and memory topics use
+actual graph context, with Vietnamese and English text (English fallback
+for other locales). Greeting records bounded dialogue memory and future
+sessions recognize previous conversation. The UI is not an LLM or free
+text chat, and no new quest rewards are invented. Unit tests verify graph
+context and isolation. Integrated browser QA checks panel availability;
+a live conversation traversal is not yet demonstrated by that test.
