@@ -26,7 +26,10 @@ try{
   if(interact&&!execute)throw new Error('NPC interaction requires execution');
   const motionSimulation=execute?withNPCExecution(decisionSimulation,createNPCExecutionEngine(pool)):decisionSimulation;
   const socialSimulation=interact?withNPCInteractions(motionSimulation,createNPCInteractionEngine(pool)):motionSimulation;
-  const simulation=process.env.WORLD_NPC_ECONOMY==='1'?withNPCEconomy(socialSimulation,createNPCEconomy(pool)):socialSimulation;
+  const economy=process.env.WORLD_NPC_ECONOMY==='1';
+  const dynamic=process.env.WORLD_DYNAMIC_ECONOMY==='1';
+  if(dynamic&&!economy)throw new Error('Dynamic economy requires NPC economy');
+  const simulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic})):socialSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
