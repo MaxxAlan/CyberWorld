@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU,makeFluidGrid,fluidReference,fluidMetrics,probeFluidGPU,fluidImpulse,createFluidGPUSession,probeGameplayFluidGPU,createHybridFluid,createGameplayGPUManager,getGameplayGPUManager,probeSharedGameplayGPU,FLUID_WGSL} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU,makeFluidGrid,fluidReference,fluidMetrics,probeFluidGPU,fluidImpulse,createFluidGPUSession,probeGameplayFluidGPU,createHybridFluid,createGameplayGPUManager,getGameplayGPUManager,probeSharedGameplayGPU,FLUID_WGSL,createPhysicsScheduler} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -690,4 +690,32 @@ test('shared device failure clears pending lease accounting and can retry',async
  const result=await Promise.allSettled([m.acquire(),m.acquire()]);assert.ok(result.every(r=>r.status==='rejected'));assert.equal(m.stats().activeLeases,0);
  assert.equal(await m.acquire(),null);assert.equal(n,2);assert.equal(m.stats().activeLeases,0);
  assert.equal((await probeSharedGameplayGPU({gpu:null})).status,'unavailable');
+});
+
+test('physics scheduler orders simultaneous submissions, allows one oversized batch and ages waiting jobs',async()=>{
+ const s=createPhysicsScheduler({clock:()=>0}),order=[];
+ const flush=()=>new Promise(r=>setTimeout(r,0));
+ const low=s.enqueue({},'fluid',800,()=>{order.push('water');});
+ const high=s.enqueue({},'ragdoll',800,()=>{order.push('ragdoll');});
+ s.beginFrame(1/60);await flush();assert.deepEqual(order,['ragdoll']);assert.equal(s.stats().queued,1);
+ for(let i=0;i<12;i++)s.beginFrame(.05);
+ const later=s.enqueue({},'ragdoll',800,()=>{order.push('later');});
+ await flush();assert.deepEqual(order,['ragdoll','water']);assert.equal(s.stats().budgetDispatches,160);
+ s.beginFrame(.05);await Promise.all([low,high,later]);assert.deepEqual(order,['ragdoll','water','later']);
+});
+test('physics scheduler rejects duplicate owners, cancels queued work and limits concurrency',async()=>{
+ const s=createPhysicsScheduler({clock:()=>0}),owner={},other={},flush=()=>new Promise(r=>setTimeout(r,0));let finish,started=0;
+ const first=s.enqueue(owner,'cloth',1,()=>{started++;return new Promise(r=>finish=r);});
+ const second=s.enqueue(other,'fluid',1,()=>{started++;});
+ const duplicate=await s.enqueue(owner,'cloth',1,()=>{}).then(()=>false,()=>true);assert.equal(duplicate,true);
+ s.beginFrame(1/60);await flush();assert.equal(started,1);assert.equal(s.stats().active,'cloth');
+ const cancelled=second.then(()=>false,()=>true);s.cancel(other);assert.equal(await cancelled,true);
+ finish();await first;await flush();assert.equal(started,1);assert.equal(s.stats().cancelled,1);
+});
+test('gameplay buffer budget tracks shared leases and rejects over-allocation',async()=>{
+ const m=createGameplayGPUManager({requestAdapter:async()=>({requestDevice:async()=>({destroy(){}})})},{bufferBudgetBytes:128});
+ const [a,b]=await Promise.all([m.acquire(),m.acquire()]);
+ a.reserve(64);b.reserve(32);assert.equal(m.stats().allocatedBufferBytes,96);
+ assert.throws(()=>b.reserve(33));a.release();b.reserve(96);assert.equal(m.stats().peakAllocatedBufferBytes,128);
+ b.release();assert.equal(m.stats().allocatedBufferBytes,0);
 });

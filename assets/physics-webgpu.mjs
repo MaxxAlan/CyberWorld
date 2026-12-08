@@ -2572,7 +2572,7 @@ export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,mana
   const advance=await compile('advance'),tick=await compile('tick'),constrain=await compile(xpbd?'xpbd':'constrain'),clearance=await compile('clearance'),tether=xpbd?await compile('tether'):null,separate=xpbd?await compile(hashed?'separateHash':'separate'):null;
   const clearHash=hashed?await compile('clearHash'):null,insertHash=hashed?await compile('insertHash'):null;
 
-  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
     const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),clock=alloc(4,U.STORAGE|U.COPY_DST),config=alloc(16,U.UNIFORM|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
     device.queue.writeBuffer(config,0,new Float32Array([.6,0,0,cols]));
     const bind=(p,entries)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
@@ -2616,7 +2616,7 @@ export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,mana
     stepsDone+=steps;return {state:actual,steps:stepsDone,metrics};
    }finally{busy=false;}
   }
-  return {step,dispose,fixture};
+  return {step:(...args)=>lease.run('cloth',Math.max(1,(Number.isInteger(args[0])&&args[0]>=1&&args[0]<=6?args[0]:1)*(2+passes*(fixture.colors.length+5))),()=>step(...args)),dispose,fixture};
  }catch(e){dispose();throw e;}
 }
 export async function probeResidentClothGPU({gpu=globalThis.navigator?.gpu}={}){
@@ -2652,7 +2652,7 @@ export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator
   const module=device.createShaderModule({code:propCollision?RAGDOLL_PROP_WGSL:capsuleCollision?RAGDOLL_CAPSULE_WGSL:RAGDOLL_GPU_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
-  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
   const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),read=alloc(size,U.COPY_DST|U.MAP_READ);
   const data=new ArrayBuffer(fixture.constraints.length*16),v=new DataView(data);
   fixture.constraints.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setUint32(o+12,e.minimum,true);});
@@ -2683,7 +2683,7 @@ export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator
     stepsDone+=steps;return {state:actual,steps:stepsDone,metrics};
    }finally{busy=false;}
   }
-  return {step,dispose};
+  return {step:(...args)=>lease.run('ragdoll',Number.isInteger(args[0])&&args[0]>=1&&args[0]<=6?args[0]:1,()=>step(...args)),dispose};
  }catch(e){dispose();throw e;}
 }
 export async function probeResidentRagdollGPU({gpu=globalThis.navigator?.gpu}={}){
@@ -2742,7 +2742,7 @@ export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,ma
   };
   const graph=await compile(FRAGMENT_GRAPH_WGSL,'main'),solve=await compile(DYNAMIC_SOLVER_WGSL,'main'),translate=await compile(TERRAIN_WGSL,'advance'),settle=await compile(TERRAIN_WGSL,'settle'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient');
   const size=capacity*64,rs=capacity*16,groups=Math.ceil(capacity/64);
-  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
   const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),masks=alloc(capacity*Math.ceil(capacity/32)*4,U.STORAGE),degrees=alloc(capacity*4,U.STORAGE),rest=alloc(rs,U.STORAGE|U.COPY_DST|U.COPY_SRC),read=alloc(size+rs,U.COPY_DST|U.MAP_READ);
   const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
   const gb=[bind(graph,[a,masks,degrees]),bind(graph,[b,masks,degrees])],sb=[bind(solve,[a,masks,degrees,b]),bind(solve,[b,masks,degrees,a])],tb=[bind(translate,[a,rest]),bind(translate,[b,rest])],fb=[bind(settle,[a,rest]),bind(settle,[b,rest])],qb=[bind(orient,[a]),bind(orient,[b])];
@@ -2767,7 +2767,7 @@ export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,ma
     return {bodies:live,raw:result,stats:{backend:'gpu',pairs:fragmentActiveGraph(result.bodies).pairs,contacts:contacts.contacts,ground:live.filter(x=>x.p[1]<=gpuTerrainHeight(x.p[0],x.p[2])+x.radius+.0001).length,...metrics}};
    }finally{busy=false;}
   }
-  return {step,dispose};
+  return {step:(...args)=>lease.run('fragments',(Number.isInteger(args[1])&&args[1]>=1&&args[1]<=6?args[1]:1)*11,()=>step(...args)),dispose};
  }catch(e){dispose();throw e;}
 }
 export async function probeGameplayFragmentsGPU({gpu=globalThis.navigator?.gpu}={}){
@@ -2832,7 +2832,7 @@ export async function createSurfaceGPUSession(rest,{gpu=globalThis.navigator?.gp
   const module=device.createShaderModule({code:SURFACE_PROJECTION_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('surface WGSL compilation failed');}
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
-  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
   const base=alloc(size,U.STORAGE|U.COPY_DST),weights=alloc(size,U.STORAGE|U.COPY_DST),modes=alloc(64,U.UNIFORM|U.COPY_DST),out=alloc(size,U.STORAGE|U.COPY_SRC),read=alloc(size,U.COPY_DST|U.MAP_READ);
   const data=new Float32Array(rest.length*4);rest.forEach((p,i)=>data.set(p,i*4));device.queue.writeBuffer(base,0,data);
   const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[base,weights,modes,out].map((buffer,binding)=>({binding,resource:{buffer}}))});
@@ -2848,7 +2848,7 @@ export async function createSurfaceGPUSession(rest,{gpu=globalThis.navigator?.gp
     return state;
    }finally{busy=false;}
   }
-  return {project,dispose};
+  return {project:(...args)=>lease.run('surface',Math.max(1,Math.ceil(rest.length/64)),()=>project(...args)),dispose};
  }catch(e){dispose();throw e;}
 }
 export async function probeGameplaySurfaceGPU({gpu=globalThis.navigator?.gpu}={}){
@@ -2994,7 +2994,7 @@ export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu,man
   const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
   const velocity=await compile('velocity'),height=await compile('heightUpdate'),size=f.state.byteLength,groups=Math.ceil(f.cols*f.rows/64);
   if(size>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('fluid device limits exceeded');
-  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const alloc=(size,usage)=>{lease.reserve(size);const b=device.createBuffer({size,usage});buffers.push(b);return b;};
   const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE),config=alloc(32,U.UNIFORM|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
   const data=new ArrayBuffer(32),v=new DataView(data);
   v.setUint32(0,f.cols,true);v.setUint32(4,f.rows,true);v.setFloat32(8,f.gravity*f.dt/f.dx,true);v.setFloat32(12,f.depth*f.dt/f.dx,true);v.setFloat32(16,f.damping,true);
@@ -3016,7 +3016,7 @@ export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu,man
     return actual;
    }finally{busy=false;}
   }
-  return {step,dispose};
+  return {step:(...args)=>lease.run('fluid',(Number.isInteger(args[1])&&args[1]>=1&&args[1]<=6?args[1]:1)*2,()=>step(...args)),dispose};
  }catch(e){dispose();throw e;}
 }
 export async function probeGameplayFluidGPU({gpu=globalThis.navigator?.gpu}={}){
@@ -3060,7 +3060,47 @@ export function createHybridFluid(f,{open=createFluidGPUSession,clock=()=>global
 
 // Share one device among overlapping gameplay sessions. Each session owns
 // its own buffers. A lost generation never poisons a replacement device.
-export function createGameplayGPUManager(gpu=globalThis.navigator?.gpu){
+
+// Frame-budgeted single-flight admission. Dispatch counts are work proxies,
+// not measured GPU execution time. Age raises priority to avoid starvation.
+export function createPhysicsScheduler({clock=()=>globalThis.performance?.now()??Date.now(),maxQueued=16}={}){
+ let frame=0,averageMs=1000/60,budget=720,remaining=0,admitted=0,active=null,queue=[],sequence=0,submitted=0,completed=0,failed=0,cancelled=0,peakQueued=0,totalWaitMs=0,totalRunMs=0,scheduled=false;
+ const priorities={ragdoll:5,cloth:4,fragments:3,surface:2,fluid:1};
+ const boosts=new Map();
+ function defer(){if(scheduled)return;scheduled=true;Promise.resolve().then(()=>{scheduled=false;pump();});}
+ function rank(job){return (priorities[job.kind]??0)+(boosts.get(job.kind)??0)+Math.max(0,frame-job.frame)*.5;}
+ function pump(){
+  if(active||!queue.length||frame===0)return;
+  const ordered=[...queue].sort((a,b)=>rank(b)-rank(a)||a.id-b.id);
+  const top=ordered[0];
+  // Allow one oversized job per frame; never permanently exclude cloth.
+  const job=admitted===0?top:ordered.find(j=>j.cost<=remaining);
+  if(!job)return;
+  queue.splice(queue.indexOf(job),1);remaining=Math.max(0,remaining-job.cost);admitted++;
+  active=job;totalWaitMs+=Math.max(0,clock()-job.queuedAt);const start=clock();
+  Promise.resolve().then(job.run).then(result=>{completed++;job.resolve(result);},error=>{failed++;job.reject(error);}).finally(()=>{totalRunMs+=Math.max(0,clock()-start);active=null;defer();});
+ }
+ function enqueue(owner,kind,cost,run){
+  if(!Number.isSafeInteger(cost)||cost<1||typeof run!=='function')return Promise.reject(Error('invalid physics work'));
+  if(queue.length>=maxQueued)return Promise.reject(Error('physics queue full'));
+  if(active?.owner===owner||queue.some(j=>j.owner===owner))return Promise.reject(Error('physics owner already pending'));
+  return new Promise((resolve,reject)=>{queue.push({owner,kind,cost,run,resolve,reject,id:++sequence,frame,queuedAt:clock()});submitted++;peakQueued=Math.max(peakQueued,queue.length);defer();});
+ }
+ function beginFrame(dt){
+  const ms=Math.max(0,Math.min(100,Number.isFinite(dt)?dt*1000:1000/60));
+  if(ms>0)averageMs=averageMs*.85+ms*.15;
+  frame++;budget=averageMs>33.3?160:averageMs>22?360:720;remaining=budget;admitted=0;defer();
+ }
+ function cancel(owner){
+  const removed=queue.filter(j=>j.owner===owner);queue=queue.filter(j=>j.owner!==owner);
+  for(const j of removed){cancelled++;j.reject(Error('physics session released'));}
+ }
+ function setBoost(kind,boost){if(Object.hasOwn(priorities,kind)&&Number.isFinite(boost))boosts.set(kind,Math.max(-2,Math.min(2,boost)));}
+ return {enqueue,beginFrame,cancel,setBoost,stats:()=>({frame,averageFrameMs:averageMs,budgetDispatches:budget,remainingDispatches:remaining,queued:queue.length,active:active?.kind??null,submitted,completed,failed,cancelled,peakQueued,meanWaitMs:completed+failed?totalWaitMs/(completed+failed):0,meanRunMs:completed+failed?totalRunMs/(completed+failed):0})};
+}
+export function createGameplayGPUManager(gpu=globalThis.navigator?.gpu,{bufferBudgetBytes=32*1024*1024}={}){
+ if(!Number.isSafeInteger(bufferBudgetBytes)||bufferBudgetBytes<1)throw Error('invalid GPU buffer budget');
+ let scheduler=null,allocatedBytes=0,peakAllocatedBytes=0;
  let current=null,requests=0,created=0,destroyed=0,losses=0,activeLeases=0;
  function retire(entry){
   if(current===entry)current=null;
@@ -3084,15 +3124,17 @@ export function createGameplayGPUManager(gpu=globalThis.navigator?.gpu){
    });
   }
   const entry=current;entry.refs++;activeLeases++;
-  let released=false;
-  function release(){if(released)return;released=true;entry.refs--;activeLeases--;if(entry.refs===0)retire(entry);}
+  let released=false,reserved=0;const owner={};
+  function release(){if(released)return;released=true;scheduler?.cancel(owner);allocatedBytes-=reserved;reserved=0;entry.refs--;activeLeases--;if(entry.refs===0)retire(entry);}
+  function reserve(bytes){if(released||entry.lost||!Number.isSafeInteger(bytes)||bytes<1||allocatedBytes+bytes>bufferBudgetBytes)throw Error('gameplay GPU buffer budget exceeded or lease unavailable');reserved+=bytes;allocatedBytes+=bytes;peakAllocatedBytes=Math.max(peakAllocatedBytes,allocatedBytes);}
+  function run(kind,cost,work){const execute=()=>{if(released||entry.lost||entry.retired)throw Error('gameplay GPU lease unavailable');return work();};return scheduler?scheduler.enqueue(owner,kind,cost,execute):Promise.resolve().then(execute);}
   try{
    const device=await entry.promise;
    if(!device||entry.lost||entry.retired){release();return null;}
-   return {device,release,isLost:()=>entry.lost||entry.retired};
+   return {device,release,reserve,run,isLost:()=>released||entry.lost||entry.retired};
   }catch(e){release();throw e;}
  }
- return {acquire,stats:()=>({requests,created,destroyed,losses,activeLeases,currentLeases:current?.refs??0,ready:!!current?.device&&!current.lost&&!current.retired})};
+ return {acquire,enableScheduling(){scheduler??=createPhysicsScheduler();},beginFrame(dt){scheduler?.beginFrame(dt);},setBoost(kind,boost){scheduler?.setBoost(kind,boost);},stats:()=>({requests,created,destroyed,losses,activeLeases,currentLeases:current?.refs??0,ready:!!current?.device&&!current.lost&&!current.retired,allocatedBufferBytes:allocatedBytes,peakAllocatedBufferBytes:peakAllocatedBytes,bufferBudgetBytes,scheduler:scheduler?.stats()??null})};
 }
 const gameplayGPUManagers=new WeakMap();
 export function getGameplayGPUManager(gpu=globalThis.navigator?.gpu){
