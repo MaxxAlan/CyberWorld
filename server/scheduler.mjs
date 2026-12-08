@@ -1,3 +1,4 @@
+import {createDiplomacyEngine,settleDiplomacy} from './world-diplomacy.mjs';
 import {createJusticeEngine,withJustice} from './world-justice.mjs';
 import {createGovernanceEngine,withGovernance} from './world-governance.mjs';
 import {createConstructionEngine,withConstruction} from './world-construction.mjs';
@@ -58,8 +59,11 @@ try{
   const justice=process.env.WORLD_NPC_JUSTICE==='1';
   if(justice&&!governance)throw new Error('Justice requires governance');
   const simulation=justice?withJustice(civicSimulation,createJusticeEngine(pool)):civicSimulation;
+  const diplomacy=process.env.WORLD_NPC_DIPLOMACY==='1';
+  if(diplomacy&&!governance)throw new Error('Diplomacy requires governance');
+  const regional=diplomacy?createDiplomacyEngine(pool):null;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
-    simulation,shards,maxShards:64});
+    simulation,shards,maxShards:64,afterTick:regional?(active,minute)=>settleDiplomacy(regional,active,minute):null});
   // Existing materialized entities only; never silently populate a shard.
   for(const shard of shards){
     if(controller.signal.aborted)break;
