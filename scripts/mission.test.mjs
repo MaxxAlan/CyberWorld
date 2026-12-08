@@ -1257,3 +1257,16 @@ test('armor angular proxy uses bounded inertia, torque and damping',async()=>{
  assert.ok(Math.hypot(...damp.omega)<Math.hypot(...r.omega));
  assert.equal(armorAngularStep([0,0,0],[0,0,0],.04,.2).angle,0);
 });
+
+
+test('armor socket spring stays bounded and returns to rest across timesteps',async()=>{
+ const {armorSocketStep}=await import('../assets/avatar.mjs');
+ let p=[0,0,0],v=[0,0,0];
+ for(let i=0;i<120;i++){const r=armorSocketStep(p,v,[.2,.03,0],1/60);p=r.position;v=r.velocity;assert.ok(Math.hypot(...p)<=.025000001);}
+ assert.ok(Math.hypot(...p)>.024);
+ for(let i=0;i<120;i++){const r=armorSocketStep(p,v,[0,0,0],1/60);p=r.position;v=r.velocity;}
+ assert.ok(Math.hypot(...p)<1e-7);
+ const one=armorSocketStep([0,0,0],[0,0,0],[.02,0,0],.2);
+ let two=armorSocketStep([0,0,0],[0,0,0],[.02,0,0],.1);two=armorSocketStep(two.position,two.velocity,[.02,0,0],.1);
+ assert.ok(Math.abs(one.position[0]-two.position[0])<1e-10);
+});

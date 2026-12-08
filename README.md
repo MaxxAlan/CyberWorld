@@ -454,3 +454,15 @@ and rotation. Proxy mass is an estimate, not measured armor mass; this is
 not a freely simulated rigid body or a coupled impulse solver. The skeleton
 remains kinematic. Unit tests cover torque and damping; browser checks bounds.
 Actual contact and accepted rotation counts may be zero in ordinary play.
+
+### Damped socket constraints (V0.90)
+
+Opt-in `armorSocket=1` adds persistent socket-local translation and
+rotation spring state with a critically damped analytic constant-target
+step. Limits remain 25 mm and 0.10 rad. The smoothed candidate must not
+worsen sampled contact bounds relative to rest; otherwise the existing
+bounded translation search is retained and spring velocity reset. Rotation
+and global sphere/triangle rollback remain authoritative. Tests exercise
+bounded displacement, return to rest and timestep partition consistency.
+This is a kinematic visual attachment constraint, not a free rigid-body
+joint solver. Browser acceptance and visual validation are pending.
