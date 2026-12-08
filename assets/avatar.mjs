@@ -509,6 +509,45 @@ export function wardrobeProfile(name){
  const p=profiles[String(name??'').slice(0,2)];
  return Array.isArray(p)?{metalness:p[0],roughness:p[1],reflection:p[2]}:null;
 }
+// Deterministic tiled micro-height. No external textures or network fetches.
+export function wardrobeMicroHeight(kind,u,v){
+ const tau=2*Math.PI;
+ const noise=(Math.sin(tau*(u*7+v*11))*.5+Math.cos(tau*(u*13-v*5))*.5);
+ const weave=Math.sin(tau*u*16)*Math.sin(tau*v*16);
+ const grain=Math.sin(tau*(u*21+v*3))*.55+Math.sin(tau*(v*19-u*2))*.45;
+ const h=kind==='fabric'?.5+.17*weave+.045*noise:kind==='leather'?.5+.12*grain+.06*noise:.5+.07*noise+.055*Math.sin(tau*(u*23+v*2));
+ return Math.max(0,Math.min(1,h));
+}
+function makeWardrobeMicro(T){
+ const maps=new Map(),size=64;
+ function get(kind){
+  if(maps.has(kind))return maps.get(kind);
+  const data=new Uint8Array(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   const h=wardrobeMicroHeight(kind,x/size,y/size),i=(y*size+x)*4;
+   data[i]=data[i+1]=data[i+2]=Math.round(h*255);data[i+3]=255;
+  }
+  const tex=new T.DataTexture(data,size,size,T.RGBAFormat);
+  tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter;
+  tex.generateMipmaps=true;tex.needsUpdate=true;maps.set(kind,tex);return tex;
+ }
+ return {get,maps};
+}
+// Planar local-coordinate UV fallback for the current unwrapped wardrobe.
+// Existing authored UVs are preserved; replace the fallback with proper
+// unwraps when the production meshes arrive.
+function ensureWardrobeUV(T,geo){
+ if(geo.attributes.uv)return false;
+ geo.computeBoundingBox();
+ const span=geo.boundingBox.getSize(new T.Vector3()).toArray();
+ const axes=[0,1,2].sort((a,b)=>span[b]-span[a]);
+ const p=geo.attributes.position,uv=new Float32Array(p.count*2);
+ for(let i=0;i<p.count;i++){
+  const v=[p.getX(i),p.getY(i),p.getZ(i)];
+  uv[i*2]=v[axes[0]]*18;uv[i*2+1]=v[axes[1]]*18;
+ }
+ geo.setAttribute('uv',new T.BufferAttribute(uv,2));return true;
+}
 // Character-local reflection map; generated once, without external HDRI.
 export function createWarriorReflection(T,renderer){
  const stage=new T.Scene();stage.background=new T.Color(0x555d61);
@@ -774,10 +813,16 @@ export async function loadAvatar(T,GLTFLoader){
  });
  if(!skinned||model.parent!==root)throw new Error('Missing attached Warrior skin');
  const mounts=new Map(),wardrobeMaterials=new Map(),reflectionMaterials=new Map();root.add(wardrobe.scene);
+ const microEnabled=new URLSearchParams(globalThis.location?.search??'').get('warriorMaterials')==='1',micro=microEnabled?makeWardrobeMicro(T):null;
+ const materialReviewStats={enabled:microEnabled,uvGenerated:0,meshes:0,textureCount:0};
  function prepareMaterial(source){
   if(wardrobeMaterials.has(source))return wardrobeMaterials.get(source);
   const material=source.clone(),p=wardrobeProfile(source.name);
   if(p&&material.isMeshStandardMaterial){material.metalness=p.metalness;material.roughness=p.roughness;reflectionMaterials.set(material,p.reflection);}
+  if(micro&&p&&material.isMeshStandardMaterial){
+   const prefix=source.name.slice(0,2),kind=['06','09'].includes(prefix)?'fabric':prefix==='05'?'leather':'metal';
+   if(prefix!=='07'){material.bumpMap=micro.get(kind);material.bumpScale=kind==='fabric'?.008:kind==='leather'?.006:.003;}
+  }
   wardrobeMaterials.set(source,material);return material;
  }
  root.updateMatrixWorld(true);
@@ -785,10 +830,11 @@ export async function loadAvatar(T,GLTFLoader){
   if(!gear.name.startsWith('MOUNT_'))continue;
   const key=gear.name.slice(6),target=model.getObjectByName(key.split('__')[0]);
   if(!target?.isBone)throw new Error('Missing mount '+gear.name);
-  gear.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.material=Array.isArray(o.material)?o.material.map(prepareMaterial):prepareMaterial(o.material);}});
+  gear.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.material=Array.isArray(o.material)?o.material.map(prepareMaterial):prepareMaterial(o.material);if(micro){materialReviewStats.meshes++;if(ensureWardrobeUV(T,o.geometry))materialReviewStats.uvGenerated++;}}});
   target.attach(gear);mounts.set(key,gear);
  }
  if(mounts.size!==14)throw new Error('Incomplete wardrobe');
+ materialReviewStats.textureCount=micro?.maps.size??0;
  // Default gameplay retains the approved existing helmet silhouette. Opt-in
  // QA only, until visual comparison and deformation review approve replacement.
  let headCandidate=false,faceStep=null,faceTime=0;
@@ -939,5 +985,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }

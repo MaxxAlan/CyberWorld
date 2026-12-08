@@ -246,3 +246,13 @@ The subsequent sampling acceptance adds per-strike frame and sample counters,
 requires actual sampled strikes in the destruction case and checks the six-pose
 budget in the integrated case. It does not require a particular frame rate.
 The latest revision must independently pass all workflows before promotion.
+
+### Warrior material microdetail (V0.71)
+
+The current wardrobe GLB has 14 mounts, 50 primitives, 5,484 vertices and no
+TEXCOORD_0 attributes. Enable `warriorMaterials=1` for three reusable procedural
+64×64 tiled micro-height maps (woven fabric, leather, metal). Missing UVs receive
+planar local-coordinate fallback projections; existing UVs are preserved.
+Emissive runes are not bumped. This is a material prototype, not a production
+unwrap, high-resolution texture bake, new facial asset or AAA sign-off.
+The integrated browser case verifies the generated attributes and map count.

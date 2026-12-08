@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -318,6 +318,8 @@ def main():
                                 check("live_checkpoint_restores_target", True)
                             elif name == "combat-integrated":
                                 check("profile_enabled", start["combatProfile"])
+                                material = start["materialReview"]
+                                check("warrior_microdetail_loaded", material["enabled"] and material["meshes"] > 0 and material["uvGenerated"] > 0 and material["textureCount"] == 3)
                                 check("integrated_modules", all(start.get(k) is not None for k in
                                       ["combo", "fullBodyCombat", "combatReview", "handIK", "footIK", "weaponTrail",
                                        "weaponContact", "destruction", "softBody", "ragdoll"]))

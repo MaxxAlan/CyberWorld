@@ -1027,3 +1027,15 @@ test('bounded strike sampling preserves elapsed time and caps pose evaluations',
  assert.equal(strikeSampleSteps(.1,false).length,1);
  assert.deepEqual(strikeSampleSteps(NaN),[0]);
 });
+
+
+test('wardrobe microdetail is deterministic, bounded and tiled',async()=>{
+ const {wardrobeMicroHeight}=await import('../assets/avatar.mjs');
+ for(const kind of ['fabric','leather','metal'])for(let i=0;i<64;i++){
+  const u=i/64,v=(i*7%64)/64,h=wardrobeMicroHeight(kind,u,v);
+  assert.ok(h>=0&&h<=1);
+  assert.equal(h,wardrobeMicroHeight(kind,u,v));
+  assert.ok(Math.abs(h-wardrobeMicroHeight(kind,u+1,v+1))<1e-9);
+ }
+ assert.notEqual(wardrobeMicroHeight('fabric',.03125,.02),wardrobeMicroHeight('metal',.03125,.02));
+});
