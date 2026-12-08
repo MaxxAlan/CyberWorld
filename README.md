@@ -900,3 +900,22 @@ Node CI and real PostgreSQL remain unverified. No cross-shard market,
 authored production chain, wages, survival-driven movement, player
 transactions or browser integration is claimed. Market reports have no
 retention policy yet.
+
+### NPC survival and needs (V1.18)
+
+Apply `server/schema/world-survival.sql` after the dynamic economy migration.
+Enable WORLD_NPC_SURVIVAL=1 with WORLD_NPC_ECONOMY=1 and
+WORLD_DYNAMIC_ECONOMY=1. Generated NPCs persist health, energy, thirst
+and water alongside hunger. Severe needs override routine work with
+preparation, rest or meal activities; direct threats may still take
+precedence. The hourly economy transaction accounts for abstract water
+collection and consumption, exertion, deprivation and recovery. Water
+flows are explicitly conserved and the existing hourly watermark
+prevents duplicate settlement. A zero health state is bounded but does
+not cause permanent death. NPCs do not physically navigate to wells.
+
+Seven survival tests and 27 related regression tests passed using a
+JavaScript assertion harness against committed source and mock SQL.
+Native Node CI, real PostgreSQL migrations, full-world load and browser
+gameplay are not yet verified. Shard zero remains unchanged. No disease,
+combat injury, death, water market or offline catch-up is implemented.
