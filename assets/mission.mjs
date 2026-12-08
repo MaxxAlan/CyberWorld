@@ -4,7 +4,7 @@ import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
 import {createDestruction,materialProfile,contactMaterial} from './destruction.mjs';
 import {missionTerrainHeight} from './physics-worker-client.mjs';
-import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU} from './physics-webgpu.mjs';
+import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
 export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
@@ -45,8 +45,9 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const spatialReview=params.get('gpuSpatialReview')==='1';let gpuSpatial=spatialReview?{status:'pending',backend:'cpu'}:null;
  const clothHashReview=params.get('gpuClothHashReview')==='1',xpbdReview=params.get('gpuXPBDReview')==='1'||clothHashReview,clothGPUReview=params.get('gpuClothReview')==='1'||xpbdReview;let gpuCloth=clothGPUReview?{status:'pending',backend:'cpu'}:null;
  const ragdollPropGPUReview=params.get('gpuRagdollPropReview')==='1',ragdollCapsuleGPUReview=params.get('gpuRagdollCapsuleReview')==='1'||ragdollPropGPUReview,ragdollSelfGPUReview=params.get('gpuRagdollSelfReview')==='1'||ragdollCapsuleGPUReview,ragdollGPUReview=params.get('gpuRagdollReview')==='1'||ragdollSelfGPUReview;let gpuRagdoll=ragdollGPUReview?{status:'pending',backend:'cpu'}:null;
+ const softGPUReview=params.get('gpuSoftBodyReview')==='1';let gpuSoftBody=softGPUReview?{status:'pending',backend:'cpu'}:null;
  // Avoid simultaneous diagnostic GPU device workloads.
- if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview||residentReview||ccdGPUReview||spatialReview||clothGPUReview||ragdollGPUReview)(async()=>{
+ if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview||residentReview||ccdGPUReview||spatialReview||clothGPUReview||ragdollGPUReview||softGPUReview)(async()=>{
   if(gpuReview){const r=await probePhysicsGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuReport=r;}
   if(broadphaseReview&&!gpuAbort.signal.aborted){const r=await probeBroadphaseGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuBroadphase=r;}
   if(narrowphaseReview&&!gpuAbort.signal.aborted){const r=await probeNarrowphaseGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuNarrowphase=r;}
@@ -57,6 +58,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(spatialReview&&!gpuAbort.signal.aborted){const r=await probeSpatialGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSpatial=r;}
   if(clothGPUReview&&!gpuAbort.signal.aborted){const r=await probeClothGPU({signal:gpuAbort.signal,xpbd:xpbdReview,hashed:clothHashReview});if(!gpuAbort.signal.aborted)gpuCloth=r;}
   if(ragdollGPUReview&&!gpuAbort.signal.aborted){const r=await probeRagdollGPU({signal:gpuAbort.signal,selfCollision:ragdollSelfGPUReview,capsuleCollision:ragdollCapsuleGPUReview,propCollision:ragdollPropGPUReview});if(!gpuAbort.signal.aborted)gpuRagdoll=r;}
+  if(softGPUReview&&!gpuAbort.signal.aborted){const r=await probeSoftBodyGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSoftBody=r;}
  })();
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
@@ -235,7 +237,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);

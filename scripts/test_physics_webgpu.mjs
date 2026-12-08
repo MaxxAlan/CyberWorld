@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -436,4 +436,27 @@ test('grounded ragdoll joint cannot exit a prop into the terrain',()=>{
 test('256 ragdolls satisfy all prop scene gates',()=>{
  const f=makeGPURagdoll(256,true,true,true),m=ragdollGPUMetrics(f,ragdollGPUReference(f,120));
  assert.ok(m.finite&&m.maxPropOverlap<.001&&m.maxGroundPenetration<1e-5&&m.maxLengthError<.08&&m.maxSpanViolation<.04&&m.maxSelfOverlap<.02&&m.maxCapsuleOverlap<.02);
+});
+
+test('soft body tetrahedra tile the cube with positive orientation',()=>{
+ const f=makeGPUSoftBody(1);
+ assert.equal(f.tets.length,6);assert.equal(f.edges.length,19);assert.ok(f.tets.every(t=>t.volume>0));
+ assert.ok(Math.abs(f.restVolume-.216)<1e-7);
+ assert.ok(Math.abs(softBodyGPUMetrics(f,f.state).maxVolumeError-.35)<1e-6);
+});
+test('volume projection restores compressed tetrahedron without moving its centroid',()=>{
+ const p=[[0,0,0],[1,0,0],[0,.5,0],[0,0,1]],sum=()=>[0,1,2].map(k=>p.reduce((s,v)=>s+v[k],0));
+ const before=sum();
+ for(let i=0;i<10;i++)projectTetVolume(p,[0,1,2,3],1/6);
+ assert.ok(Math.abs(signedTetVolume(...p)-1/6)<1e-6);
+ assert.ok(sum().every((v,i)=>Math.abs(v-before[i])<1e-6));
+});
+test('volumetric bodies recover volume and settle without inverted tetrahedra',async()=>{
+ const f=makeGPUSoftBody(48),out=softBodyGPUReference(f,120),m=softBodyGPUMetrics(f,out);
+ assert.ok(m.finite&&m.inverted===0&&m.maxVolumeError<.05&&m.maxTetError<.1&&m.maxGroundPenetration<1e-5&&m.grounded>0);
+ assert.equal((await probeSoftBodyGPU({gpu:null})).backend,'cpu');
+});
+test('soft body volume constraint improves compressed fixture recovery',()=>{
+ const f=makeGPUSoftBody(1,.4),a=softBodyGPUMetrics(f,softBodyGPUReference(f,1,false)),b=softBodyGPUMetrics(f,softBodyGPUReference(f,1,true));
+ assert.ok(b.maxVolumeError<a.maxVolumeError&&b.inverted===0);
 });
