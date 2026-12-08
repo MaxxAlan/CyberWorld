@@ -2556,15 +2556,15 @@ export function coupledDestructionReference(fixture,steps=24){
 
 // Resident cloth buffers and pipelines persist between submissions.
 // Exactly one readback may be in flight.
-export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,cols=17,rows=21,passes=5}={}){
+export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu),cols=17,rows=21,passes=5}={}){
  if(!gpuCapability(gpu).available)return null;
  if(!Number.isInteger(passes)||passes<1||passes>12)throw Error('invalid cloth passes');
  const fixture=makeGPUCloth(cols,rows),size=fixture.state.byteLength,groups=Math.ceil(cols*rows/64),buffers=[],xpbd=true,hashed=true;
- let device=null,disposed=false,busy=false,lost=false,stepsDone=0;
- const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ let device=null,lease=null,disposed=false,busy=false,stepsDone=0;
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();};
  try{
-  const adapter=await gpu.requestAdapter();if(!adapter)return null;
-  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  lease=await manager?.acquire();if(!lease)return null;
+  device=lease.device;
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
   const module=device.createShaderModule({code:hashed?HASH_CLOTH_WGSL:xpbd?XPBD_CLOTH_WGSL:CLOTH_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('cloth WGSL compilation failed: '+info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
@@ -2593,7 +2593,7 @@ export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,cols
 
   device.queue.writeBuffer(state,0,fixture.state);device.queue.writeBuffer(clock,0,new Uint32Array([0]));
   async function step(steps,drive=0,acceleration=[0,0,0],seed=null){
-   if(disposed||lost||busy)throw Error('cloth session unavailable or busy');
+   if(disposed||lease.isLost()||busy)throw Error('cloth session unavailable or busy');
    if(!Number.isInteger(steps)||steps<1||steps>6||!Number.isFinite(drive)||drive<0||drive>1||acceleration.length!==3||!acceleration.every(Number.isFinite))throw Error('invalid cloth step');
    if(seed&&(!(seed.state instanceof Float32Array)||seed.state.length!==fixture.state.length||!seed.state.every(Number.isFinite)||!Number.isInteger(seed.steps)||seed.steps<0||seed.steps>0xffffff00))throw Error('invalid cloth seed');
    busy=true;
@@ -2612,7 +2612,7 @@ export async function createResidentClothGPU({gpu=globalThis.navigator?.gpu,cols
     await read.mapAsync(M.READ);let actual;
     try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
     const metrics=clothMetrics(fixture,actual);
-    if(disposed||lost||!metrics.finite||metrics.anchorError>1e-6||metrics.maxBackPenetration>1e-6||metrics.maxStretch>1.5)throw Error('resident cloth safety gate failed');
+    if(disposed||lease.isLost()||!metrics.finite||metrics.anchorError>1e-6||metrics.maxBackPenetration>1e-6||metrics.maxStretch>1.5)throw Error('resident cloth safety gate failed');
     stepsDone+=steps;return {state:actual,steps:stepsDone,metrics};
    }finally{busy=false;}
   }
@@ -2637,16 +2637,16 @@ export async function probeResidentClothGPU({gpu=globalThis.navigator?.gpu}={}){
 
 // A single spawned ragdoll owns its real pose, constraints and world-space
 // static colliders. The caller can retire it when scene colliders change.
-export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator?.gpu}={}){
+export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu)}={}){
  if(!gpuCapability(gpu).available)return null;
  if(fixture.count!==1||fixture.state.length!==128||!fixture.state.every(Number.isFinite)||!fixture.constraints.length)throw Error('invalid resident ragdoll');
  const propCollision=fixture.boxes.length>0,capsuleCollision=fixture.capsulePairs.length>0||propCollision;
  const buffers=[],size=fixture.state.byteLength;
- let device=null,disposed=false,busy=false,lost=false,stepsDone=0;
- function dispose(){if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();}
+ let device=null,lease=null,disposed=false,busy=false,stepsDone=0;
+ function dispose(){if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();}
  try{
-  const adapter=await gpu.requestAdapter();if(!adapter)return null;
-  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  lease=await manager?.acquire();if(!lease)return null;
+  device=lease.device;
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;
   if(!U||!M)throw Error('WebGPU constants unavailable');
   const module=device.createShaderModule({code:propCollision?RAGDOLL_PROP_WGSL:capsuleCollision?RAGDOLL_CAPSULE_WGSL:RAGDOLL_GPU_WGSL});
@@ -2667,7 +2667,7 @@ export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator
   const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:bindings.map((buffer,binding)=>({binding,resource:{buffer}}))});
   device.queue.writeBuffer(state,0,fixture.state);
   async function step(steps,seed=null){
-   if(disposed||busy||lost)throw Error('ragdoll session unavailable or busy');
+   if(disposed||busy||lease.isLost())throw Error('ragdoll session unavailable or busy');
    if(!Number.isInteger(steps)||steps<1||steps>6)throw Error('invalid ragdoll steps');
    if(seed&&(!(seed.state instanceof Float32Array)||seed.state.length!==128||!seed.state.every(Number.isFinite)||!Number.isSafeInteger(seed.steps)||seed.steps<0))throw Error('invalid ragdoll seed');
    busy=true;
@@ -2679,7 +2679,7 @@ export async function createResidentRagdollGPU(fixture,{gpu=globalThis.navigator
     await read.mapAsync(M.READ);let actual;
     try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
     const metrics=ragdollGPUMetrics(fixture,actual);
-    if(disposed||lost||!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04||metrics.maxSelfOverlap>.02||metrics.maxCapsuleOverlap>.02||metrics.maxPropOverlap>.001)throw Error('resident ragdoll safety gate failed');
+    if(disposed||lease.isLost()||!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04||metrics.maxSelfOverlap>.02||metrics.maxCapsuleOverlap>.02||metrics.maxPropOverlap>.001)throw Error('resident ragdoll safety gate failed');
     stepsDone+=steps;return {state:actual,steps:stepsDone,metrics};
    }finally{busy=false;}
   }
@@ -2726,14 +2726,14 @@ export function unpackFragmentGPU(bodies,result){
   return {...b,p:Array.from(result.bodies.subarray(o,o+3)),v:Array.from(result.bodies.subarray(o+4,o+7)),angular:{omega:Array.from(result.bodies.subarray(o+8,o+11)),q:Array.from(result.bodies.subarray(o+12,o+16))},sleepState:{quiet:quiet/120,sleeping:quiet>=30}};
  });
 }
-export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,capacity=48}={}){
+export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu),capacity=48}={}){
  if(!gpuCapability(gpu).available)return null;
  if(!Number.isInteger(capacity)||capacity<1||capacity>96)throw Error('invalid fragment capacity');
- let device=null,disposed=false,busy=false,lost=false;const buffers=[];
- const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ let device=null,lease=null,disposed=false,busy=false;const buffers=[];
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();};
  try{
-  const adapter=await gpu.requestAdapter();if(!adapter)return null;
-  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  lease=await manager?.acquire();if(!lease)return null;
+  device=lease.device;
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
   const compile=async(code,entryPoint)=>{
    const module=device.createShaderModule({code});
@@ -2747,7 +2747,7 @@ export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,ca
   const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
   const gb=[bind(graph,[a,masks,degrees]),bind(graph,[b,masks,degrees])],sb=[bind(solve,[a,masks,degrees,b]),bind(solve,[b,masks,degrees,a])],tb=[bind(translate,[a,rest]),bind(translate,[b,rest])],fb=[bind(settle,[a,rest]),bind(settle,[b,rest])],qb=[bind(orient,[a]),bind(orient,[b])];
   async function step(bodies,steps){
-   if(disposed||lost||busy)throw Error('fragment GPU session unavailable or busy');
+   if(disposed||lease.isLost()||busy)throw Error('fragment GPU session unavailable or busy');
    if(!Number.isInteger(steps)||steps<1||steps>6)throw Error('invalid fragment steps');
    const packed=packFragmentGPU(bodies,capacity);busy=true;
    try{
@@ -2762,7 +2762,7 @@ export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,ca
     await read.mapAsync(M.READ);let data;
     try{data=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
     const result={bodies:data.slice(0,size/4),rest:data.slice(size/4)},metrics=terrainMetrics(result.bodies,result.rest);
-    if(disposed||lost||!metrics.finite||!result.rest.every(Number.isFinite)||metrics.maxQuaternionError>1e-5||metrics.maxGroundPenetration>1e-5)throw Error('fragment GPU safety gate failed');
+    if(disposed||lease.isLost()||!metrics.finite||!result.rest.every(Number.isFinite)||metrics.maxQuaternionError>1e-5||metrics.maxGroundPenetration>1e-5)throw Error('fragment GPU safety gate failed');
     const live=unpackFragmentGPU(bodies,result),contacts=fragmentContactMetrics(result.bodies);
     return {bodies:live,raw:result,stats:{backend:'gpu',pairs:fragmentActiveGraph(result.bodies).pairs,contacts:contacts.contacts,ground:live.filter(x=>x.p[1]<=gpuTerrainHeight(x.p[0],x.p[2])+x.radius+.0001).length,...metrics}};
    }finally{busy=false;}
@@ -2819,14 +2819,14 @@ fn main(@builtin(global_invocation_id) id:vec3<u32>){
  output[i]=vec4<f32>(rest[i].xyz+d,0.0);
 }
 `;
-export async function createSurfaceGPUSession(rest,{gpu=globalThis.navigator?.gpu}={}){
+export async function createSurfaceGPUSession(rest,{gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu)}={}){
  if(!gpuCapability(gpu).available)return null;
  packSurfaceModes(rest,[]);
- const size=rest.length*16,buffers=[];let device=null,disposed=false,lost=false,busy=false;
- const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ const size=rest.length*16,buffers=[];let device=null,lease=null,disposed=false,busy=false;
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();};
  try{
-  const adapter=await gpu.requestAdapter();if(!adapter)return null;
-  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  lease=await manager?.acquire();if(!lease)return null;
+  device=lease.device;
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
   if(size>device.limits.maxStorageBufferBindingSize||Math.ceil(rest.length/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('surface device limits exceeded');
   const module=device.createShaderModule({code:SURFACE_PROJECTION_WGSL});
@@ -2837,14 +2837,14 @@ export async function createSurfaceGPUSession(rest,{gpu=globalThis.navigator?.gp
   const data=new Float32Array(rest.length*4);rest.forEach((p,i)=>data.set(p,i*4));device.queue.writeBuffer(base,0,data);
   const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[base,weights,modes,out].map((buffer,binding)=>({binding,resource:{buffer}}))});
   async function project(input){
-   if(disposed||lost||busy)throw Error('surface GPU unavailable or busy');
+   if(disposed||lease.isLost()||busy)throw Error('surface GPU unavailable or busy');
    const packed=packSurfaceModes(rest,input);busy=true;
    try{
     device.queue.writeBuffer(weights,0,packed.weights);device.queue.writeBuffer(modes,0,packed.amplitudes);
     const encoder=device.createCommandEncoder(),p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(rest.length/64));p.end();
     encoder.copyBufferToBuffer(out,0,read,0,size);device.queue.submit([encoder.finish()]);
     await read.mapAsync(M.READ);let state;try{state=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
-    if(disposed||lost||!state.every(Number.isFinite)||rest.some((p,i)=>Math.hypot(...p.map((x,k)=>state[i*4+k]-x))>.16001))throw Error('surface GPU safety gate failed');
+    if(disposed||lease.isLost()||!state.every(Number.isFinite)||rest.some((p,i)=>Math.hypot(...p.map((x,k)=>state[i*4+k]-x))>.16001))throw Error('surface GPU safety gate failed');
     return state;
    }finally{busy=false;}
   }
@@ -2910,7 +2910,7 @@ export function fluidMetrics(f,state=f.state){
 export const FLUID_WGSL=`
 struct Config { cols:u32,rows:u32,pressure:f32,flux:f32,damping:f32,pad0:f32,pad1:f32,pad2:f32 }
 @group(0) @binding(0) var<storage,read> source:array<vec4<f32>>;
-@group(0) @binding(1) var<storage,read_write> target:array<vec4<f32>>;
+@group(0) @binding(1) var<storage,read_write> outputState:array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> cfg:Config;
 @compute @workgroup_size(64)
 fn velocity(@builtin(global_invocation_id) id:vec3<u32>){
@@ -2918,7 +2918,7 @@ fn velocity(@builtin(global_invocation_id) id:vec3<u32>){
  let x=i%cfg.cols;let y=i/cfg.cols;let a=source[i];var u=0.0;var v=0.0;
  if(x+1u<cfg.cols){u=(a.y-cfg.pressure*(source[i+1u].x-a.x))*cfg.damping;}
  if(y+1u<cfg.rows){v=(a.z-cfg.pressure*(source[i+cfg.cols].x-a.x))*cfg.damping;}
- target[i]=vec4<f32>(a.x,u,v,0.0);
+ outputState[i]=vec4<f32>(a.x,u,v,0.0);
 }
 @compute @workgroup_size(64)
 fn heightUpdate(@builtin(global_invocation_id) id:vec3<u32>){
@@ -2926,7 +2926,7 @@ fn heightUpdate(@builtin(global_invocation_id) id:vec3<u32>){
  let x=i%cfg.cols;let y=i/cfg.cols;let a=source[i];var left=0.0;var down=0.0;
  if(x>0u){left=source[i-1u].y;}
  if(y>0u){down=source[i-cfg.cols].z;}
- target[i]=vec4<f32>(a.x-cfg.flux*(a.y-left+a.z-down),a.y,a.z,0.0);
+ outputState[i]=vec4<f32>(a.x-cfg.flux*(a.y-left+a.z-down),a.y,a.z,0.0);
 }
 `;
 export async function probeFluidGPU({gpu=globalThis.navigator?.gpu,grids=[[32,32],[64,64]],steps=120,signal}={}){
@@ -2980,14 +2980,14 @@ export function fluidImpulse(f,state,x,y,strength=.012){
  state[i]+=strength;for(const j of neighbors)state[j]-=strength/neighbors.length;
  return true;
 }
-export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu}={}){
+export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu,manager=getGameplayGPUManager(gpu)}={}){
  if(!gpuCapability(gpu).available)return null;
  validateFluid(f,1);
- let device=null,disposed=false,busy=false,lost=false;const buffers=[];
- const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ let device=null,lease=null,disposed=false,busy=false;const buffers=[];
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();lease?.release();};
  try{
-  const adapter=await gpu.requestAdapter();if(!adapter)return null;
-  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  lease=await manager?.acquire();if(!lease)return null;
+  device=lease.device;
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
   const module=device.createShaderModule({code:FLUID_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('fluid WGSL compilation failed');}
@@ -3002,7 +3002,7 @@ export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu}={}
   const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
   const vb=bind(velocity,[a,b,config]),hb=bind(height,[b,a,config]);
   async function step(state,steps){
-   if(disposed||busy||lost)throw Error('fluid session unavailable or busy');
+   if(disposed||busy||lease.isLost())throw Error('fluid session unavailable or busy');
    validateFluid({...f,state},steps);if(steps>6)throw Error('fluid batch too large');
    busy=true;
    try{
@@ -3012,7 +3012,7 @@ export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu}={}
     encoder.copyBufferToBuffer(a,0,read,0,size);device.queue.submit([encoder.finish()]);
     await read.mapAsync(M.READ);let actual;try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
     const before=fluidMetrics(f,state),after=fluidMetrics(f,actual);
-    if(disposed||lost||!after.finite||after.minDepth<=0||after.boundaryFlux!==0||after.maxWave>.2||Math.abs(after.mass-before.mass)>1e-5||after.energy>before.energy*1.15+1e-9)throw Error('fluid safety gate failed');
+    if(disposed||lease.isLost()||!after.finite||after.minDepth<=0||after.boundaryFlux!==0||after.maxWave>.2||Math.abs(after.mass-before.mass)>1e-5||after.energy>before.energy*1.15+1e-9)throw Error('fluid safety gate failed');
     return actual;
    }finally{busy=false;}
   }
@@ -3056,4 +3056,74 @@ export function createHybridFluid(f,{open=createFluidGPUSession,clock=()=>global
   },e=>{if(!disposed&&pending===job)fallback(e);});
  }
  return {advance,disturb,state:()=>state,revision:()=>revision,stats:()=>({backend,reason,pending:!!pending,steps,droppedSeconds:dropped,...fluidMetrics(f,state)}),dispose(){if(disposed)return;disposed=true;pending=null;impulses=[];session?.dispose();session=null;backend='disposed';}};
+}
+
+// Share one device among overlapping gameplay sessions. Each session owns
+// its own buffers. A lost generation never poisons a replacement device.
+export function createGameplayGPUManager(gpu=globalThis.navigator?.gpu){
+ let current=null,requests=0,created=0,destroyed=0,losses=0,activeLeases=0;
+ function retire(entry){
+  if(current===entry)current=null;
+  if(entry.retired)return;
+  entry.retired=true;
+  if(entry.device&&!entry.lost){entry.device.destroy();destroyed++;}
+ }
+ async function acquire(){
+  if(!gpuCapability(gpu).available)return null;
+  if(!current){
+   const entry={refs:0,device:null,lost:false,retired:false,promise:null};
+   current=entry;requests++;
+   entry.promise=Promise.resolve().then(async()=>{
+    const adapter=await gpu.requestAdapter();if(!adapter)return null;
+    const device=await adapter.requestDevice();entry.device=device;created++;
+    device.lost?.then(()=>{
+     if(entry.retired)return;
+     entry.lost=true;losses++;if(current===entry)current=null;
+    });
+    return device;
+   });
+  }
+  const entry=current;entry.refs++;activeLeases++;
+  let released=false;
+  function release(){if(released)return;released=true;entry.refs--;activeLeases--;if(entry.refs===0)retire(entry);}
+  try{
+   const device=await entry.promise;
+   if(!device||entry.lost||entry.retired){release();return null;}
+   return {device,release,isLost:()=>entry.lost||entry.retired};
+  }catch(e){release();throw e;}
+ }
+ return {acquire,stats:()=>({requests,created,destroyed,losses,activeLeases,currentLeases:current?.refs??0,ready:!!current?.device&&!current.lost&&!current.retired})};
+}
+const gameplayGPUManagers=new WeakMap();
+export function getGameplayGPUManager(gpu=globalThis.navigator?.gpu){
+ if(!gpuCapability(gpu).available)return null;
+ let manager=gameplayGPUManagers.get(gpu);
+ if(!manager){manager=createGameplayGPUManager(gpu);gameplayGPUManagers.set(gpu,manager);}
+ return manager;
+}
+export function gameplayGPUStats(gpu=globalThis.navigator?.gpu){
+ return gpuCapability(gpu).available?gameplayGPUManagers.get(gpu)?.stats()??null:null;
+}
+export async function probeSharedGameplayGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};
+ const manager=createGameplayGPUManager(gpu);let surface=null,fluid=null;
+ try{
+  const f=makeFluidGrid(16,16,0),rest=[[0,0,0],[1,0,0]],modes=[{dir:[0,1,0],x:.03,weights:[1,0]}];
+  // allSettled ensures that even a partially failed initialization is released.
+  const sessions=await Promise.allSettled([createSurfaceGPUSession(rest,{gpu,manager}),createFluidGPUSession(f,{gpu,manager})]);
+  if(sessions[0].status==='fulfilled')surface=sessions[0].value;
+  if(sessions[1].status==='fulfilled')fluid=sessions[1].value;
+  if(sessions.some(x=>x.status==='rejected'))throw Error('shared session initialization failed');
+  if(!surface||!fluid)return report;
+  const before=manager.stats(),input=f.state.slice();fluidImpulse(f,input,3,3);
+  const [projected,wave]=await Promise.all([surface.project(modes),fluid.step(input,3)]);
+  const p=compareGPUResult(projected,surfaceProjectionReference(rest,modes),1e-5);
+  const w=compareGPUResult(wave,fluidReference({...f,state:input},3),1e-5);
+  surface.dispose();surface=null;const mid=manager.stats();
+  const next=await fluid.step(wave,3),continuation=compareGPUResult(next,fluidReference({...f,state:wave},3),1e-5);
+  fluid.dispose();fluid=null;const end=manager.stats();
+  const pass=p.pass&&w.pass&&continuation.pass&&before.created===1&&before.activeLeases===2&&mid.destroyed===0&&mid.activeLeases===1&&end.destroyed===1&&end.activeLeases===0;
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,before,mid,end,surface:p,fluid:w,continuation}]};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{surface?.dispose();fluid?.dispose();}
 }

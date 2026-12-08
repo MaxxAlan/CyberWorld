@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU,makeFluidGrid,fluidReference,fluidMetrics,probeFluidGPU,fluidImpulse,createFluidGPUSession,probeGameplayFluidGPU,createHybridFluid} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics,fragmentFeedback,fragmentFeedbackMetrics,coupledDestructionReference,CCD_WGSL,RAGDOLL_GPU_WGSL,SOFTBODY_GPU_WGSL,DESTRUCTION_GPU_WGSL,FRAGMENT_COMPONENT_WGSL,createResidentClothGPU,probeResidentClothGPU,createResidentRagdollGPU,probeResidentRagdollGPU,packFragmentGPU,unpackFragmentGPU,createFragmentGPUSession,probeGameplayFragmentsGPU,packSurfaceModes,surfaceProjectionReference,createSurfaceGPUSession,probeGameplaySurfaceGPU,makeFluidGrid,fluidReference,fluidMetrics,probeFluidGPU,fluidImpulse,createFluidGPUSession,probeGameplayFluidGPU,createHybridFluid,createGameplayGPUManager,getGameplayGPUManager,probeSharedGameplayGPU,FLUID_WGSL} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -660,4 +660,34 @@ test('hybrid fluid replays a failed in-flight batch and retains queued ripples',
 });
 test('fluid GPU absence is explicit',async()=>{
  assert.equal(await createFluidGPUSession(makeFluidGrid(8,8),{gpu:null}),null);assert.equal((await probeGameplayFluidGPU({gpu:null})).status,'unavailable');
+});
+
+test('fluid shader avoids reserved target identifier',()=>{
+ assert.ok(!/\bvar<storage,read_write>\s+target\b/.test(FLUID_WGSL));
+ assert.ok(FLUID_WGSL.includes('outputState[i]'));
+});
+test('shared device deduplicates concurrent requests and releases only after last lease',async()=>{
+ let requests=0,destroyed=0;
+ const gpu={requestAdapter:async()=>{requests++;return {requestDevice:async()=>({destroy(){destroyed++;}})};}};
+ const m=createGameplayGPUManager(gpu),[a,b]=await Promise.all([m.acquire(),m.acquire()]);
+ assert.equal(a.device,b.device);assert.equal(requests,1);assert.equal(m.stats().activeLeases,2);
+ a.release();a.release();assert.equal(destroyed,0);assert.equal(b.isLost(),false);
+ b.release();assert.equal(destroyed,1);assert.equal(m.stats().activeLeases,0);
+ const c=await m.acquire();assert.equal(requests,2);c.release();assert.equal(destroyed,2);
+ assert.equal(getGameplayGPUManager(gpu),getGameplayGPUManager(gpu));
+});
+test('shared manager isolates lost generation from replacement device',async()=>{
+ let resolveLoss,created=0,destroyed=0;
+ const gpu={requestAdapter:async()=>({requestDevice:async()=>({id:++created,lost:new Promise(r=>resolveLoss=r),destroy(){destroyed++;}})})};
+ const m=createGameplayGPUManager(gpu),a=await m.acquire(),b=await m.acquire();
+ resolveLoss({reason:'unknown'});await Promise.resolve();assert.equal(a.isLost(),true);assert.equal(b.isLost(),true);
+ const c=await m.acquire();assert.equal(c.device.id,2);a.release();b.release();assert.equal(c.isLost(),false);assert.equal(destroyed,0);
+ c.release();assert.equal(destroyed,1);assert.equal(m.stats().losses,1);assert.equal(m.stats().activeLeases,0);
+});
+test('shared device failure clears pending lease accounting and can retry',async()=>{
+ let n=0;
+ const m=createGameplayGPUManager({requestAdapter:async()=>{n++;if(n===1)throw Error('denied');return null;}});
+ const result=await Promise.allSettled([m.acquire(),m.acquire()]);assert.ok(result.every(r=>r.status==='rejected'));assert.equal(m.stats().activeLeases,0);
+ assert.equal(await m.acquire(),null);assert.equal(n,2);assert.equal(m.stats().activeLeases,0);
+ assert.equal((await probeSharedGameplayGPU({gpu:null})).status,'unavailable');
 });
