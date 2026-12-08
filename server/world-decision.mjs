@@ -12,7 +12,7 @@ export function decideNPC({npcId,occupation,action,minute,memories}){
       ranked.push({priority:100,age,target_id,intent:occupation==='guard'?'alert-guard':'avoid',reason:'direct-threat'});
     else if(memory.source==='heard'&&memory.action==='attack'&&age<=60&&occupation==='guard')
       ranked.push({priority:70,age,target_id,intent:'investigate',reason:'heard-threat'});
-    else if(action!=='rest'&&action!=='meal'&&memory.source==='direct'&&score>=40)
+    else if(action!=='rest'&&action!=='meal'&&action!=='prepare'&&memory.source==='direct'&&score>=40)
       ranked.push({priority:50,age,target_id,intent:'offer-help',reason:'direct-trust'});
     else if(action==='social'&&memory.knows===true&&score>=0&&memory.source==='direct')
       ranked.push({priority:20,age,target_id,intent:'socialize',reason:'acquaintance'});
