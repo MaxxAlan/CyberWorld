@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -406,4 +406,23 @@ test('capsule ragdolls keep finite constraints on terrain',async()=>{
  const f=makeGPURagdoll(48,true,true),out=ragdollGPUReference(f,120),m=ragdollGPUMetrics(f,out);
  assert.ok(m.finite&&m.maxLengthError<.08&&m.maxSpanViolation<.04&&m.maxGroundPenetration<1e-5&&m.maxCapsuleOverlap<.02);
  assert.equal((await probeRagdollGPU({gpu:null,capsuleCollision:true})).backend,'cpu');
+});
+
+test('ragdoll prop proxy chooses nearest exit and leaves external points intact',()=>{
+ const box={min:[0,0,0],max:[1,1,1]},p=[.02,.5,.5];
+ const hit=gpuPropProject(p,.05,box);
+ assert.equal(hit.axis,0);assert.equal(hit.sign,-1);assert.ok(Math.abs(p[0]+.05)<1e-7);
+ assert.equal(gpuPropDepth(p,.05,box),null);
+ assert.equal(gpuPropProject([2,2,2],.05,box),null);
+});
+test('ragdoll prop offset follows its independent scene tile',()=>{
+ const box={min:[0,0,0],max:[1,1,1]},p=[4.02,.5,2.5];
+ assert.equal(gpuPropProject(p,.05,box,[4,0,2]).axis,0);
+ assert.ok(Math.abs(p[0]-3.95)<1e-6);
+ assert.ok(RAGDOLL_PROP_WGSL.includes('arrayLength(&props)'));
+});
+test('ragdoll prop collision scene remains finite and bounded',async()=>{
+ const f=makeGPURagdoll(48,true,true,true),out=ragdollGPUReference(f,120),m=ragdollGPUMetrics(f,out);
+ assert.ok(m.finite&&m.maxLengthError<.08&&m.maxGroundPenetration<1e-5&&m.maxPropOverlap<.001);
+ assert.equal((await probeRagdollGPU({gpu:null,propCollision:true})).backend,'cpu');
 });

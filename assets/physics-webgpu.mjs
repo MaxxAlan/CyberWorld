@@ -1632,7 +1632,7 @@ fn separateHash(@builtin(global_invocation_id) id:vec3<u32>){
 // Parallelism is across independent ragdolls, not across joints.
 const ragLinks=[[0,1],[1,2],[2,3],[1,4],[4,5],[5,6],[1,7],[7,8],[8,9],[0,10],[10,11],[11,12],[0,13],[13,14],[14,15],[4,7],[10,13],[0,4],[0,7],[1,10],[1,13]];
 const ragHinges=[[4,5,6,25],[7,8,9,25],[10,11,12,20],[13,14,15,20]];
-export function makeGPURagdoll(count=48,selfCollision=false,capsuleCollision=false){
+export function makeGPURagdoll(count=48,selfCollision=false,capsuleCollision=false,propCollision=false){
  if(!Number.isInteger(count)||count<1||count>2048)throw Error('invalid ragdoll count');
  const pose=[[0,.98,0],[0,1.30,0],[0,1.49,0],[0,1.64,0],[-.24,1.31,0],[-.46,1.13,.03],[-.62,.96,.09],[.24,1.31,0],[.46,1.13,.03],[.62,.96,.09],[-.13,.92,0],[-.15,.52,.05],[-.16,.12,.12],[.13,.92,0],[.15,.52,.05],[.16,.12,.12]];
  const state=new Float32Array(count*16*8);
@@ -1667,7 +1667,8 @@ export function makeGPURagdoll(count=48,selfCollision=false,capsuleCollision=fal
    if(min>.005)capsulePairs.push({a,b,c,d,len:Math.fround(min)});
   }
  }
- return {count,state,constraints,selfCollision,capsulePairs};
+ const boxes=propCollision?[{min:[.85,0,-.6],max:[1.05,3,.8]},{min:[-.45,0,.65],max:[.45,.5,.85]}]:[];
+ return {count,state,constraints,selfCollision,capsulePairs,boxes};
 }
 export const RAGDOLL_GPU_WGSL=`
 struct Joint { p:vec4<f32>, prior:vec4<f32> }
@@ -1716,7 +1717,7 @@ export function ragdollGPUReference(fixture,steps=120){
  if(!Number.isInteger(steps)||steps<1||steps>240)throw Error('invalid ragdoll steps');
  const out=fixture.state.slice(),f=Math.fround;
  for(let step=0;step<steps;step++)for(let rig=0;rig<fixture.count;rig++){
-  const base=rig*128,p=[],old=[],touching=new Uint8Array(16);
+  const base=rig*128,p=[],old=[],touching=new Uint8Array(16),propSigns=Array.from({length:16},()=>[0,0,0]),origin=ragOrigin(rig);
   for(let i=0;i<16;i++){
    const o=base+i*8,v=Array.from(out.subarray(o,o+3));
    old.push(v);p.push(v.map((x,k)=>f(x+(x-out[o+4+k])*.985+(k===1?-9.81/14400:0))));
@@ -1729,18 +1730,20 @@ export function ragdollGPUReference(fixture,steps=120){
     for(let k=0;k<3;k++){const delta=d[k]*(len-e.len)/(2*len);a[k]=f(a[k]+delta);b[k]=f(b[k]-delta);}
    }
    for(const e of fixture.capsulePairs??[])gpuCapsuleProject(p[e.a],p[e.b],p[e.c],p[e.d],e.len);
+   for(let i=0;i<16;i++)for(const box of fixture.boxes??[]){const h=gpuPropProject(p[i],out[base+i*8+3],box,origin);if(h)propSigns[i][h.axis]=h.sign;}
    for(let i=0;i<16;i++){const v=p[i],floor=gpuTerrainHeight(v[0],v[2])+out[base+i*8+3];if(v[1]<floor){v[1]=f(floor);touching[i]=1;}}
   }
   for(let i=0;i<16;i++){
    const o=base+i*8;
    if(touching[i]){old[i][1]=p[i][1];for(const k of [0,2])old[i][k]+=(p[i][k]-old[i][k])*.42;}
+   for(let k=0;k<3;k++)if((p[i][k]-old[i][k])*propSigns[i][k]<0)old[i][k]=p[i][k];
    out.set(p[i],o);out.set(old[i],o+4);
   }
  }
  return out;
 }
 export function ragdollGPUMetrics(fixture,state){
- let maxLengthError=0,maxSpanViolation=0,maxGroundPenetration=0,maxSelfOverlap=0,selfOverlaps=0,maxCapsuleOverlap=0,grounded=0;
+ let maxLengthError=0,maxSpanViolation=0,maxGroundPenetration=0,maxSelfOverlap=0,selfOverlaps=0,maxCapsuleOverlap=0,maxPropOverlap=0,grounded=0;
  for(let rig=0;rig<fixture.count;rig++){
   const base=rig*128;
   for(const e of fixture.constraints){
@@ -1753,12 +1756,14 @@ export function ragdollGPUMetrics(fixture,state){
   for(let i=0;i<16;i++){
    const o=base+i*8,d=gpuTerrainHeight(state[o],state[o+2])+state[o+3]-state[o+1];
    maxGroundPenetration=Math.max(maxGroundPenetration,d);if(d>=-1e-4)grounded++;
+   for(const box of fixture.boxes??[]){const h=gpuPropDepth(Array.from(state.subarray(o,o+3)),state[o+3],box,ragOrigin(rig));if(h)maxPropOverlap=Math.max(maxPropOverlap,h.depth);}
   }
  }
- return {finite:state.every(Number.isFinite),maxLengthError,maxSpanViolation,maxGroundPenetration,maxSelfOverlap,selfOverlaps,maxCapsuleOverlap,grounded};
+ return {finite:state.every(Number.isFinite),maxLengthError,maxSpanViolation,maxGroundPenetration,maxSelfOverlap,selfOverlaps,maxCapsuleOverlap,maxPropOverlap,grounded};
 }
-export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,selfCollision=false,capsuleCollision=false}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent 16-joint rigs; distance constraints, minimum hinge spans and heightfield'+(selfCollision?', nonlocal joint spheres':'')+(capsuleCollision?', segment capsules':'')+'; no inter-rig collisions',rows:[]};
+export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,selfCollision=false,capsuleCollision=false,propCollision=false}={}){
+ if(propCollision){capsuleCollision=true;selfCollision=true;}
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent 16-joint rigs; distance constraints, minimum hinge spans and heightfield'+(selfCollision?', nonlocal joint spheres':'')+(capsuleCollision?', segment capsules':'')+(propCollision?', static expanded AABB proxies':'')+'; no inter-rig collisions',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -1767,12 +1772,12 @@ export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>per
   if(signal?.aborted)return {...report,status:'cancelled'};
   device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
   const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
-  const module=device.createShaderModule({code:capsuleCollision?RAGDOLL_CAPSULE_WGSL:RAGDOLL_GPU_WGSL});
+  const module=device.createShaderModule({code:propCollision?RAGDOLL_PROP_WGSL:capsuleCollision?RAGDOLL_CAPSULE_WGSL:RAGDOLL_GPU_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('ragdoll WGSL compilation failed: '+info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
   for(const count of counts){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const fixture=makeGPURagdoll(count,selfCollision,capsuleCollision),expected=ragdollGPUReference(fixture,steps),size=fixture.state.byteLength,buffers=[];
+   const fixture=makeGPURagdoll(count,selfCollision,capsuleCollision,propCollision),expected=ragdollGPUReference(fixture,steps),size=fixture.state.byteLength,buffers=[];
    if(size>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
    try{
@@ -1782,6 +1787,7 @@ export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>per
     device.queue.writeBuffer(constraints,0,data);
     const bindings=[state,constraints];
     if(capsuleCollision){const data=new ArrayBuffer(fixture.capsulePairs.length*32),v=new DataView(data);fixture.capsulePairs.forEach((e,i)=>{const o=i*32;[e.a,e.b,e.c,e.d].forEach((x,k)=>v.setUint32(o+k*4,x,true));v.setFloat32(o+16,e.len,true);});const buffer=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(buffer,0,data);bindings.push(buffer);}
+    if(propCollision){const data=new Float32Array(fixture.boxes.length*8);fixture.boxes.forEach((box,i)=>data.set([...box.min,0,...box.max,0],i*8));const buffer=alloc(data.byteLength,U.STORAGE|U.COPY_DST);device.queue.writeBuffer(buffer,0,data);bindings.push(buffer);}
     const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:bindings.map((buffer,binding)=>({binding,resource:{buffer}}))});
     const dispatch=async()=>{
      device.queue.writeBuffer(state,0,fixture.state);const encoder=device.createCommandEncoder();
@@ -1797,9 +1803,9 @@ export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>per
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,.025);if(!cmp.pass)parity=cmp;
      metrics=ragdollGPUMetrics(fixture,actual);
-     if(!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04||metrics.maxSelfOverlap>.02||metrics.maxCapsuleOverlap>.02)parity={...parity,pass:false};
+     if(!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04||metrics.maxSelfOverlap>.02||metrics.maxCapsuleOverlap>.02||metrics.maxPropOverlap>.001)parity={...parity,pass:false};
     }
-    report.rows.push({count,joints:count*16,constraints:count*fixture.constraints.length,selfPairs:fixture.constraints.filter(e=>e.minimum===2).length,capsulePairs:fixture.capsulePairs.length,steps,dispatches:steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,joints:count*16,constraints:count*fixture.constraints.length,selfPairs:fixture.constraints.filter(e=>e.minimum===2).length,capsulePairs:fixture.capsulePairs.length,props:fixture.boxes.length,steps,dispatches:steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
@@ -1873,3 +1879,45 @@ fn closest(a:vec3<f32>,b:vec3<f32>,c:vec3<f32>,d:vec3<f32>)->vec2<f32>{
   }
   for(var i=0u;i<16u;i++){
    let floorY=`);
+
+export function gpuPropDepth(p,r,box,origin=[0,0,0]){
+ const lo=box.min.map((v,k)=>Math.fround(Math.fround(Math.fround(v)+origin[k])-r)),hi=box.max.map((v,k)=>Math.fround(Math.fround(Math.fround(v)+origin[k])+r));
+ let depth=Infinity,axis=0,sign=-1;
+ for(let k=0;k<3;k++){
+  if(p[k]<=lo[k]||p[k]>=hi[k])return null;
+  const a=p[k]-lo[k],b=hi[k]-p[k];
+  if(a<depth){depth=a;axis=k;sign=-1;}
+  if(b<depth){depth=b;axis=k;sign=1;}
+ }
+ return {depth,axis,sign,value:sign<0?lo[axis]:hi[axis]};
+}
+export function gpuPropProject(p,r,box,origin){
+ const hit=gpuPropDepth(p,r,box,origin);
+ if(hit)p[hit.axis]=hit.value;
+ return hit;
+}
+const ragOrigin=rig=>[(rig%32)*2,0,Math.floor(rig/32)*2];
+export const RAGDOLL_PROP_WGSL=RAGDOLL_CAPSULE_WGSL
+ .replace('fn closest(', `struct PropBox { lo:vec4<f32>, hi:vec4<f32> }
+@group(0) @binding(3) var<storage,read> props:array<PropBox>;
+fn closest(`)
+ .replace('var touching:array<bool,16>;', 'var touching:array<bool,16>;\n var propSigns:array<vec3<f32>,16>;\n let origin=vec3<f32>(f32(id.x%32u)*2.0,0.0,f32(id.x/32u)*2.0);')
+ .replace('touching[i]=false;', 'touching[i]=false;propSigns[i]=vec3<f32>(0.0);')
+ .replace('   let floorY=height(p[i].x,p[i].z)+radius[i];',`
+   for(var k=0u;k<arrayLength(&props);k++){
+    let lo=props[k].lo.xyz+origin-vec3<f32>(radius[i]);
+    let hi=props[k].hi.xyz+origin+vec3<f32>(radius[i]);
+    if(any(p[i]<=lo)||any(p[i]>=hi)){continue;}
+    var axis=0u;var sign=-1.0;var depth=1e30;
+    for(var j=0u;j<3u;j++){
+     let low=p[i][j]-lo[j];let high=hi[j]-p[i][j];
+     if(low<depth){depth=low;axis=j;sign=-1.0;}
+     if(high<depth){depth=high;axis=j;sign=1.0;}
+    }
+    p[i][axis]=select(lo[axis],hi[axis],sign>0.0);
+    propSigns[i][axis]=sign;
+   }
+   let floorY=height(p[i].x,p[i].z)+radius[i];`)
+ .replace('  joints[base+i]=Joint',`
+  for(var k=0u;k<3u;k++){if((p[i][k]-old[i][k])*propSigns[i][k]<0.0){old[i][k]=p[i][k];}}
+  joints[base+i]=Joint`);
