@@ -141,3 +141,55 @@ export function resumeRun(s){
 export function localSave(){
  try{return readSave(globalThis.localStorage.getItem(SAVE_KEY));}catch{return null;}
 }
+
+// Optional three-strike input chain. All strikes go through action(), so
+// boss damage, training, and mission progression remain authoritative.
+export const makeCombo=()=>({index:0,queued:0,window:0,recovery:0,step:null});
+export function resetCombo(c){
+ Object.assign(c,makeCombo());
+}
+function comboAllowed(r){return r.blade&&!r.complete&&!r.choice&&r.dodge<=0&&r.guard<=0;}
+function syncCombo(r,c){
+ if(c.step!==r.step||!comboAllowed(r)){resetCombo(c);c.step=r.step;}
+}
+function startComboStrike(r,c){
+ if(!comboAllowed(r)||r.attack>0||c.recovery>0)return false;
+ const step=r.step;
+ action(r,'attack');
+ if(r.attack<=0)return false;
+ c.index=c.window>0?Math.min(3,c.index+1):1;
+ c.window=.55;c.queued=0;c.step=step;
+ if(c.index===3)c.recovery=.48; // includes the .28-second authored strike
+ return true;
+}
+export function comboInput(r,c,kind){
+ syncCombo(r,c);
+ if(kind!=='attack'){
+  const before=r.dodge;
+  const accepted=action(r,kind);
+  if(kind==='dodge'&&r.dodge>before){
+   r.attack=0;resetCombo(c);c.step=r.step;
+  }else if(kind==='guard'&&r.guard>0){resetCombo(c);c.step=r.step;}
+  return {started:false,accepted};
+ }
+ if(!comboAllowed(r)||c.recovery>0)return {started:false,accepted:false};
+ if(r.attack>0){
+  if(r.attack<=.16&&c.index<3&&c.queued===0){
+   c.queued=.24;return {started:false,accepted:true};
+  }
+  return {started:false,accepted:false};
+ }
+ const started=startComboStrike(r,c);
+ return {started,accepted:started};
+}
+export function comboTick(r,c,dt){
+ syncCombo(r,c);
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ c.window=Math.max(0,c.window-step);c.recovery=Math.max(0,c.recovery-step);
+ if(c.window===0&&r.attack===0){c.index=0;c.queued=0;}
+ if(c.queued>0){
+  c.queued=Math.max(0,c.queued-step);
+  if(c.queued>0&&r.attack<=0&&c.recovery<=0&&comboAllowed(r))return startComboStrike(r,c);
+ }
+ return false;
+}

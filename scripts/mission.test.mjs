@@ -355,3 +355,31 @@ test('hit reaction is bounded, weaker when guarded and disabled for dodges',asyn
  assert.equal(impactPose({...hit,lethal:true},.06).pitch,0);
  for(let i=0;i<100;i++)assert.ok(Math.abs(impactPose(hit,i*.005).pitch)<=.18);
 });
+
+test('combo buffer queues one follow-up and caps the chain at three strikes',()=>{
+ const r=makeRun(),c=rules.makeCombo();r.blade=true;
+ const frame=dt=>{tick(r,dt);return rules.comboTick(r,c,dt);};
+ assert.equal(rules.comboInput(r,c,'attack').started,true);
+ assert.equal(rules.comboInput(r,c,'attack').accepted,false);
+ frame(.1);frame(.05);
+ assert.equal(rules.comboInput(r,c,'attack').accepted,true);
+ assert.equal(rules.comboInput(r,c,'attack').accepted,false);
+ frame(.1);assert.equal(frame(.04),true);assert.equal(c.index,2);
+ frame(.1);frame(.05);rules.comboInput(r,c,'attack');frame(.1);
+ assert.equal(frame(.04),true);assert.equal(c.index,3);
+ frame(.1);frame(.1);frame(.1);
+ assert.equal(rules.comboInput(r,c,'attack').accepted,false);
+ frame(.1);frame(.1);frame(.1);assert.equal(rules.comboInput(r,c,'attack').started,true);
+ assert.equal(c.index,1);
+});
+test('combo dodge cancels queued attacks; boss still takes one hit per open phase',()=>{
+ const r=makeRun(),c=rules.makeCombo();r.blade=true;r.step=4;r.x=0;r.z=82;
+ interact(r);r.fight.phase='open';r.fight.timer=1.6;
+ rules.comboInput(r,c,'attack');assert.equal(r.fight.hp,75);
+ const frame=dt=>{tick(r,dt);return rules.comboTick(r,c,dt);};
+ frame(.1);frame(.05);rules.comboInput(r,c,'attack');frame(.1);frame(.04);
+ assert.equal(r.fight.hp,75);assert.equal(c.index,2);
+ frame(.1);frame(.05);rules.comboInput(r,c,'attack');rules.comboInput(r,c,'dodge');
+ assert.equal(c.queued,0);assert.equal(r.attack,0);assert.equal(frame(.1),false);
+ rules.resetCombo(c);assert.equal(c.index,0);
+});
