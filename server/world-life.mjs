@@ -1,10 +1,11 @@
+import {parsePopulationAddress} from './world-population.mjs';
 const YEAR=8760;
 const caps={coin:1000000,food:1000,goods:1000,material:1000,water:10};
 const clamp=(n,max)=>Math.max(0,Math.min(max,n));
 const valid=(n,max)=>Number.isInteger(n)&&n>=0&&n<=max;
 export function initialAge(npcId){
-  if(typeof npcId!=='string'||!/^cw:npc:[0-9]{8}$/.test(npcId))throw new TypeError('invalid NPC ID');
-  return (18+Number(npcId.slice(7))%43)*YEAR;
+  if(!parsePopulationAddress(npcId))throw new TypeError('invalid NPC ID');
+  return (18+(parsePopulationAddress(npcId).ordinal+1)%43)*YEAR;
 }
 function hash(n){
   n=Math.imul(n^(n>>>16),0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);
@@ -24,7 +25,7 @@ export function settleLife(input,hour){
   const deaths=[];
   for(const r of rows){
     r.age_hours=clamp((r.born===true?r.age_hours:(r.age_hours||initialAge(r.npc_id)))+1,120*YEAR);
-    const roll=hash(Number(r.npc_id.slice(7))^hash(hour%4294967296))%1000;
+    const roll=hash(((parsePopulationAddress(r.npc_id).ordinal+1)^hash(parsePopulationAddress(r.npc_id).generation))^hash(hour%4294967296))%1000;
     if(r.illness===0&&roll<(r.hunger>=60||r.thirst>=60?20:2))r.illness=20;
     else if(r.illness>0)r.illness=clamp(r.illness+(r.action==='rest'&&r.hunger<40&&r.thirst<40?-10:3),100);
     if(r.illness>=60)r.health=clamp(r.health-5,100);
