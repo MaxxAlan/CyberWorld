@@ -1,3 +1,4 @@
+import {prioritizeNeeds} from './world-survival.mjs';
 import {worldNPCAddress,WORLD_SHARD_SIZE,WORLD_SHARD_COUNT} from '../assets/rules.mjs';
 const occupations=['herbalist','smith','merchant','carpenter','farmer','scribe','cook','weaver'];
 const districts=['market','fields','workshops','residences','watchpost','commons'];
@@ -43,7 +44,7 @@ async function transaction(pool,work){
   }catch(e){try{await db.query('ROLLBACK')}catch{}throw e;}
   finally{db.release();}
 }
-export function createWorldSimulation(pool){
+export function createWorldSimulation(pool,{survival=false}={}){
   if(typeof pool?.connect!=='function')throw new TypeError('database pool required');
   return {
     async materializeShard(shard){
@@ -59,8 +60,8 @@ export function createWorldSimulation(pool){
       if(!validShard(shard)||!validMinute(minute))throw new RangeError('invalid shard or minute');
       return transaction(pool,async db=>{
         const {rows}=await db.query(
-          "SELECT entity_id,profile FROM world_entity WHERE kind='npc' AND shard=$1 AND profile->>'generator'='cw-generated-v1' ORDER BY npc_ordinal LIMIT 200",[shard]);
-        const states=rows.map(row=>({entity_id:row.entity_id,world_minute:minute,action:scheduledAction(row.profile,minute)}));
+          survival?"SELECT e.entity_id,e.profile,COALESCE(a.health,100) AS health,COALESCE(a.energy,100) AS energy,COALESCE(a.thirst,0) AS thirst,COALESCE(a.water,4) AS water,COALESCE(a.hunger,0) AS hunger FROM world_entity e LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' ORDER BY e.npc_ordinal LIMIT 200":"SELECT entity_id,profile FROM world_entity WHERE kind='npc' AND shard=$1 AND profile->>'generator'='cw-generated-v1' ORDER BY npc_ordinal LIMIT 200",[shard]);
+        const states=rows.map(row=>({entity_id:row.entity_id,world_minute:minute,action:survival?prioritizeNeeds(scheduledAction(row.profile,minute),row):scheduledAction(row.profile,minute)}));
         if(!states.length)return {shard,visited:0,updated:0};
         const result=await db.query(
           'INSERT INTO world_npc_state(entity_id,world_minute,action) SELECT entity_id,world_minute,action FROM jsonb_to_recordset($1::jsonb) AS r(entity_id text,world_minute bigint,action text) ON CONFLICT(entity_id) DO UPDATE SET world_minute=EXCLUDED.world_minute,action=EXCLUDED.action,revision=world_npc_state.revision+1 WHERE world_npc_state.world_minute<EXCLUDED.world_minute',
