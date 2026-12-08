@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -66,4 +66,29 @@ test('compact narrowphase fixture remains bounded and unsupported GPU keeps CPU'
  assert.ok(p.contacts>0&&p.contacts<c.total);assert.equal(p.pass,true);
  assert.equal((await probeNarrowphaseGPU({gpu:null})).backend,'cpu');
  assert.equal((await probeNarrowphaseGPU({gpu:{requestAdapter:async()=>null}})).status,'no-adapter');
+});
+
+test('Jacobi graph is symmetric and rejects duplicate or unsorted constraints',()=>{
+ const graph=buildContactGraph(3,new Uint32Array([0,1,0,2,1,2]));
+ assert.deepEqual(Array.from(graph.offsets),[0,2,4,6]);
+ assert.deepEqual(Array.from(graph.neighbors),[1,2,0,2,0,1]);
+ assert.equal(graph.relaxation,.5);
+ assert.throws(()=>buildContactGraph(3,new Uint32Array([0,1,0,1])));
+});
+test('Jacobi unequal mass pair conserves momentum and removes penetration without adding energy',()=>{
+ const b=new Float32Array([0,0,0,.5,2,0,0,1,.75,0,0,.5,-1,0,0,.5]),p=new Uint32Array([0,1]);
+ const out=jacobiReference(b,buildContactGraph(2,p),1),before=solverMetrics(b,p),after=solverMetrics(out,p);
+ assert.ok(after.penetration<1e-6);assert.ok(after.energy<=before.energy+1e-6);
+ assert.ok(after.momentum.every((v,i)=>Math.abs(v-before.momentum[i])<1e-6));
+ assert.ok(Math.abs(out[4]-out[12])<1e-6);
+});
+test('Jacobi preserves static bodies and reduces dense fixture penetration',async()=>{
+ const b=new Float32Array([0,0,0,.5,0,0,0,0,.75,0,0,.5,-1,0,0,1]),p=new Uint32Array([0,1]);
+ const out=jacobiReference(b,buildContactGraph(2,p),1);
+ assert.deepEqual(Array.from(out.slice(0,8)),Array.from(b.slice(0,8)));
+ assert.equal(out[8],1);assert.equal(out[12],0);
+ const f=makeSolverFixture(512,true),a=solverMetrics(f.bodies,f.pairs),z=solverMetrics(jacobiReference(f.bodies,f.graph,4),f.pairs);
+ assert.ok(z.penetration<a.penetration&&z.energy<=a.energy+1e-4);
+ assert.ok(z.momentum.every((v,i)=>Math.abs(v-a.momentum[i])<1e-4));
+ assert.equal((await probeSolverGPU({gpu:null})).backend,'cpu');
 });

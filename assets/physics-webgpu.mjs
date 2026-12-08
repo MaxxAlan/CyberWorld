@@ -309,3 +309,152 @@ export async function probeNarrowphaseGPU({gpu=globalThis.navigator?.gpu,now=()=
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+// Jacobi sphere solver: read immutable input, write one body per invocation.
+// Symmetric CSR adjacency and a global relaxation factor keep pair impulses
+// equal and opposite. Fixed candidate graph, inelastic normal impulses only.
+export const SOLVER_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32> }
+struct Config { relaxation: f32, pad0: f32, pad1: f32, pad2: f32 }
+@group(0) @binding(0) var<storage,read> bodies: array<Body>;
+@group(0) @binding(1) var<storage,read> offsets: array<u32>;
+@group(0) @binding(2) var<storage,read> neighbors: array<u32>;
+@group(0) @binding(3) var<storage,read_write> next: array<Body>;
+@group(0) @binding(4) var<uniform> config: Config;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+ let i=id.x;
+ if(i>=arrayLength(&bodies)){return;}
+ var a=bodies[i];
+ var dp=vec3<f32>(0.0);
+ var dv=vec3<f32>(0.0);
+ if(a.v.w>0.0){
+  for(var k=offsets[i];k<offsets[i+1u];k++){
+   let j=neighbors[k];
+   let b=bodies[j];
+   let d=b.p.xyz-a.p.xyz;
+   let dist=length(d);
+   let depth=a.p.w+b.p.w-dist;
+   if(depth<=0.0){continue;}
+   var n=vec3<f32>(1.0,0.0,0.0);
+   if(i>j){n=-n;}
+   if(dist>1e-8){n=d/dist;}
+   let weight=a.v.w/(a.v.w+b.v.w);
+   dp-=n*depth*weight*config.relaxation;
+   let approach=min(0.0,dot(b.v.xyz-a.v.xyz,n));
+   dv+=n*approach*weight*config.relaxation;
+  }
+ }
+ a.p=vec4<f32>(a.p.xyz+dp,a.p.w);
+ a.v=vec4<f32>(a.v.xyz+dv,a.v.w);
+ next[i]=a;
+}
+`;
+export function buildContactGraph(count,pairs){
+ if(!Number.isInteger(count)||count<1||count>2048||!(pairs instanceof Uint32Array)||pairs.length%2||pairs.length>131072)throw Error('invalid graph input');
+ const degree=new Uint32Array(count);let prev=-1;
+ for(let k=0;k<pairs.length;k+=2){
+  const i=pairs[k],j=pairs[k+1],key=i*count+j;
+  if(i>=j||j>=count||key<=prev)throw Error('pairs must be unique and sorted');
+  prev=key;degree[i]++;degree[j]++;
+ }
+ const offsets=new Uint32Array(count+1);
+ for(let i=0;i<count;i++)offsets[i+1]=offsets[i]+degree[i];
+ const cursor=offsets.slice(),neighbors=new Uint32Array(pairs.length);
+ for(let k=0;k<pairs.length;k+=2){
+  const i=pairs[k],j=pairs[k+1];neighbors[cursor[i]++]=j;neighbors[cursor[j]++]=i;
+ }
+ const maxDegree=Math.max(1,...degree);
+ return {offsets,neighbors,maxDegree,relaxation:Math.fround(1/maxDegree)};
+}
+export function makeSolverFixture(count,dense){
+ const s=makeBroadphaseFixture(count,dense),b=new Float32Array(count*8);
+ for(let i=0;i<count;i++)b.set([...s.subarray(i*4,i*4+4),Math.sin(i)*2,Math.cos(i*.7),Math.sin(i*.4),.5+(i%5)*.25],i*8);
+ const c=compactBroadphase(broadphaseReference(s),count);
+ if(c.overflow)throw Error('candidate overflow');
+ return {bodies:b,pairs:c.pairs,graph:buildContactGraph(count,c.pairs)};
+}
+export function jacobiReference(input,graph,iterations=4){
+ if(!(input instanceof Float32Array)||input.length%8||input.length/8+1!==graph.offsets.length||!input.every(Number.isFinite)||!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid solver input');
+ let old=input.slice(),next=old.slice();
+ for(let pass=0;pass<iterations;pass++){
+  for(let i=0;i<old.length/8;i++){
+   const a=i*8,w=old[a+7],dp=[0,0,0],dv=[0,0,0];
+   if(w>0)for(let k=graph.offsets[i];k<graph.offsets[i+1];k++){
+    const j=graph.neighbors[k],b=j*8,d=[old[b]-old[a],old[b+1]-old[a+1],old[b+2]-old[a+2]];
+    const len=Math.hypot(...d),depth=old[a+3]+old[b+3]-len;
+    if(depth<=0)continue;
+    const n=len>1e-8?d.map(x=>x/len):[i<j?1:-1,0,0],factor=w/(w+old[b+7])*graph.relaxation;
+    const approach=Math.min(0,n.reduce((s,x,l)=>s+x*(old[b+4+l]-old[a+4+l]),0));
+    for(let l=0;l<3;l++){dp[l]-=n[l]*depth*factor;dv[l]+=n[l]*approach*factor;}
+   }
+   for(let l=0;l<3;l++){next[a+l]=old[a+l]+dp[l];next[a+4+l]=old[a+4+l]+dv[l];}
+   next[a+3]=old[a+3];next[a+7]=w;
+  }
+  [old,next]=[next,old];
+ }
+ return old;
+}
+export function solverMetrics(bodies,pairs){
+ const momentum=[0,0,0];let energy=0,penetration=0,maxDepth=0;
+ for(let i=0;i<bodies.length;i+=8){
+  const w=bodies[i+7];if(w<=0)continue;
+  for(let k=0;k<3;k++){const v=bodies[i+4+k];momentum[k]+=v/w;energy+=v*v/(2*w);}
+ }
+ for(let k=0;k<pairs.length;k+=2){
+  const a=pairs[k]*8,b=pairs[k+1]*8,d=Math.max(0,bodies[a+3]+bodies[b+3]-Math.hypot(bodies[a]-bodies[b],bodies[a+1]-bodies[b+1],bodies[a+2]-bodies[b+2]));
+  penetration+=d;maxDepth=Math.max(maxDepth,d);
+ }
+ return {momentum,energy,penetration,maxDepth};
+}
+export async function probeSolverGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=5,iterations=4}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'fixed candidate sphere Jacobi; no friction, restitution, CCD or terrain',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:SOLVER_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('solver WGSL compilation failed');}
+  device.pushErrorScope('validation');
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  const error=await device.popErrorScope();if(error)throw Error(error.message);
+  for(const count of counts)for(const dense of [false,true]){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const {bodies,pairs,graph}=makeSolverFixture(count,dense),expected=jacobiReference(bodies,graph,iterations);
+   if(!pairs.length){report.rows.push({count,dense,pass:true,skipped:true});continue;}
+   const size=bodies.byteLength,groups=Math.ceil(count/64),buffers=[];
+   if(Math.max(size,graph.offsets.byteLength,graph.neighbors.byteLength)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC);
+    const offsets=alloc(graph.offsets.byteLength,U.STORAGE|U.COPY_DST),neighbors=alloc(graph.neighbors.byteLength,U.STORAGE|U.COPY_DST),config=alloc(16,U.UNIFORM|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
+    device.queue.writeBuffer(offsets,0,graph.offsets);device.queue.writeBuffer(neighbors,0,graph.neighbors);device.queue.writeBuffer(config,0,new Float32Array([graph.relaxation,0,0,0]));
+    const bind=(src,dst)=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[src,offsets,neighbors,dst,config].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const binds=[bind(a,b),bind(b,a)];
+    const dispatch=async()=>{
+     device.queue.writeBuffer(a,0,bodies);
+     const encoder=device.createCommandEncoder();
+     for(let i=0;i<iterations;i++){const pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,binds[i%2]);pass.dispatchWorkgroups(groups);pass.end();}
+     encoder.copyBufferToBuffer(iterations%2?b:a,0,readback,0,size);device.queue.submit([encoder.finish()]);
+     await readback.mapAsync(M.READ);try{return new Float32Array(readback.getMappedRange()).slice();}finally{readback.unmap();}
+    };
+    let parity=compareGPUResult(await dispatch(),expected,2e-4),cpu=0,gpuTime=0;
+    const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();jacobiReference(bodies,graph,iterations);cpu+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareGPUResult(actual,expected,2e-4);if(!cmp.pass)parity=cmp;
+    }
+    report.rows.push({count,dense,iterations,pairs:pairs.length/2,maxDegree:graph.maxDegree,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,initial:solverMetrics(bodies,pairs),reference:solverMetrics(expected,pairs),...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)&&report.rows.some(r=>!r.skipped)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}
