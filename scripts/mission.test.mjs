@@ -561,3 +561,23 @@ test('weapon contact deduplicates target pieces and excludes destroyed proxies',
  alive=false;assert.equal(c.step(p,.27,()=>0).length,0);
  alive=true;assert.equal(c.step(p,.28,()=>0).length,1);
 });
+
+test('elastic surface deforms locally and recovers rest pose',async()=>{
+ const {createElasticSurface}=await import('../assets/softbody.mjs');
+ const vertices=[[1,0,0],[.8,.2,0],[-1,0,0]],s=createElasticSurface(vertices);
+ assert.equal(s.hit([1,0,0],[-1,0,0]),true);
+ for(let i=0;i<6;i++)s.advance(1/60);
+ assert.ok(s.points[0][0]<1);assert.deepEqual(s.points[2],vertices[2]);
+ for(let i=0;i<180;i++)s.advance(1/60);
+ assert.deepEqual(s.points,vertices);assert.equal(s.stats().modes,0);
+});
+test('elastic impacts are bounded and fixed-step deterministic',async()=>{
+ const {createElasticSurface}=await import('../assets/softbody.mjs');
+ const v=[[1,0,0],[.8,0,0]],a=createElasticSurface(v),b=createElasticSurface(v);
+ for(let i=0;i<12;i++){a.hit([1,0,0],[-1,0,0],100);b.hit([1,0,0],[-1,0,0],100);}
+ assert.equal(a.stats().modes,4);
+ for(let i=0;i<30;i++){a.advance(1/60);assert.ok(a.stats().maxDisplacement<=.160001);}
+ for(let i=0;i<60;i++)b.advance(1/120);
+ assert.deepEqual(a.points,b.points);
+ assert.equal(a.advance(10),6);a.reset();assert.deepEqual(a.points,v);
+});
