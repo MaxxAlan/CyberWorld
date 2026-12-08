@@ -1,3 +1,4 @@
+import {createKnowledgeExchange,settleKnowledgeExchange} from './world-knowledge-exchange.mjs';
 import {createDisasterEngine,withDisasterResponse} from './world-disaster.mjs';
 import {createLogisticsEngine,settleLogistics} from './world-logistics.mjs';
 import {parseTradeRoutes,settleTradeNetwork} from './world-trade-network.mjs';
@@ -81,12 +82,16 @@ try{
   const simulation=disaster?withDisasterResponse(justiceSimulation,createDisasterEngine(pool)):justiceSimulation;
   const travelMinutes=logistics?Number(process.env.WORLD_LOGISTICS_TRAVEL_MINUTES||60):null;
   const transport=logistics?createLogisticsEngine(pool,{reserveManaged:disaster}):null;
+  const exchange=process.env.WORLD_NPC_KNOWLEDGE_EXCHANGE==='1';
+  if(exchange&&(!research||!diplomacy))throw new Error('Knowledge exchange requires research and diplomacy');
+  const knowledge=exchange?createKnowledgeExchange(pool):null;
   const regional=diplomacy?createDiplomacyEngine(pool,{travelMinutes}):null;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64,afterTick:regional?async(active,minute)=>{
       const deliveries=transport?await settleLogistics(transport,active,minute):null;
       const trades=tradeRoutes?await settleTradeNetwork(regional,tradeRoutes,active,minute):await settleDiplomacy(regional,active,minute);
-      return transport?{deliveries,trades}:trades;
+      const transfers=knowledge?await settleKnowledgeExchange(knowledge,active,minute,tradeRoutes):null;
+      return knowledge?{deliveries,trades,knowledge:transfers}:transport?{deliveries,trades}:trades;
     }:null});
   // Existing materialized entities only; never silently populate a shard.
   for(const shard of shards){
