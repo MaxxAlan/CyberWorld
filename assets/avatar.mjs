@@ -185,6 +185,33 @@ export function faceBlockout(){
  }
  return {positions,indices,rings:rings.length,segments:n};
 }
+// Review-only, bounded hair motion. Exponential response avoids unstable
+// spring integration on slow mobile frames; roots always stay fixed.
+export function hairResponse(previous,dt,time,moving,run={}){
+ const step=Number.isFinite(dt)?Math.max(0,Math.min(.1,dt)):0;
+ const phase=Number.isFinite(time)?time:0;
+ const target=run.dodge>0?.85:run.attack>0?.6:moving?.42:0;
+ const wind=Math.sin(phase*5)*.12;
+ const bounded=Math.max(-1,Math.min(1,target+wind));
+ const start=Number.isFinite(previous)?Math.max(-1,Math.min(1,previous)):0;
+ return start+(bounded-start)*(1-Math.exp(-step*8));
+}
+export function hairLockPoint(i,u,v,motion){
+ const q=Math.max(0,Math.min(1,v)),s=Math.max(-1,Math.min(1,motion));
+ const x=-.086+i*.021,spread=.022*(1-q)+.0015;
+ return [x-.055*q+.022*q*q+u*spread+s*.019*q*q,
+  1.665+(i%3)*.006+.035*Math.sin(Math.PI*q)-.035*q*q,
+  -.068+.19*q-.018*s*q*q+.009*(1-u*u)*Math.sin(Math.PI*q)];
+}
+// Deterministic subtle complexion variation; linear RGB multipliers, not
+// baked lighting or photographic texture. Material remains nonmetallic.
+export function skinTone(x,y,z){
+ const g=(v,c,w)=>Math.exp(-(((v-c)/w)**2));
+ const cheek=g(Math.abs(x),.072,.036)*g(y,1.472,.043)*Math.max(0,Math.min(1,z/.08));
+ const beard=g(y,1.379,.040)*Math.max(0,Math.min(1,z/.08));
+ const grain=Math.sin(x*931+y*653+z*347)*.012;
+ return [1+grain+.025*cheek-.045*beard,1+grain-.080*cheek-.035*beard,1+grain-.055*cheek-.015*beard];
+}
 function makeHeadCandidate(T){
  const head=new T.Group();head.name='QA / unmasked anatomy blockout';
  const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
@@ -196,7 +223,11 @@ function makeHeadCandidate(T){
  const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
  const {positions,indices}=faceBlockout(),geo=new T.BufferGeometry();
  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- const mesh=new T.Mesh(geo,skin);head.add(mesh);
+ const colors=[];
+ for(let k=0;k<positions.length;k+=3)colors.push(...skinTone(positions[k],positions[k+1],positions[k+2]));
+ geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+ const complexion=skin.clone();complexion.vertexColors=true;
+ const mesh=new T.Mesh(geo,complexion);head.add(mesh);
  const sphere=new T.SphereGeometry(1,24,16);
  const oval=(name,material,x,y,z,sx,sy,sz)=>{
   const o=new T.Mesh(sphere,material);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);head.add(o);return o;
@@ -215,14 +246,23 @@ function makeHeadCandidate(T){
  const upper=oval('Upper lip',lips,0,1.425,.104,.030,.004,.006);
  const lower=oval('Lower lip',lips,0,1.418,.104,.028,.004,.006);
  oval('Scalp',hair,0,1.627,-.028,.110,.081,.111);
- for(let i=0;i<8;i++){
-  const lock=oval('Swept hair volume',hair,-.074+i*.019,1.658+(i%3)*.008,.014-i*.003,.029,.041,.104);
-  lock.rotation.y=-.53;lock.rotation.z=-.35;
+ const locks=[],strandMat=hair.clone();strandMat.side=T.DoubleSide;strandMat.roughness=.55;
+ for(let i=0;i<9;i++){
+  const g=new T.BufferGeometry(),p=[],indices=[];
+  for(let j=0;j<=12;j++)for(let k=0;k<=4;k++)p.push(...hairLockPoint(i,k/2-1,j/12,0));
+  for(let j=0;j<12;j++)for(let k=0;k<4;k++){const a=j*5+k;indices.push(a,a+1,a+5,a+1,a+6,a+5);}
+  g.setAttribute('position',new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));g.setIndex(indices);g.computeVertexNormals();
+  const lock=new T.Mesh(g,strandMat);lock.name='QA / swept hair ribbon '+i;lock.frustumCulled=false;head.add(lock);locks.push(lock);
  }
  head.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
- let state=faceChannels(0);
+ let state=faceChannels(0),hairMotion=0;
  head.userData.stepFace=(time,dt,run,moving)=>{
   state=smoothFace(state,faceChannels(time,run,moving),dt);
+  hairMotion=hairResponse(hairMotion,dt,time,moving,run);
+  for(let i=0;i<locks.length;i++){const g=locks[i].geometry,p=g.attributes.position;
+   for(let j=0;j<=12;j++)for(let k=0;k<=4;k++)p.setXYZ(j*5+k,...hairLockPoint(i,k/2-1,j/12,hairMotion));
+   p.needsUpdate=true;g.computeVertexNormals();
+  }
   const {blink,gazeX,gazeY,tension,breath}=state;
   for(const {s,globe,eyeIris,eyePupil,brow,lid} of eyes){
    const aperture=Math.max(.05,1-blink);

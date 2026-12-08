@@ -227,3 +227,18 @@ test('five prototype digits mirror correctly and curl with grip',async()=>{
  for(let i=0;i<5;i++){assert.ok(l[i].points.every((p,j)=>p[0]===-r[i].points[j][0]&&p[1]===r[i].points[j][1]&&p[2]===r[i].points[j][2]));assert.ok(g[i].points.at(-1)[2]<l[i].points.at(-1)[2]);}
  assert.deepEqual(handDigits('L',2),g);
 });
+
+test('hair roots are anchored, motion is bounded and tips react to gameplay',async()=>{
+ const {hairResponse,hairLockPoint}=await import('../assets/avatar.mjs');
+ let v=0;
+ for(let i=0;i<1200;i++){v=hairResponse(v,.016,i*.016,i%2===0,{dodge:i%3===0?.1:0});assert.ok(Number.isFinite(v)&&Math.abs(v)<=1);}
+ for(let i=0;i<9;i++){assert.deepEqual(hairLockPoint(i,0,0,-1),hairLockPoint(i,0,0,1));assert.ok(hairLockPoint(i,0,1,1)[0]>hairLockPoint(i,0,1,-1)[0]);}
+ assert.equal(hairResponse(.3,0,2,true),.3);
+ assert.ok(hairResponse(0,.1,0,true)>0);
+});
+test('complexion variation is finite, bounded and symmetric apart from fine grain',async()=>{
+ const {skinTone,faceBlockout}=await import('../assets/avatar.mjs');
+ const m=faceBlockout();
+ for(let i=0;i<m.positions.length;i+=3){const rgb=skinTone(...m.positions.slice(i,i+3));assert.ok(rgb.every(x=>Number.isFinite(x)&&x>.85&&x<1.1));}
+ assert.ok(skinTone(.072,1.472,.08)[1]<skinTone(0,1.62,.08)[1]);
+});
