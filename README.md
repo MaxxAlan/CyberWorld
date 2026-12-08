@@ -125,3 +125,14 @@ on blocked or failed checks and save the reason, adapter metadata, shader
 diagnostics and case results. The smoke suite uses 48 bodies per probe (cloth:
 357 vertices); it is not a large-scene performance benchmark. No gameplay
 backend is promoted by these tests automatically.
+
+### Packaged gameplay browser QA
+
+`python scripts/run_gameplay_qa.py review.zip --output gameplay-qa` exercises the
+actual offline review archive using Chromium and SwiftShader. The workflow builds
+the archive from the pinned Three.js release before testing desktop movement,
+checkpoint recovery, mobile touch movement and the interactive pond. Screenshots,
+JavaScript errors, checkpoints and backend telemetry are retained as artifacts.
+The smoke test checks registered physics modules, but does not exercise every
+combat, ragdoll or destruction scenario; CPU fallback is reported separately
+from GPU execution. This is not a hardware performance or visual AAA gate.

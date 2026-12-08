@@ -1,0 +1,51 @@
+name: Packaged gameplay browser QA
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'assets/**'
+      - play.html
+      - scripts/package_preview.py
+      - scripts/validate_public.py
+      - scripts/run_gameplay_qa.py
+      - .github/workflows/gameplay-qa.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build verified offline review package
+        run: python scripts/package_preview.py review.zip --commit "$(git rev-parse HEAD)"
+      - name: Install browser
+        run: |
+          python -m pip install playwright==1.65.3
+          python -m playwright install --with-deps chromium
+      - name: Exercise actual packaged gameplay
+        run: python scripts/run_gameplay_qa.py review.zip --output gameplay-qa
+      - name: Record blocked environment
+        if: always()
+        run: |
+          mkdir -p gameplay-qa
+          if [ ! -f gameplay-qa/report.json ]; then
+            printf '%s\n' '{"status":"blocked","reason":"Package or browser setup did not finish"}' > gameplay-qa/report.json
+          fi
+      - name: Upload gameplay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gameplay-qa
+          path: gameplay-qa/
+          if-no-files-found: error
