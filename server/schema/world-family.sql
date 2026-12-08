@@ -29,7 +29,7 @@ CREATE TABLE world_family_tick (
  last_day bigint NOT NULL CHECK(last_day>=0)
 );
 -- Prevent normal full-shard generation from occupying reserved birth addresses.
-CREATE FUNCTION world_guard_family_slot() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION world_guard_family_slot() RETURNS trigger LANGUAGE plpgsql AS $family$
 DECLARE lim integer; sid integer;
 BEGIN
  IF NEW.kind <> 'npc' OR NEW.npc_ordinal IS NULL OR NEW.npc_ordinal<200 THEN RETURN NEW; END IF;
@@ -40,7 +40,7 @@ BEGIN
    RAISE EXCEPTION 'Reserved family birth slot';
  END IF;
  RETURN NEW;
-END; $;
+END; $family$;
 CREATE TRIGGER world_family_slot_guard BEFORE INSERT ON world_entity
  FOR EACH ROW EXECUTE FUNCTION world_guard_family_slot();
 COMMIT;
