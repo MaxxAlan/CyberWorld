@@ -3169,3 +3169,49 @@ export async function probeSharedGameplayGPU({gpu=globalThis.navigator?.gpu}={})
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{surface?.dispose();fluid?.dispose();}
 }
+
+// Cosmetic cadence controller: fixed solver steps are unchanged. Near
+// updates are per frame; distant updates are batched, never enlarged.
+export function createPhysicsLOD({near=8,far=20}={}){
+ if(!Number.isFinite(near)||!Number.isFinite(far)||near<1||far<=near+2)throw Error('invalid LOD distances');
+ let level='near',elapsed=0,updates=0,deferred=0,dropped=0;
+ function sample(dt,distance,averageMs=1000/60,force=false){
+  const d=Number.isFinite(distance)?Math.max(0,distance):Infinity;
+  // Two-metre hysteresis avoids repeated tier switching near thresholds.
+  if(level==='near'&&d>near+1)level=d>far+1?'far':'mid';
+  else if(level==='mid'){if(d<near-1)level='near';else if(d>far+1)level='far';}
+  else if(level==='far'&&d<far-1)level=d<near-1?'near':'mid';
+  const input=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0)),total=elapsed+input;
+  dropped+=Math.max(0,total-.1);elapsed=Math.min(.1,total);
+  const interval=level==='near'?0:level==='mid'&&averageMs<=22?1/30:1/20;
+  if(!force&&elapsed+1e-10<interval){deferred++;return 0;}
+  const batch=Math.min(.05,elapsed);elapsed=Math.max(0,elapsed-batch);
+  if(batch>0)updates++;return batch;
+ }
+ function reset(){level='near';elapsed=0;updates=0;deferred=0;dropped=0;}
+ return {sample,reset,stats:()=>({level,updates,deferred,queuedSeconds:elapsed,droppedSeconds:dropped})};
+}
+export async function probeScheduledGameplayGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};
+ const manager=createGameplayGPUManager(gpu);let fluid=null,surface=null;
+ try{
+  const f=makeFluidGrid(16,16,0),rest=[[0,0,0],[1,0,0]],modes=[{dir:[0,1,0],x:.03,weights:[1,0]}];
+  const sessions=await Promise.allSettled([createFluidGPUSession(f,{gpu,manager}),createSurfaceGPUSession(rest,{gpu,manager})]);
+  if(sessions[0].status==='fulfilled')fluid=sessions[0].value;
+  if(sessions[1].status==='fulfilled')surface=sessions[1].value;
+  if(sessions.some(x=>x.status==='rejected'))throw Error('scheduled initialization failed');
+  if(!fluid||!surface)return report;
+  manager.enableScheduling();
+  const input=f.state.slice();fluidImpulse(f,input,3,3);
+  const order=[];
+  const a=fluid.step(input,3).then(v=>{order.push('fluid');return v;});
+  const b=surface.project(modes).then(v=>{order.push('surface');return v;});
+  manager.beginFrame(1/60);
+  const [wave,projected]=await Promise.all([a,b]);
+  const p=compareGPUResult(projected,surfaceProjectionReference(rest,modes),1e-5),w=compareGPUResult(wave,fluidReference({...f,state:input},3),1e-5);
+  const before=manager.stats();surface.dispose();surface=null;fluid.dispose();fluid=null;const after=manager.stats();
+  const pass=p.pass&&w.pass&&order.join(',')==='surface,fluid'&&before.scheduler.completed===2&&before.created===1&&after.allocatedBufferBytes===0&&after.activeLeases===0;
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,order,before,after,surface:p,fluid:w}]};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{surface?.dispose();fluid?.dispose();}
+}

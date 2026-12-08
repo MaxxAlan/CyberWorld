@@ -35,7 +35,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const contactEntries=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest)/.test(o.name)).map((o,i)=>{const b=new THREE.Box3().setFromObject(o);return {o,id:o.name+'#'+i,min:b.min.toArray(),max:b.max.toArray()};});
  const contactBoxes=contactEntries.map(({id,min,max})=>({id,min,max}));
  const params=new URLSearchParams(location.search),qa=params.has('qa'),motionReview=params.get('motionReview')==='1',comboReview=params.get('comboReview')==='1',combo=makeCombo(),trailReview=params.get('trailReview')==='1',weaponTrail=trailReview?createWeaponTrail(THREE,scene):null,gpuFragmentPlay=params.get('gpuFragments')==='1',workerPhysics=params.get('workerPhysics')==='1',voronoiPhysics=params.get('voronoiPhysics')==='1'||workerPhysics||gpuFragmentPlay,ccdPhysics=params.get('ccdPhysics')==='1'||voronoiPhysics,angularPhysics=params.get('angularPhysics')==='1'||ccdPhysics,physicsSleep=params.get('physicsSleep')==='1'||angularPhysics,physicsLOD=params.get('physicsLOD')==='1'||physicsSleep,fragmentCollision=params.get('fragmentCollision')==='1'||physicsLOD,volumeReview=params.get('volumeReview')==='1'||fragmentCollision,fractureReview=params.get('fractureReview')==='1'||volumeReview,materialReview=params.get('materialReview')==='1'||fractureReview,destruction=params.get('destructionReview')==='1'||materialReview?createDestruction(THREE,scene,contactEntries,materialReview,fractureReview,volumeReview,fragmentCollision,physicsLOD,physicsSleep,angularPhysics,ccdPhysics,voronoiPhysics,workerPhysics,gpuFragmentPlay):null,gpuSurfacePlay=params.get('gpuSoftBody')==='1',softBody=params.get('softBodyReview')==='1'||gpuSurfacePlay?createSoftBodyReview(THREE,contactEntries,id=>!destruction||destruction.alive(id),gpuSurfacePlay):null,weaponContact=params.get('weaponContact')==='1'||destruction||softBody?createWeaponContact(contactBoxes,id=>!destruction||destruction.alive(id),id=>destruction?.groupKey(id)??id):null,gpuRagdollPlay=params.get('gpuRagdoll')==='1',skinRagdoll=params.get('skinRagdoll')==='1'||gpuRagdollPlay,capsuleReview=params.get('capsuleReview')==='1'||gpuRagdollPlay,ragdollCollision=params.get('ragdollCollision')==='1'||capsuleReview,ragdoll=params.get('ragdollReview')==='1'||skinRagdoll||ragdollCollision?createRagdollReview(THREE,scene,ragdollCollision?{gpu:gpuRagdollPlay,selfCollision:true,capsuleCollision:capsuleReview,boxes:contactBoxes,isBoxActive:id=>!destruction||destruction.alive(id)}:{}):null;let orient=0,snap=true,velocity={x:0,z:0};
- const physicsBudget=params.get('physicsBudget')==='1'?getGameplayGPUManager():null;physicsBudget?.enableScheduling();
+ const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
@@ -163,7 +163,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   frameId=requestAnimationFrame(frame);
   const dt=Math.min((time-last)/1000||0,.1);last=time;
   if(document.hidden)return;
-  physicsBudget?.beginFrame(dt);
+  physicsBudget?.beginFrame(dt);if(dt>0)averageFrameMs=averageFrameMs*.85+dt*1000*.15;
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()]));
   const dx=Number(directions.has('right'))-Number(directions.has('left')),dz=Number(directions.has('up'))-Number(directions.has('down'));
   const input=cameraVector(dx,dz,view),oldX=run.x,oldZ=run.z;
@@ -183,7 +183,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
    if(run.choice||run.complete)velocity={x:0,z:0};
   }
   physicsBudget?.setBoost('fluid',Math.hypot(run.x-9.6,run.z-111)<8?1:-2);
-  worldArt?.stepWater(dt,run.x,run.z,dist);
+  worldArt?.stepWater(dt,run.x,run.z,dist,adaptivePhysics?averageFrameMs:null);
   const moving=dist>.001;
   const speed=dt>0?Math.min(6,dist/dt):0;
   const desired=moving?headingFor(motionReview?traveledX:input.x,motionReview?traveledZ:input.z):orient;
@@ -221,7 +221,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   }
   if(run.open&&!prior.open)effects.burst(0,2.5,145,0xffe6af);
   prior={step:run.step,hp:run.hp,phase,boss:boss??null,open:run.open};
-  effects.step(dt);ragdoll?.step(dt,terrainHeight);destruction?.step(dt,terrainHeight,[run.x,ground,run.z]);softBody?.step(dt);
+  effects.step(dt);ragdoll?.step(dt,terrainHeight);destruction?.step(dt,terrainHeight,[run.x,ground,run.z]);softBody?.step(dt,[run.x,run.z],adaptivePhysics?averageFrameMs:null);
   const skinRagdollStats=skinRagdoll?avatar.applyRagdoll(RAGDOLL_JOINTS,ragdoll?.pose()):null;
   shadowDisc.position.set(run.x,ground+.004,run.z);
   // Keep the follow camera on the same side of the active threshold as the player.
@@ -243,7 +243,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);

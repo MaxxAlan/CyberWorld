@@ -1,4 +1,4 @@
-import {createSurfaceGPUSession} from './physics-webgpu.mjs';
+import {createSurfaceGPUSession,createPhysicsLOD} from './physics-webgpu.mjs';
 // Local elastic surface modes. This is a damped displacement approximation,
 // not a volumetric finite-element or fully coupled soft-body solver.
 export function createElasticSurface(vertices){
@@ -83,7 +83,7 @@ export function createSoftBodyReview(T,entries,isAlive=()=>true,gpu=false){
   // Fixed conservative bounds, including the capped displacement.
   geometry.computeBoundingSphere();geometry.boundingSphere.radius+=.16;
   geometry.computeBoundingBox();geometry.boundingBox.expandByScalar(.16);
-  surfaces.set(id,{o,original,geometry,p,sim});
+  surfaces.set(id,{o,original,geometry,p,sim,lod:createPhysicsLOD(),dirty:false});
  }
  function hit(hits){
   for(const h of hits){
@@ -91,15 +91,21 @@ export function createSoftBodyReview(T,entries,isAlive=()=>true,gpu=false){
    s.o.updateWorldMatrix(true,false);
    const p=s.o.worldToLocal(new T.Vector3(...h.point));
    const inward=p.clone().negate().normalize();
-   s.sim.hit(p.toArray(),inward.toArray());
+   if(s.sim.hit(p.toArray(),inward.toArray()))s.dirty=true;
   }
  }
  function write(s){for(let i=0;i<s.sim.points.length;i++)s.p.setXYZ(i,...s.sim.points[i]);s.p.needsUpdate=true;s.geometry.computeVertexNormals();}
- function step(dt){
-  for(const [id,s] of surfaces){if(!isAlive(id)){if(s.sim.stats().modes){s.sim.reset();write(s);}continue;}
-   if(!s.sim.stats().modes)continue;s.sim.advance(dt);write(s);
+ function step(dt,observer=null,averageMs=null){
+  for(const [id,s] of surfaces){if(!isAlive(id)){if(s.sim.stats().modes||s.dirty){s.sim.reset();s.lod.reset();s.dirty=false;write(s);}continue;}
+   if(!s.sim.stats().modes)continue;
+   s.sim.advance(dt);
+   const finished=!s.sim.stats().modes;
+   // Only mesh/normal updates are throttled; elastic modes still advance.
+   const distance=observer?Math.hypot(s.o.position.x-observer[0],s.o.position.z-observer[1]):0;
+   if(averageMs===null||s.lod.sample(dt,distance,averageMs,s.dirty||finished)>0||finished){write(s);s.dirty=false;}
+   if(finished)s.lod.reset();
   }
  }
- function reset(){for(const s of surfaces.values()){s.sim.reset();write(s);}}
- return {hit,step,reset,stats:()=>({targets:surfaces.size,active:[...surfaces.values()].filter(s=>s.sim.stats().modes>0).length,maxDisplacement:Math.max(0,...[...surfaces.values()].map(s=>s.sim.stats().maxDisplacement)),backends:Object.fromEntries([...surfaces].map(([id,s])=>[id,s.sim.stats().backend??'cpu']))}),dispose(){for(const s of surfaces.values()){s.sim.dispose?.();s.o.geometry=s.original;s.geometry.dispose();}surfaces.clear();}};
+ function reset(){for(const s of surfaces.values()){s.sim.reset();s.lod.reset();s.dirty=false;write(s);}}
+ return {hit,step,reset,stats:()=>({targets:surfaces.size,active:[...surfaces.values()].filter(s=>s.sim.stats().modes>0).length,maxDisplacement:Math.max(0,...[...surfaces.values()].map(s=>s.sim.stats().maxDisplacement)),backends:Object.fromEntries([...surfaces].map(([id,s])=>[id,s.sim.stats().backend??'cpu'])),lod:Object.fromEntries([...surfaces].map(([id,s])=>[id,s.lod.stats()]))}),dispose(){for(const s of surfaces.values()){s.sim.dispose?.();s.o.geometry=s.original;s.geometry.dispose();}surfaces.clear();}};
 }
