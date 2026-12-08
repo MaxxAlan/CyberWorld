@@ -588,3 +588,12 @@ test('WGSL regression: reserved pass and move identifiers are absent from affect
  }
  assert.ok(CCD_WGSL.includes('fn advanceContact('));
 });
+
+test('shared Float32 terrain approximation stays within 5 micrometers of analytic height',()=>{
+ let max=0;
+ for(let x=-128;x<=128;x+=1.7)for(let z=-128;z<=128;z+=2.3){
+  const analytic=.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+  max=Math.max(max,Math.abs(gpuTerrainHeight(x,z)-analytic));
+ }
+ assert.ok(max<5e-6);
+});

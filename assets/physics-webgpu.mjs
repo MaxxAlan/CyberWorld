@@ -859,12 +859,41 @@ export function dynamicPipelineReference(input,steps=4,iterations=4,graphBuilder
 // Vertical projection is an approximation, not a swept terrain contact.
 // Sleep only skips free integration; sleeping bodies still participate
 // in the symmetric contact solver and can be woken by its impulses.
-export const TERRAIN_WGSL=`
+// Shared diagnostic height function: avoid vendor-dependent native trig.
+const tf=Math.fround,ta=(a,b)=>tf(tf(a)+tf(b)),ts=(a,b)=>tf(tf(a)-tf(b)),tm=(a,b)=>tf(tf(a)*tf(b)),td=(a,b)=>tf(tf(a)/tf(b));
+function terrainSin(x){
+ const pi=tf(Math.PI),tau=tf(2*Math.PI);
+ let r=ts(x,tm(Math.floor(ta(td(x,tau),.5)),tau));
+ if(r>tf(Math.PI/2))r=ts(pi,r);
+ else if(r< -tf(Math.PI/2))r=ts(-pi,r);
+ const q=tm(r,r);
+ let p=tf(-1/39916800);
+ p=ta(1/362880,tm(q,p));p=ta(-1/5040,tm(q,p));p=ta(1/120,tm(q,p));p=ta(-1/6,tm(q,p));p=ta(1,tm(q,p));
+ return tm(r,p);
+}
+const TERRAIN_MATH_WGSL=`
+fn terrainSin(x:f32)->f32{
+ let pi=3.141592653589793f;let tau=6.283185307179586f;
+ var r=x-floor(x/tau+0.5)*tau;
+ if(r>1.5707963267948966){r=pi-r;}
+ else if(r< -1.5707963267948966){r=-pi-r;}
+ let q=r*r;
+ var p:f32=-1.0/39916800.0;
+ p=1.0/362880.0+q*p;
+ p=-1.0/5040.0+q*p;
+ p=1.0/120.0+q*p;
+ p=-1.0/6.0+q*p;
+ p=1.0+q*p;
+ return r*p;
+}
+`;
+export const TERRAIN_WGSL=`${TERRAIN_MATH_WGSL}
+
 struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32>, q: vec4<f32> }
 @group(0) @binding(0) var<storage,read_write> bodies: array<Body>;
 @group(0) @binding(1) var<storage,read_write> rest: array<vec4<f32>>;
 fn height(x:f32,z:f32)->f32 {
- return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;
+ return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;
 }
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
@@ -903,7 +932,7 @@ fn settle(@builtin(global_invocation_id) id:vec3<u32>){
  bodies[i]=a;
 }
 `;
-export const gpuTerrainHeight=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+export const gpuTerrainHeight=(x,z)=>ta(ta(tm(.10,terrainSin(ta(tm(z,.17),tm(x,.11)))),tm(.09,terrainSin(ta(ta(tm(x,.4),tm(z,.08)),Math.PI/2)))),.02);
 export function makeRestState(bodies){
  const rest=new Float32Array(bodies.length/16*4);
  for(let i=0;i<bodies.length/16;i++)rest.set(bodies.subarray(i*16,i*16+3),i*4);
@@ -1670,13 +1699,14 @@ export function makeGPURagdoll(count=48,selfCollision=false,capsuleCollision=fal
  const boxes=propCollision?[{min:[.85,0,-.6],max:[1.05,3,.8]},{min:[-.45,0,.65],max:[.45,.5,.85]}]:[];
  return {count,state,constraints,selfCollision,capsulePairs,boxes};
 }
-export const RAGDOLL_GPU_WGSL=`
+export const RAGDOLL_GPU_WGSL=`${TERRAIN_MATH_WGSL}
+
 struct Joint { p:vec4<f32>, prior:vec4<f32> }
 struct Constraint { a:u32,b:u32,len:f32,minimum:u32 }
 @group(0) @binding(0) var<storage,read_write> joints:array<Joint>;
 @group(0) @binding(1) var<storage,read> constraints:array<Constraint>;
 fn height(x:f32,z:f32)->f32 {
- return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;
+ return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;
 }
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
@@ -1720,22 +1750,22 @@ export function ragdollGPUReference(fixture,steps=120){
   const base=rig*128,p=[],old=[],touching=new Uint8Array(16),propSigns=Array.from({length:16},()=>[0,0,0]),origin=ragOrigin(rig);
   for(let i=0;i<16;i++){
    const o=base+i*8,v=Array.from(out.subarray(o,o+3));
-   old.push(v);p.push(v.map((x,k)=>f(x+(x-out[o+4+k])*.985+(k===1?-9.81/14400:0))));
+   old.push(v);p.push(v.map((x,k)=>ta(ta(x,tm(ts(x,out[o+4+k]),.985)),k===1?td(-9.81,14400):0)));
   }
   for(let pass=0;pass<10;pass++){
    for(const e of fixture.constraints){
-    const a=p[e.a],b=p[e.b],d=b.map((x,k)=>x-a[k]),len=Math.hypot(...d);
+    const a=p[e.a],b=p[e.b],d=b.map((x,k)=>ts(x,a[k])),len=tf(Math.sqrt(ta(ta(tm(d[0],d[0]),tm(d[1],d[1])),tm(d[2],d[2]))));
     if(e.minimum&&len>=e.len)continue;
     if(len<1e-8){if(e.minimum){a[0]=f(a[0]-e.len*.5);b[0]=f(b[0]+e.len*.5);}continue;}
-    for(let k=0;k<3;k++){const delta=d[k]*(len-e.len)/(2*len);a[k]=f(a[k]+delta);b[k]=f(b[k]-delta);}
+    for(let k=0;k<3;k++){const delta=tm(d[k],td(ts(len,e.len),tm(2,len)));a[k]=ta(a[k],delta);b[k]=ts(b[k],delta);}
    }
    for(const e of fixture.capsulePairs??[])gpuCapsuleProject(p[e.a],p[e.b],p[e.c],p[e.d],e.len);
    for(let i=0;i<16;i++)for(const box of fixture.boxes??[]){const h=gpuPropProject(p[i],out[base+i*8+3],box,origin,true);if(h)propSigns[i][h.axis]=h.sign;}
-   for(let i=0;i<16;i++){const v=p[i],floor=gpuTerrainHeight(v[0],v[2])+out[base+i*8+3];if(v[1]<floor){v[1]=f(floor);touching[i]=1;}}
+   for(let i=0;i<16;i++){const v=p[i],floor=ta(gpuTerrainHeight(v[0],v[2]),out[base+i*8+3]);if(v[1]<floor){v[1]=f(floor);touching[i]=1;}}
   }
   for(let i=0;i<16;i++){
    const o=base+i*8;
-   if(touching[i]){old[i][1]=p[i][1];for(const k of [0,2])old[i][k]+=(p[i][k]-old[i][k])*.42;}
+   if(touching[i]){old[i][1]=p[i][1];for(const k of [0,2])old[i][k]=ta(old[i][k],tm(ts(p[i][k],old[i][k]),.42));}
    for(let k=0;k<3;k++)if((p[i][k]-old[i][k])*propSigns[i][k]<0)old[i][k]=p[i][k];
    out.set(p[i],o);out.set(old[i],o+4);
   }
@@ -2004,14 +2034,15 @@ export function softBodyGPUMetrics(fixture,state){
  }
  return {finite:state.every(Number.isFinite),maxVolumeError,maxTetError,inverted,maxEdgeError,maxGroundPenetration,maxSphereOverlap,grounded};
 }
-export const SOFTBODY_GPU_WGSL=`
+export const SOFTBODY_GPU_WGSL=`${TERRAIN_MATH_WGSL}
+
 struct Node { p:vec4<f32>, prior:vec4<f32> }
 struct Edge { a:u32,b:u32,len:f32,pad:f32 }
 struct Tet { ids:vec4<u32>, rest:vec4<f32> }
 @group(0) @binding(0) var<storage,read_write> nodes:array<Node>;
 @group(0) @binding(1) var<storage,read> edges:array<Edge>;
 @group(0) @binding(2) var<storage,read> tets:array<Tet>;
-fn height(x:f32,z:f32)->f32{return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;}
+fn height(x:f32,z:f32)->f32{return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;}
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  let base=id.x*8u;if(base>=arrayLength(&nodes)){return;}
@@ -2193,14 +2224,15 @@ export function destructionMetrics(fixture,result){
  }
  return {finite:result.state.every(Number.isFinite)&&result.damage.every(x=>Number.isFinite(x)&&x>=0&&x<=1),broken,splitBodies,maxComponents,maxGroundPenetration,maxDamage,maxIntactStrain};
 }
-export const DESTRUCTION_GPU_WGSL=`
+export const DESTRUCTION_GPU_WGSL=`${TERRAIN_MATH_WGSL}
+
 struct Node { p:vec4<f32>, prior:vec4<f32> }
 struct Bond { a:u32,b:u32,len:f32,across:u32 }
 @group(0) @binding(0) var<storage,read_write> nodes:array<Node>;
 @group(0) @binding(1) var<storage,read> bonds:array<Bond>;
 @group(0) @binding(2) var<storage,read_write> damage:array<f32>;
 @group(0) @binding(3) var<uniform> material:vec4<f32>;
-fn height(x:f32,z:f32)->f32{return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;}
+fn height(x:f32,z:f32)->f32{return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;}
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  let base=id.x*8u;if(base>=arrayLength(&nodes)){return;}
@@ -2461,7 +2493,8 @@ export function fragmentFeedback(state,labels,fragments,rigid){
  }
  return out;
 }
-export const FRAGMENT_FEEDBACK_WGSL=`
+export const FRAGMENT_FEEDBACK_WGSL=`${TERRAIN_MATH_WGSL}
+
 struct Node { p:vec4<f32>,prior:vec4<f32> }
 struct Fragment { center:vec4<f32>,velocity:vec4<f32> }
 struct Body { p:vec4<f32>,v:vec4<f32>,w:vec4<f32>,q:vec4<f32> }
@@ -2470,7 +2503,7 @@ struct Body { p:vec4<f32>,v:vec4<f32>,w:vec4<f32>,q:vec4<f32> }
 @group(0) @binding(2) var<storage,read> fragments:array<Fragment>;
 @group(0) @binding(3) var<storage,read> rigid:array<Body>;
 @group(0) @binding(4) var<storage,read_write> corrected:array<Node>;
-fn height(x:f32,z:f32)->f32{return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;}
+fn height(x:f32,z:f32)->f32{return 0.10*terrainSin(z*0.17+x*0.11)+0.09*terrainSin(x*0.4+z*0.08+1.5707963267948966)+0.02;}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=arrayLength(&nodes)){return;}
