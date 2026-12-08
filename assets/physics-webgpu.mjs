@@ -1626,3 +1626,158 @@ fn separateHash(@builtin(global_invocation_id) id:vec3<u32>){
  scratch[i]=a;
 }
 `;
+
+// One invocation owns an entire 16-joint ragdoll. This makes ordered
+// constraint projection race-free without synchronization inside a rig.
+// Parallelism is across independent ragdolls, not across joints.
+const ragLinks=[[0,1],[1,2],[2,3],[1,4],[4,5],[5,6],[1,7],[7,8],[8,9],[0,10],[10,11],[11,12],[0,13],[13,14],[14,15],[4,7],[10,13],[0,4],[0,7],[1,10],[1,13]];
+const ragHinges=[[4,5,6,25],[7,8,9,25],[10,11,12,20],[13,14,15,20]];
+export function makeGPURagdoll(count=48){
+ if(!Number.isInteger(count)||count<1||count>2048)throw Error('invalid ragdoll count');
+ const pose=[[0,.98,0],[0,1.30,0],[0,1.49,0],[0,1.64,0],[-.24,1.31,0],[-.46,1.13,.03],[-.62,.96,.09],[.24,1.31,0],[.46,1.13,.03],[.62,.96,.09],[-.13,.92,0],[-.15,.52,.05],[-.16,.12,.12],[.13,.92,0],[.15,.52,.05],[.16,.12,.12]];
+ const state=new Float32Array(count*16*8);
+ const length=(i,j)=>Math.hypot(...pose[i].map((v,k)=>v-pose[j][k]));
+ const constraints=ragLinks.map(([a,b])=>({a,b,len:Math.fround(length(a,b)),minimum:0}));
+ for(const [a,b,c,angle] of ragHinges){
+  const l=length(a,b),r=length(b,c);
+  constraints.push({a,b:c,len:Math.fround(Math.sqrt(l*l+r*r-2*l*r*Math.cos(angle*Math.PI/180))),minimum:1});
+ }
+ for(let rig=0;rig<count;rig++)for(let i=0;i<16;i++){
+  const p=pose[i].map((v,k)=>v+(k===0?(rig%32)*2:k===1?1+(rig%3)*.1:Math.floor(rig/32)*2));
+  const v=[1.2+(rig%5)*.1,0,.5],r=i===3?.09:i===0||i===1?.08:.045;
+  state.set([...p,r,...p.map((x,k)=>x-v[k]*GPU_DT),0],(rig*16+i)*8);
+ }
+ return {count,state,constraints};
+}
+export const RAGDOLL_GPU_WGSL=`
+struct Joint { p:vec4<f32>, prior:vec4<f32> }
+struct Constraint { a:u32,b:u32,len:f32,minimum:u32 }
+@group(0) @binding(0) var<storage,read_write> joints:array<Joint>;
+@group(0) @binding(1) var<storage,read> constraints:array<Constraint>;
+fn height(x:f32,z:f32)->f32 {
+ return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;
+}
+@compute @workgroup_size(64)
+fn advance(@builtin(global_invocation_id) id:vec3<u32>){
+ let base=id.x*16u;
+ if(base>=arrayLength(&joints)){return;}
+ var p:array<vec3<f32>,16>;
+ var old:array<vec3<f32>,16>;
+ var radius:array<f32,16>;
+ var touching:array<bool,16>;
+ for(var i=0u;i<16u;i++){
+  let j=joints[base+i];
+  p[i]=j.p.xyz+(j.p.xyz-j.prior.xyz)*0.985+vec3<f32>(0.0,-9.81/14400.0,0.0);
+  old[i]=j.p.xyz;radius[i]=j.p.w;touching[i]=false;
+ }
+ for(var pass=0u;pass<10u;pass++){
+  for(var k=0u;k<arrayLength(&constraints);k++){
+   let e=constraints[k];let d=p[e.b]-p[e.a];let len=length(d);
+   if(e.minimum>0u && len>=e.len){continue;}
+   if(len<1e-8){
+    if(e.minimum>0u){p[e.a].x-=e.len*0.5;p[e.b].x+=e.len*0.5;}
+    continue;
+   }
+   let delta=d*((len-e.len)/(2.0*len));
+   p[e.a]+=delta;p[e.b]-=delta;
+  }
+  for(var i=0u;i<16u;i++){
+   let floorY=height(p[i].x,p[i].z)+radius[i];
+   if(p[i].y<floorY){p[i].y=floorY;touching[i]=true;}
+  }
+ }
+ for(var i=0u;i<16u;i++){
+  if(touching[i]){old[i].y=p[i].y;old[i].x+=(p[i].x-old[i].x)*0.42;old[i].z+=(p[i].z-old[i].z)*0.42;}
+  joints[base+i]=Joint(vec4<f32>(p[i],radius[i]),vec4<f32>(old[i],0.0));
+ }
+}
+`;
+export function ragdollGPUReference(fixture,steps=120){
+ if(!Number.isInteger(steps)||steps<1||steps>240)throw Error('invalid ragdoll steps');
+ const out=fixture.state.slice(),f=Math.fround;
+ for(let step=0;step<steps;step++)for(let rig=0;rig<fixture.count;rig++){
+  const base=rig*128,p=[],old=[],touching=new Uint8Array(16);
+  for(let i=0;i<16;i++){
+   const o=base+i*8,v=Array.from(out.subarray(o,o+3));
+   old.push(v);p.push(v.map((x,k)=>f(x+(x-out[o+4+k])*.985+(k===1?-9.81/14400:0))));
+  }
+  for(let pass=0;pass<10;pass++){
+   for(const e of fixture.constraints){
+    const a=p[e.a],b=p[e.b],d=b.map((x,k)=>x-a[k]),len=Math.hypot(...d);
+    if(e.minimum&&len>=e.len)continue;
+    if(len<1e-8){if(e.minimum){a[0]=f(a[0]-e.len*.5);b[0]=f(b[0]+e.len*.5);}continue;}
+    for(let k=0;k<3;k++){const delta=d[k]*(len-e.len)/(2*len);a[k]=f(a[k]+delta);b[k]=f(b[k]-delta);}
+   }
+   for(let i=0;i<16;i++){const v=p[i],floor=gpuTerrainHeight(v[0],v[2])+out[base+i*8+3];if(v[1]<floor){v[1]=f(floor);touching[i]=1;}}
+  }
+  for(let i=0;i<16;i++){
+   const o=base+i*8;
+   if(touching[i]){old[i][1]=p[i][1];for(const k of [0,2])old[i][k]+=(p[i][k]-old[i][k])*.42;}
+   out.set(p[i],o);out.set(old[i],o+4);
+  }
+ }
+ return out;
+}
+export function ragdollGPUMetrics(fixture,state){
+ let maxLengthError=0,maxSpanViolation=0,maxGroundPenetration=0,grounded=0;
+ for(let rig=0;rig<fixture.count;rig++){
+  const base=rig*128;
+  for(const e of fixture.constraints){
+   const a=base+e.a*8,b=base+e.b*8,d=Math.hypot(...[0,1,2].map(k=>state[a+k]-state[b+k]));
+   if(e.minimum)maxSpanViolation=Math.max(maxSpanViolation,e.len-d);
+   else maxLengthError=Math.max(maxLengthError,Math.abs(e.len-d));
+  }
+  for(let i=0;i<16;i++){
+   const o=base+i*8,d=gpuTerrainHeight(state[o],state[o+2])+state[o+3]-state[o+1];
+   maxGroundPenetration=Math.max(maxGroundPenetration,d);if(d>=-1e-4)grounded++;
+  }
+ }
+ return {finite:state.every(Number.isFinite),maxLengthError,maxSpanViolation,maxGroundPenetration,grounded};
+}
+export async function probeRagdollGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'independent 16-joint rigs; distance constraints, minimum hinge spans and heightfield; no inter-rig or capsule collisions',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:RAGDOLL_GPU_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('ragdoll WGSL compilation failed: '+info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}});
+  for(const count of counts){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const fixture=makeGPURagdoll(count),expected=ragdollGPUReference(fixture,steps),size=fixture.state.byteLength,buffers=[];
+   if(size>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),data=new ArrayBuffer(fixture.constraints.length*16),v=new DataView(data);
+    fixture.constraints.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setUint32(o+12,e.minimum,true);});
+    const constraints=alloc(data.byteLength,U.STORAGE|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
+    device.queue.writeBuffer(constraints,0,data);
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[state,constraints].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const dispatch=async()=>{
+     device.queue.writeBuffer(state,0,fixture.state);const encoder=device.createCommandEncoder();
+     for(let i=0;i<steps;i++){const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(count/64));p.end();}
+     encoder.copyBufferToBuffer(state,0,read,0,size);device.queue.submit([encoder.finish()]);
+     await read.mapAsync(M.READ);try{return new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    };
+    let parity=compareGPUResult(await dispatch(),expected,.025),cpu=0,gpuTime=0,metrics=null;
+    const n=Math.max(1,Math.min(5,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();ragdollGPUReference(fixture,steps);cpu+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareGPUResult(actual,expected,.025);if(!cmp.pass)parity=cmp;
+     metrics=ragdollGPUMetrics(fixture,actual);
+     if(!metrics.finite||metrics.maxGroundPenetration>1e-5||metrics.maxLengthError>.08||metrics.maxSpanViolation>.04)parity={...parity,pass:false};
+    }
+    report.rows.push({count,joints:count*16,constraints:count*fixture.constraints.length,steps,dispatches:steps,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}
