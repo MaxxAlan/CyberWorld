@@ -141,9 +141,10 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   beam.material.opacity=.21+.1*Math.sin(time*.003);
   danger.visible=phase==='warn';danger.position.set(run.fight?.kind==='wraith'?0:run.x,.29,run.fight?.kind==='wraith'?33.5:run.z);
   shade.rotation.y=Math.sin(time*.002)*.4;shade.position.y=1.6+.2*Math.sin(time*.004);
-  const ground=.10*Math.sin(run.z*.17+run.x*.11)+.09*Math.cos(run.x*.4+run.z*.08)+.02;
+  const terrainHeight=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+  const ground=terrainHeight(run.x,run.z);
   avatar.root.position.set(run.x,ground,run.z);avatar.root.rotation.y=orient;
-  avatar.step(time/1000,dt,moving,run);
+  avatar.step(time/1000,dt,moving,run,terrainHeight);
   walkDistance+=Math.hypot(run.x-oldX,run.z-oldZ);
   if(walkDistance>.96){if(moving)sound.sfx('foot');walkDistance=0;}
   const boss=run.fight?.hp;
@@ -174,7 +175,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,avatar:avatar.skinned,mounts:avatar.mounts,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);

@@ -262,3 +262,25 @@ test('capsule clearance distinguishes outside, contact, overlap and end caps',as
  assert.ok(Math.abs(capsuleClearance([.15,.5,0],a,b,.1,.2))<1e-9);
  assert.ok(Number.isFinite(capsuleClearance([0,0,0],a,a,.1)));
 });
+
+test('two-bone IK reaches target and preserves both limb lengths',async()=>{
+ const {solveTwoBone}=await import('../assets/avatar.mjs');
+ const h=[0,0,0],k=[.3,-.4,0],a=[0,-.8,0],goal=[.2,-.6,.1];
+ const s=solveTwoBone(h,k,a,goal),dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+ assert.ok(dist(s.ankle,goal)<1e-8);
+ assert.ok(Math.abs(dist(h,s.knee)-dist(h,k))<1e-8);
+ assert.ok(Math.abs(dist(s.knee,s.ankle)-dist(k,a))<1e-8);
+ assert.equal(s.clamped,false);
+ const far=solveTwoBone(h,k,a,[0,-3,0]);assert.equal(far.clamped,true);
+ assert.ok(dist(h,far.ankle)<1);
+ assert.equal(solveTwoBone(h,h,a,goal),null);
+});
+test('foot contact corrects penetration, avoids swing leg and disables combat IK',async()=>{
+ const {footContact}=await import('../assets/avatar.mjs');
+ assert.ok(footContact(.05,.08,0,false).correction>0);
+ assert.ok(footContact(.12,.08,0,false).correction<0);
+ assert.equal(footContact(.4,.08,0,true).weight,0);
+ assert.equal(footContact(.05,.08,0,true,{dodge:.3}).correction,0);
+ assert.equal(footContact(.05,.08,0,false,{attack:.2}).correction,0);
+ assert.ok(Math.abs(footContact(-1,.08,0,false).correction)<=.085);
+});

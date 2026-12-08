@@ -20,6 +20,73 @@ export function capsuleClearance(point,a,b,ra,rb=ra){
  const u=length2>1e-12?Math.max(0,Math.min(1,vsub(point,a).reduce((s,x,i)=>s+x*d[i],0)/length2)):0;
  return vlen(vsub(point,lerp(a,b,u)))-(ra+(rb-ra)*u);
 }
+// Analytic two-bone IK preserves both bone lengths and the animated bend plane.
+// All positions use a common coordinate space. Unreachable goals are clamped.
+export function solveTwoBone(hip,knee,ankle,target){
+ const l1=vlen(vsub(knee,hip)),l2=vlen(vsub(ankle,knee));
+ const aim=vsub(target,hip),distance=vlen(aim),dir=unit(aim)??unit(vsub(ankle,hip));
+ if(!dir||l1<1e-6||l2<1e-6)return null;
+ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+ const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+ const reach=clamp(distance,Math.abs(l1-l2)+1e-6,l1+l2-1e-6);
+ const original=vsub(knee,hip);
+ const bend=unit(vsub(original,vmul(dir,dot(original,dir))))??
+  unit(cross(dir,Math.abs(dir[1])<.9?[0,1,0]:[1,0,0]));
+ const along=(l1*l1+reach*reach-l2*l2)/(2*reach);
+ const height=Math.sqrt(Math.max(0,l1*l1-along*along));
+ return {knee:vadd(hip,vadd(vmul(dir,along),vmul(bend,height))),
+  ankle:vadd(hip,vmul(dir,reach)),clamped:Math.abs(distance-reach)>1e-5};
+}
+export function footContact(ankleY,soleOffset,groundY,moving,run={}){
+ const clearance=ankleY-soleOffset-groundY;
+ // No planting during airborne/attack clips; locomotion only corrects
+ // feet near ground, so swing legs are not pulled down.
+ const weight=run.dodge>0||run.attack>0?0:moving?Math.max(0,Math.min(1,(.075-clearance)/.06)):1;
+ const correction=Math.max(-.055,Math.min(.085,-clearance))*weight;
+ return {clearance,weight,correction};
+}
+function makeFootIK(T,root,model){
+ const chains=['L','R'].map(side=>['UpperLeg','LowerLeg','Foot'].map(n=>model.getObjectByName(n+side)??model.getObjectByName(n+'.'+side)));
+ if(!chains.every(c=>c.every(b=>b?.isBone)))return null;
+ root.updateMatrixWorld(true);
+ const legs=chains.map(bones=>({bones,sole:Math.max(.025,Math.min(.15,bones[2].getWorldPosition(new T.Vector3()).y-root.getWorldPosition(new T.Vector3()).y)),saved:null}));
+ const stats={};
+ function restore(){
+  for(const leg of legs)if(leg.saved){leg.bones.forEach((b,i)=>b.quaternion.copy(leg.saved[i]));leg.saved=null;}
+  root.updateMatrixWorld(true);
+ }
+ function align(bone,child,goal){
+  const p=bone.getWorldPosition(new T.Vector3()),q=child.getWorldPosition(new T.Vector3());
+  const from=q.sub(p),to=new T.Vector3(...goal).sub(p);
+  if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
+  const delta=new T.Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
+  const parent=bone.parent.getWorldQuaternion(new T.Quaternion());
+  bone.quaternion.premultiply(parent.clone().invert().multiply(delta).multiply(parent)).normalize();
+  bone.updateWorldMatrix(false,true);
+ }
+ function update(terrain,moving,run){
+  if(typeof terrain!=='function')return;
+  root.updateMatrixWorld(true);
+  for(let i=0;i<legs.length;i++){
+   const leg=legs[i],[hip,knee,foot]=leg.bones;
+   const p=leg.bones.map(b=>b.getWorldPosition(new T.Vector3()).toArray());
+   const g=terrain(p[2][0],p[2][2]),contact=footContact(p[2][1],leg.sole,g,moving,run);
+   const key=i?'R':'L';
+   stats[key]={...contact,applied:false};
+   if(Math.abs(contact.correction)<.0005)continue;
+   const target=[p[2][0],p[2][1]+contact.correction,p[2][2]];
+   const solved=solveTwoBone(...p,target);if(!solved)continue;
+   leg.saved=leg.bones.map(b=>b.quaternion.clone());
+   const orientation=foot.getWorldQuaternion(new T.Quaternion());
+   align(hip,knee,solved.knee);align(knee,foot,solved.ankle);
+   foot.quaternion.copy(foot.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(orientation)).normalize();
+   foot.updateWorldMatrix(false,true);
+   const end=foot.getWorldPosition(new T.Vector3());
+   stats[key]={...contact,applied:true,clamped:solved.clamped,residual:end.y-leg.sole-terrain(end.x,end.z)};
+  }
+ }
+ return {restore,update,stats};
+}
 export function limbSleeve(points,radii,n=16,rest=null,effort=0){
  const [a,b,c]=points;
  const d1=unit(vsub(b,a)),d2=unit(vsub(c,b));
@@ -432,6 +499,7 @@ export async function loadAvatar(T,GLTFLoader){
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
  const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
+ const footIK=reviewParams.get('footIK')==='1'?makeFootIK(T,root,model):null;
  const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
@@ -473,10 +541,12 @@ export async function loadAvatar(T,GLTFLoader){
   }
   mixer.update(dt);
  }
- function step(time,dt,moving,run){
+ function step(time,dt,moving,run,terrain){
+  footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart);lastAttack=run.attack;lastDodge=run.dodge;
+  footIK?.update(terrain,moving,run);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
@@ -491,5 +561,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK};
 }
