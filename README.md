@@ -1107,3 +1107,30 @@ Seven infrastructure and 35 related regression contracts passed in
 the JavaScript assertion harness with mock SQL. Native Node CI,
 PostgreSQL integration, long-run population stability and browser
 gameplay remain unverified.
+
+### Village governance and public treasury (V1.26)
+
+Apply `server/schema/world-governance.sql` after the infrastructure
+migration. Enable WORLD_NPC_GOVERNANCE=1 with the active infrastructure
+and upstream economic/community options. Each generated shard has a
+persistent council and public treasury. Eligible healthy adult residents
+are ranked by incoming trust from living NPCs; the highest ranked
+candidate is appointed steward for 30 observed world days, with
+replacement when the incumbent becomes ineligible. This is not voting.
+
+The daily settlement taxes five percent of eligible residents' coins
+above a reserve of 20, rounded down and capped at five coins per day.
+Minors, unhealthy residents and severely hungry residents are exempt.
+Up to 12 residents with fewer than two food units and fewer than ten
+coins receive up to four coins each, prioritized by hunger and poverty.
+The treasury never goes negative; no currency is minted. The shared
+shard lock, daily replay guard, checked balance updates and public
+ledger preserve atomic transfers. No steward means no tax or relief.
+
+Seven governance and fourteen construction/community regression
+contracts passed in the JavaScript assertion harness with mock SQL.
+Native Node CI and PostgreSQL integration remain unverified. This is
+a prototype fiscal policy, not an election, legal system, treasury-funded
+construction, judicial enforcement or real political simulation.
+Relief is money, not guaranteed food delivery. Browser gameplay and
+the authored Entry Mission are unchanged.
