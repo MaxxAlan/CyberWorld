@@ -557,3 +557,16 @@ and bounded application. NPCs are decorative review blockouts, not
 production rigged characters, navigable AI, dialogue or KG entities.
 Placement has not been visually cleared against all scenery; there are no
 inter-NPC or environment contacts. No FPS or hardware speedup is claimed.
+
+### Local NPC navigation review (V0.98)
+
+Opt-in `crowdNavigation=1` adds a 20 Hz deterministic local steering
+step for the 200 entry NPC blockouts. Guard and resident roles use
+bounded patrol patches; nearby neighbors and the player produce yielding
+steering through a spatial grid. The center lane is reserved for the
+player; speed and patrol extent are limited. Walk animation and heading
+follow movement. Browser telemetry counts behavior states, neighbor
+checks and speed. Tests cover deterministic replay, limits and a close
+pair separating. This is local steering, not a navigation mesh, obstacle
+pathfinding, collision-proof placement or meaningful autonomous dialogue.
+Actual scenery clearance and visual quality remain unverified.

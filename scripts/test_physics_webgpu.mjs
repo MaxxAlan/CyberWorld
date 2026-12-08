@@ -819,3 +819,19 @@ test('entry crowd has 200 stable NPC identities and real pose-driven collider sn
  assert.ok(armorCrowdReference(second).every(Number.isFinite));
  assert.equal(await createCrowdPhysicsSession(200,{gpu:null}),null);
 });
+
+
+test('crowd steering remains bounded and deterministic for 200 actors',async()=>{
+ const {makeCrowdActors,makeCrowdNavigation,advanceCrowdNavigation}=await import('../assets/physics-webgpu.mjs');
+ const a=makeCrowdNavigation(makeCrowdActors()),b=makeCrowdNavigation(makeCrowdActors());let s;
+ for(let i=0;i<240;i++){
+  s=advanceCrowdNavigation(a,.05,i*.05,{x:0,z:30});advanceCrowdNavigation(b,.05,i*.05,{x:0,z:30});
+  assert.ok(s.maxSpeed<=1.250001&&s.checks<200*199);
+  assert.equal(s.walking+s.waiting+s.yielding,200);
+  assert.ok(a.every(p=>Math.abs(p.x)>=5.4-1e-8&&Math.abs(p.z-p.homeZ)<=1.500001));
+ }
+ assert.deepEqual(a,b);assert.ok(a.some(p=>Math.abs(p.z-p.homeZ)>.05));
+ const pair=makeCrowdNavigation(makeCrowdActors(2));pair[1].homeX=pair[0].homeX;pair[1].x=pair[0].x+.15;pair[1].z=pair[0].z;
+ const before=Math.abs(pair[0].x-pair[1].x);
+ const result=advanceCrowdNavigation(pair,.05,0);assert.equal(result.yielding,2);assert.ok(Math.hypot(pair[0].x-pair[1].x,pair[0].z-pair[1].z)>before);
+});

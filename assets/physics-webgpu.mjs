@@ -3632,8 +3632,57 @@ export function makeCrowdActors(count=200){
  if(!Number.isInteger(count)||count<1||count>200)throw Error('invalid NPC count');
  return Array.from({length:count},(_,i)=>({id:'entry-npc-'+String(i+1).padStart(3,'0'),x:(i%2?1:-1)*(5.8+Math.floor(i/2)%4*1.45),z:23+Math.floor(i/8)*4.5,phase:i*1.618,role:i%5===0?'guard':'resident'}));
 }
+// Local patrol / wait / yield steering in bounded side corridors.
+// Jacobi-style neighbor reads: every actor sees the same initial snapshot.
+// This is not navmesh pathfinding or a guarantee of collision-free scenery.
+export function makeCrowdNavigation(actors){
+ return actors.map(a=>({...a,homeX:a.x,homeZ:a.z,vx:0,vz:0,yaw:a.x>0?-Math.PI/2:Math.PI/2,behavior:'wait'}));
+}
+export function advanceCrowdNavigation(actors,dt,time,player=null){
+ const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)),cellSize=1.4,grid=new Map(),key=(x,z)=>Math.floor(x/cellSize)+','+Math.floor(z/cellSize);
+ const prev=actors.map(a=>({...a}));
+ for(const a of prev){const k=key(a.x,a.z);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(a);}
+ let checks=0,yielding=0,walking=0,waiting=0,blocked=0,maxSpeed=0,minSeparation=Infinity;
+ for(let i=0;i<actors.length;i++){
+  const a=prev[i],out=actors[i],side=Math.sign(a.homeX)||1;
+  const phase=time*.55+a.phase,patrol=a.role==='guard'||Math.sin(phase)>.15;
+  const gx=a.homeX+Math.sin(phase)*.24,gz=a.homeZ+Math.sin(phase*.82)* (a.role==='guard'?1.25:.65);
+  let vx=patrol?(gx-a.x)*1.6:0,vz=patrol?(gz-a.z)*1.6:0,yield=false;
+  const cx=Math.floor(a.x/cellSize),cz=Math.floor(a.z/cellSize);
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const b of grid.get((cx+dx)+','+(cz+dz))??[]){
+   if(a.id===b.id)continue;checks++;
+   let x=a.x-b.x,z=a.z-b.z,dist=Math.hypot(x,z);
+   if(dist<1.1){
+    if(dist<1e-6){x=a.id<b.id?-1:1;z=0;dist=1e-6;}
+    const f=(1.1-dist)*2.6/Math.max(dist,1e-6);vx+=x*f;vz+=z*f;yield=true;
+   }
+  }
+  if(player&&Number.isFinite(player.x)&&Number.isFinite(player.z)){
+   const dx=a.x-player.x,dz=a.z-player.z,r=Math.hypot(dx,dz);
+   if(r<1.6){vx+=(r>1e-6?dx/r:side)*(1.6-r)*3;vz+=(r>1e-6?dz/r:0)*(1.6-r)*3;yield=true;}
+  }
+  const max=a.role==='guard'?1.25:.8,speed=Math.hypot(vx,vz);
+  if(speed>max){vx*=max/speed;vz*=max/speed;}
+  const blend=1-Math.exp(-10*h);
+  vx=a.vx+(vx-a.vx)*blend;vz=a.vz+(vz-a.vz)*blend;
+  // Keep the playable central lane free and do not roam beyond the
+  // actor's authored patrol patch.
+  const x=side*Math.max(5.4,Math.min(11,side*(a.x+vx*h))),z=Math.max(a.homeZ-1.5,Math.min(a.homeZ+1.5,a.z+vz*h));
+  if(Math.abs(x-(a.x+vx*h))>1e-8||Math.abs(z-(a.z+vz*h))>1e-8)blocked++;
+  out.x=x;out.z=z;out.vx=h>0?(x-a.x)/h:0;out.vz=h>0?(z-a.z)/h:0;
+  const actual=Math.hypot(out.vx,out.vz);maxSpeed=Math.max(maxSpeed,actual);
+  if(actual>.035){const desired=Math.atan2(out.vx,out.vz);out.yaw=a.yaw+Math.atan2(Math.sin(desired-a.yaw),Math.cos(desired-a.yaw))*Math.min(1,h*8);}
+  out.behavior=yield?'yield':actual>.035?'patrol':'wait';
+  if(yield)yielding++;else if(actual>.035)walking++;else waiting++;
+ }
+ // Count nearest neighbors in the updated spatial grid, not a full N^2 scan.
+ const next=new Map();for(const a of actors){const k=key(a.x,a.z);if(!next.has(k))next.set(k,[]);next.get(k).push(a);}
+ for(const a of actors){const cx=Math.floor(a.x/cellSize),cz=Math.floor(a.z/cellSize);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const b of next.get((cx+dx)+','+(cz+dz))??[])if(a.id!==b.id)minSeparation=Math.min(minSeparation,Math.hypot(a.x-b.x,a.z-b.z));}
+ return {checks,yielding,walking,waiting,blocked,maxSpeed,minSeparation:Number.isFinite(minSeparation)?minSeparation:null};
+}
 export function crowdActorPose(actor,time){
- const phase=actor.phase+time*2,walk=actor.role==='guard'?.08:.025;
+ const speed=Number.isFinite(actor.vx)&&Number.isFinite(actor.vz)?Math.hypot(actor.vx,actor.vz):null;
+ const phase=actor.phase+time*(speed===null?2:2+speed*5),walk=speed===null?(actor.role==='guard'?.08:.025):Math.min(.11,speed*.085);
  return CROWD_PARTS.map(([x,y,z,sx,sy,sz,group],i)=>{
   const swing=group===1||group===4?1:group===2||group===3?-1:0;
   return {center:[x,y+Math.sin(phase)*.012,z+swing*walk*Math.sin(phase)],scale:[sx,sy,sz],radius:Math.min(.13,Math.max(sx,sz)),group,part:i};
