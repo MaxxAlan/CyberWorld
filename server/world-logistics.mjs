@@ -27,7 +27,7 @@ export function distributeWarehouse(food,rows,shard){
  }
  return {food,changes};
 }
-export function createLogisticsEngine(pool){
+export function createLogisticsEngine(pool,{reserveManaged=false}={}){
  if(typeof pool?.connect!=='function')throw new TypeError('pool required');
  return {async tickShard(shard,minute){
   if(!shardOK(shard)||!minuteOK(minute))throw new RangeError('invalid logistics tick');
@@ -57,7 +57,7 @@ export function createLogisticsEngine(pool){
     if(changed.rowCount!==1)throw Error('SHIPMENT_DELIVERY_CONFLICT');
     arrived+=cargo.quantity;shipments++;
    }
-   const {rows}=before+arrived?await db.query(`SELECT e.entity_id AS npc_id,a.food,a.hunger FROM world_entity e JOIN world_npc_economy a ON a.npc_id=e.entity_id
+   const {rows}=!reserveManaged&&before+arrived?await db.query(`SELECT e.entity_id AS npc_id,a.food,a.hunger FROM world_entity e JOIN world_npc_economy a ON a.npc_id=e.entity_id
     WHERE e.shard=$1 AND e.kind='npc' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead' AND a.food<2 AND a.hunger>=60
     ORDER BY a.hunger DESC,e.entity_id LIMIT 200`,[shard]):{rows:[]};
    const plan=distributeWarehouse(before+arrived,rows,shard);
