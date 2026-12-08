@@ -1090,3 +1090,19 @@ test('layered hair groom has anchored roots, bounded motion and finite geometry'
  }
  assert.notDeepEqual(groomPoint(0,0,.8,0),groomPoint(18,0,.8,0));
 });
+
+
+test('nape groom anchors roots and capsule contacts push penetrations outside',async()=>{
+ const {napeGroomPoint,projectHairCapsules}=await import('../assets/avatar.mjs');
+ for(let i=0;i<12;i++){
+  assert.deepEqual(napeGroomPoint(i,0,0,-1),napeGroomPoint(i,0,0,1));
+  assert.ok(napeGroomPoint(i,0,1,0)[1]<1.3);
+ }
+ const capsules=[{a:[0,0,0],b:[0,1,0],radius:.1}];
+ for(const p of [[0,.5,0],[.03,.5,.01],[0,-.03,0]]){
+  const hit=projectHairCapsules(p,capsules);
+  assert.ok(hit.contacts>0&&hit.point.every(Number.isFinite));
+  const [x,y,z]=hit.point;assert.ok(Math.hypot(x,y-Math.max(0,Math.min(1,y)),z)>=.1);
+ }
+ assert.deepEqual(projectHairCapsules([1,.5,0],capsules),{point:[1,.5,0],contacts:0});
+});

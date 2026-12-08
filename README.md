@@ -304,3 +304,13 @@ head/hair construction function. The hair index buffer now has its own name.
 Both public and browser workflows check every runtime MJS module for syntax
 errors before packaging. The new hair candidate remains opt-in. Neck/shoulder
 collision work is deferred until the corrected revision passes acceptance.
+
+### Nape hair collision (V0.77)
+
+The optional `hairCollision=1&hairGroom=1` review adds 12 nape cards to the 27
+front groom cards (39 cards, 3,705 vertices). Three capsule proxies follow the
+neck/head and upper-arm bones in candidate-local coordinates. Free nape card
+vertices receive at most three projection passes; roots are not moved.
+Unit tests exercise contact, exact-centre fallback and non-contact points.
+Browser QA requires the actual bone proxies to be active. The capsules are
+approximations, not skinned armor collisions, self-collision or a strand solver.

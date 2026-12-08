@@ -526,7 +526,29 @@ export function groomPoint(i,u,v,motion=0){
  }
  return p;
 }
-function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hairGroom=false){
+// Nape cards extend beyond the short front groom. Their roots stay on the
+// scalp; the ends respond to the same bounded head-local motion state.
+export function napeGroomPoint(i,u,v,motion=0){
+ const q=Math.max(0,Math.min(1,v)),s=Math.max(-1,Math.min(1,motion));
+ const theta=(i/11-.5)*2.1,x=Math.sin(theta)*(.087+.028*q),z=-.025-Math.cos(theta)*(.097+.031*q);
+ return [x+u*(.014*(1-q)+.002)+s*.027*q*q,1.655-.39*q,z-.025*Math.sin(Math.PI*q)-s*.012*q*q];
+}
+// Project a free hair point against bone-following capsules. A fixed number
+// of iterations bounds the cost. Exact-centre contacts have a stable fallback.
+export function projectHairCapsules(point,capsules){
+ const p=[...point];let contacts=0;
+ for(let pass=0;pass<3;pass++)for(const {a,b,radius} of capsules){
+  const axis=b.map((v,k)=>v-a[k]),length=axis.reduce((s,v)=>s+v*v,0);
+  const u=length>1e-12?Math.max(0,Math.min(1,axis.reduce((s,v,k)=>s+v*(p[k]-a[k]),0)/length)):0;
+  const c=a.map((v,k)=>v+axis[k]*u),delta=p.map((v,k)=>v-c[k]),distance=Math.hypot(...delta);
+  if(distance>=radius)continue;
+  const normal=distance>1e-8?delta.map(v=>v/distance):Math.abs(axis[2])<.8*Math.sqrt(length)||length<1e-12?[0,0,-1]:[1,0,0];
+  for(let k=0;k<3;k++)p[k]=c[k]+normal[k]*(radius+1e-5);
+  contacts++;
+ }
+ return {point:p,contacts};
+}
+function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hairGroom=false,hairCollision=false){
  const head=new T.Group();head.name=highDetail?'QA / refined anatomical head':'QA / unmasked anatomy blockout';
  const skin=new T.MeshStandardMaterial({color:0xb77c60,metalness:0,roughness:.62});
  const lips=new T.MeshStandardMaterial({color:0x8a4d44,roughness:.72});
@@ -539,7 +561,7 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hair
  if(lookdev){skin.bumpMap=skinMap;skin.bumpScale=.0012;hair.bumpMap=hairMap;hair.bumpScale=.0018;white.roughness=.31;iris.roughness=.24;lips.roughness=.48;}
  const pupil=new T.MeshStandardMaterial({color:0x170e0b,roughness:.34});
  const {positions,indices}=faceBlockout(highDetail),geo=new T.BufferGeometry();
- head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3,facialRig,morphTargets:0,rigFrames:0,maxJawOpen:0,hairGroom,hairCards:0,hairVertices:0,hairFrames:0,maxHairMotion:0};
+ head.userData.meshStats={highDetail,lookdev,textureCount:lookdev?2:0,corneas:0,vertices:positions.length/3,triangles:indices.length/3,facialRig,morphTargets:0,rigFrames:0,maxJawOpen:0,hairGroom,hairCards:0,hairVertices:0,hairFrames:0,maxHairMotion:0,hairCollision,hairColliders:0,hairCollisionFrames:0,hairContacts:0};
  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
  if(lookdev){const uv=[];for(let i=0;i<positions.length;i+=3)uv.push(positions[i]*22,positions[i+1]*22);geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));}
  const colors=[];
@@ -574,7 +596,7 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hair
  const lower=oval('Lower lip',lips,0,1.418,.104,.028,.004,.006);
  oval('Scalp',hair,0,1.627,-.028,.110,.081,.111);
  const locks=[],strandMat=hair.clone();strandMat.side=T.DoubleSide;strandMat.roughness=.55;
- const cardCount=hairGroom?27:9,rows=hairGroom?18:12,point=hairGroom?groomPoint:hairLockPoint;
+ const cardCount=hairGroom?(hairCollision?39:27):9,rows=hairGroom?18:12,point=hairGroom?(i,u,v,m)=>i<27?groomPoint(i,u,v,m):napeGroomPoint(i-27,u,v,m):hairLockPoint;
  // Batch every card into one dynamic geometry to avoid extra draw calls.
  const g=new T.BufferGeometry(),p=[],hairIndices=[],uv=[];
  for(let i=0;i<cardCount;i++){
@@ -588,12 +610,18 @@ function makeHeadCandidate(T,highDetail=false,lookdev=false,facialRig=false,hair
  head.userData.meshStats.hairCards=cardCount;head.userData.meshStats.hairVertices=p.length/3;
  head.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
  let state=faceChannels(0),hairMotion=0,groom={x:0,v:0};
- head.userData.stepFace=(time,dt,run,moving)=>{
+ head.userData.stepFace=(time,dt,run,moving,capsules=[])=>{
   state=smoothFace(state,faceChannels(time,run,moving),dt);
   hairMotion=hairResponse(hairMotion,dt,time,moving,run);
   if(hairGroom){groom=groomMotion(groom,dt,hairMotion);head.userData.meshStats.hairFrames++;head.userData.meshStats.maxHairMotion=Math.max(head.userData.meshStats.maxHairMotion,Math.abs(groom.x));}
   const attr=lock.geometry.attributes.position,motion=hairGroom?groom.x:hairMotion;
-  for(let i=0;i<cardCount;i++)for(let j=0;j<=rows;j++)for(let k=0;k<=4;k++)attr.setXYZ(i*(rows+1)*5+j*5+k,...point(i,k/2-1,j/rows,motion));
+  let contacts=0;
+  for(let i=0;i<cardCount;i++)for(let j=0;j<=rows;j++)for(let k=0;k<=4;k++){
+   let p=point(i,k/2-1,j/rows,motion);
+   if(hairCollision&&j>0&&i>=27&&capsules.length){const hit=projectHairCapsules(p,capsules);p=hit.point;contacts+=hit.contacts;}
+   attr.setXYZ(i*(rows+1)*5+j*5+k,...p);
+  }
+  if(hairCollision){head.userData.meshStats.hairColliders=capsules.length;head.userData.meshStats.hairCollisionFrames++;head.userData.meshStats.hairContacts+=contacts;}
   attr.needsUpdate=true;lock.geometry.computeVertexNormals();
   const {blink,gazeX,gazeY,tension,breath}=state;
   const weights=facialRig?faceRigWeights(state,run.viseme):null;
@@ -960,9 +988,18 @@ export async function loadAvatar(T,GLTFLoader){
  let headCandidate=false,faceStep=null,faceTime=0,headMeshStats=null;
  if(new URLSearchParams(globalThis.location?.search??'').get('headReview')==='1'){
   const headParams=new URLSearchParams(globalThis.location?.search??'');
-  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1',headParams.get('facialRig')==='1',headParams.get('hairGroom')==='1'),bone=model.getObjectByName('Head');
+  const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1',headParams.get('facialRig')==='1',headParams.get('hairGroom')==='1',headParams.get('hairCollision')==='1'&&headParams.get('hairGroom')==='1'),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
-   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;faceStep=candidate.userData.stepFace;}
+   const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;
+   const neck=model.getObjectByName('Neck'),left=model.getObjectByName('UpperArm.L'),right=model.getObjectByName('UpperArm.R');
+   faceStep=(time,dt,run,moving)=>{
+    const capsules=[];
+    if(headMeshStats.hairCollision&&neck&&left&&right){
+     const local=b=>candidate.worldToLocal(b.getWorldPosition(new T.Vector3())).toArray();
+     const n=local(neck);capsules.push({a:n,b:local(bone),radius:.065},{a:n,b:local(left),radius:.083},{a:n,b:local(right),radius:.083});
+    }
+    candidate.userData.stepFace(time,dt,run,moving,capsules);
+   };}
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;

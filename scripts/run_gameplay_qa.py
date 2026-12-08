@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -328,7 +328,7 @@ def main():
                                 check("refined_head_loaded", head is not None and head["highDetail"] and head["vertices"] == 8322 and head["triangles"] == 16640)
                                 check("face_materials_loaded", head["lookdev"] and head["textureCount"] == 2 and head["corneas"] == 2)
                                 check("facial_morph_targets_loaded", head["facialRig"] and head["morphTargets"] == 4)
-                                check("layered_hair_groom_loaded", head["hairGroom"] and head["hairCards"] == 27 and head["hairVertices"] == 2565)
+                                check("layered_hair_groom_loaded", head["hairGroom"] and head["hairCards"] == 39 and head["hairVertices"] == 3705)
                                 check("integrated_modules", all(start.get(k) is not None for k in
                                       ["combo", "fullBodyCombat", "combatReview", "handIK", "footIK", "weaponTrail",
                                        "weaponContact", "destruction", "softBody", "ragdoll"]))
@@ -342,6 +342,7 @@ def main():
                                 check("integrated_strike_sampling", sampling["frames"] > 0 and sampling["frames"] <= sampling["samples"] <= 6 * sampling["frames"] and 1 <= sampling["maxPerFrame"] <= 6)
                                 check("facial_rig_animated", first["headMesh"]["rigFrames"] > 0 and 0 < first["headMesh"]["maxJawOpen"] <= 1)
                                 check("hair_groom_animated", first["headMesh"]["hairFrames"] > 0 and 0 < first["headMesh"]["maxHairMotion"] <= 1)
+                                check("bone_following_hair_colliders", first["headMesh"]["hairCollision"] and first["headMesh"]["hairColliders"] == 3 and first["headMesh"]["hairCollisionFrames"] > 0)
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)
                                 check("integrated_sword_ik_recovered", not first["fullBodyCombat"]["active"])
                                 page.keyboard.press("k")
