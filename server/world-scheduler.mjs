@@ -1,3 +1,4 @@
+import {parsePopulationAddress} from './world-population.mjs';
 const validMinute=m=>Number.isSafeInteger(m)&&m>=0;
 const validShard=s=>Number.isInteger(s)&&s>0&&s<120000;
 export function createPersistentClock(pool){
@@ -40,7 +41,7 @@ export function buildAcquaintanceEdges(rows){
   const groups=new Map(),ids=new Set();
   for(const row of rows){
     const id=row.entity_id,district=row.profile?.district;
-    if(typeof id!=='string'||!/^cw:npc:[0-9]{8}$/.test(id)||ids.has(id)||
+    if(typeof id!=='string'||!parsePopulationAddress(id)||ids.has(id)||
       typeof district!=='string'||!district)throw new TypeError('invalid NPC relation source');
     ids.add(id);
     if(!groups.has(district))groups.set(district,[]);
@@ -62,7 +63,7 @@ export async function materializeAcquaintances(pool,shard){
   const db=await pool.connect();
   try{
     await db.query('BEGIN');
-    const {rows}=await db.query("SELECT entity_id,profile FROM world_entity WHERE kind='npc' AND shard=$1 AND profile->>'generator'='cw-generated-v1' ORDER BY npc_ordinal LIMIT 200",[shard]);
+    const {rows}=await db.query("SELECT entity_id,profile FROM world_entity WHERE kind='npc' AND shard=$1 AND profile->>'generator'='cw-generated-v1' AND COALESCE(profile->>'lifeStatus','alive')<>'dead' ORDER BY npc_ordinal LIMIT 200",[shard]);
     const edges=buildAcquaintanceEdges(rows);
     let inserted=0;
     if(edges.length){
