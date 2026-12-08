@@ -268,7 +268,9 @@ def main():
                                         "x": before["x"], "z": before["z"], "facing": before["facing"],
                                         "blade": after["blade"], "hp_before": health(before),
                                         "hp_after": health(after), "weapon_contacts": after["weaponContact"]["total"],
-                                        "last": after["weaponContact"]["last"]})
+                                        "last": after["weaponContact"]["last"],
+                                        "contacts": after["weaponContact"]["recent"],
+                                        "blade_samples": after["bladeSamples"]})
                                     check("one_damage_per_swing", 0 <= health(before) - health(after) <= 1)
                                     return after
                                 initial_hp = health(start)

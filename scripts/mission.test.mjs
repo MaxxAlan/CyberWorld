@@ -978,3 +978,18 @@ test('combat integration profile enables shared presentation and simulation flag
  assert.equal(profile.get('gpuFragments'),'0');assert.equal(profile.has('gpuCape'),false);
  assert.equal(rules.resolveCombatParams('?combatProfile=0').has('comboReview'),false);
 });
+
+
+test('explicit sword swing identity survives missing frames and equal timers',async()=>{
+ const {createWeaponContact}=await import('../assets/feedback.mjs');
+ const c=createWeaponContact([{id:'dummy',min:[-.1,0,.4],max:[.1,1,.6]}]);
+ const p={base:[0,.5,0],tip:[0,.5,1]};
+ assert.equal(c.step(p,.18,()=>0,1).length,1);
+ assert.equal(c.step(null,.16,()=>0,1).length,0);
+ assert.equal(c.step(p,.14,()=>0,1).length,0);
+ assert.equal(c.step(p,.14,()=>0,2).length,1);
+ c.step(p,0,()=>0,2);
+ assert.equal(c.stats().recent[0].id,'dummy');
+ assert.equal(c.step(p,.1,()=>0,2).length,0);
+ assert.equal(c.stats().total,2);
+});

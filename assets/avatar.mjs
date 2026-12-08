@@ -866,7 +866,7 @@ export async function loadAvatar(T,GLTFLoader){
  let previousRoot=null,previousVelocity=null;
  function resetCloth(){clothReview?.reset();previousRoot=previousVelocity=null;}
  const mixer=new T.AnimationMixer(model),actions=new Map(glb.animations.map(c=>[c.name,mixer.clipAction(c)]));
- let current=null,drive=0,lastAttack=0,lastDodge=0;
+ let current=null,drive=0,lastAttack=0,lastDodge=0,lastSwing=null;
  function anim(motion,dt,restart,speed){
   const {name,duration}=motion,next=actions.get(name)??actions.get('Idle');
   if(!next)return;
@@ -881,11 +881,11 @@ export async function loadAvatar(T,GLTFLoader){
   if(name==='Run'&&speed!==null)next.setEffectiveTimeScale(locomotionRate(speed));
   mixer.update(dt);
  }
- function step(time,dt,moving,run,terrain,speed=null,comboIndex=0){
+ function step(time,dt,moving,run,terrain,speed=null,comboIndex=0,swingId=null){
   restoreRagdoll();handIK?.restore();fullBodyCombat?.restore();combatReview?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
-  const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
-  anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;
+  const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&(swingId===null?run.attack>lastAttack:swingId!==lastSwing);
+  anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;lastSwing=swingId;
   footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt,comboIndex);fullBodyCombat?.update(run,comboIndex,moving);handIK?.update(run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);

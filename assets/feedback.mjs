@@ -179,16 +179,23 @@ export function bladeSweep(previous,current,boxes,terrain){
  return [...hits.values()];
 }
 export function createWeaponContact(boxes,isActive=()=>true,groupKey=id=>id){
- let previous=null,lastAttack=0,seen=new Set(),total=0,last=null;
- function reset(){previous=null;lastAttack=0;seen.clear();last=null;}
- function step(points,attack,terrain){
-  if(!(attack>0)||!points){reset();return [];}
-  if(attack>lastAttack+1e-6){previous=null;seen.clear();}
+ let previous=null,lastAttack=0,swing=null,seen=new Set(),total=0,last=null,recent=[];
+ function reset(){previous=null;lastAttack=0;swing=null;seen.clear();last=null;recent=[];}
+ function step(points,attack,terrain,swingId=null){
+  if(!(attack>0)){previous=null;lastAttack=0;return [];}
+  const fresh=swingId===null?(lastAttack===0||attack>lastAttack+1e-6):swing!==swingId;
+  if(fresh){previous=null;seen.clear();swing=swingId;recent=[];last=null;}
+  lastAttack=attack;
+  // Missing samples break the sweep, but never re-arm the same swing.
+  if(!points||!['base','tip'].every(k=>Array.isArray(points[k])&&points[k].length===3&&points[k].every(Number.isFinite))){previous=null;return [];}
   const hits=[];
-  for(const h of bladeSweep(previous,points,boxes.filter(b=>isActive(b.id)),terrain)){const key=groupKey(h.id);if(seen.has(key))continue;seen.add(key);hits.push(h);total++;last=h;}
-  previous=points;lastAttack=attack;return hits;
+  for(const h of bladeSweep(previous,points,boxes.filter(b=>isActive(b.id)),terrain)){
+   const key=groupKey(h.id);if(seen.has(key))continue;seen.add(key);hits.push(h);total++;last=h;
+   recent.push({...h,group:key});if(recent.length>24)recent.shift();
+  }
+  previous=points;return hits;
  }
- return {step,reset,stats:()=>({total,last,targets:boxes.length})};
+ return {step,reset,stats:()=>({total,last,recent:[...recent],swing,targets:boxes.length})};
 }
 
 // Short, bounded combat slowdown. Consume the pause in unscaled frame time,
