@@ -370,3 +370,14 @@ penetration counts and maximum depth are recorded separately. The existing
 25 mm cap and non-worsening candidate requirement are retained.
 This is approximate sampled collision against limb and trunk proxies, not
 full mesh/mesh collision, armor-to-armor contact or a rigid-body solver.
+
+### Armor part pair review (V0.83)
+
+`armorPairs=1` in the optional armor response review adds conservative
+spherical proxies derived from each sampled rigid part's root-local bounds.
+Same-limb and same-mount contacts are excluded, and separated proxy pairs
+are culled before adding candidates to the 25 mm response search. A global
+post-response sphere-pair audit rolls back all offsets if pair count or
+maximum depth worsens. This is a conservative proxy heuristic, not exact
+mesh-mesh collision or a proof of no intersections. Thin parts can be missed.
+Browser QA requires nonempty eligible pairs and bounded final metrics.

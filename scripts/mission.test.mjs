@@ -1171,3 +1171,14 @@ test('trunk proxies follow animated landmarks and exclude mounted shoulder plate
  const result=armorOffset([[.115,.3,0],[.11,.28,0]],capsules);
  assert.ok(result.before.count>0&&result.after.depth<result.before.depth&&result.after.count<=result.before.count);
 });
+
+
+test('armor pair proxies reject thin parts and intentional same-limb seams',async()=>{
+ const {armorPartSphere,armorPairEligible}=await import('../assets/avatar.mjs');
+ const s=armorPartSphere([[-.1,-.04,-.05],[.1,.04,.05]]);
+ assert.deepEqual(s.a,[0,0,0]);assert.ok(s.ra>0&&s.ra<=.04);assert.equal(s.ra,s.rb);
+ assert.equal(armorPartSphere([[0,0,0],[1,1,0]]),null);
+ assert.equal(armorPartSphere([]),null);
+ assert.equal(armorPairEligible({key:'UpperArmL',own:'armL'},{key:'LowerArmL',own:'armL'}),false);
+ assert.equal(armorPairEligible({key:'LowerArmL',own:'armL'},{key:'LowerArmR',own:'armR'}),true);
+});
