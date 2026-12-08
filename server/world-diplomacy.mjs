@@ -1,3 +1,4 @@
+import {validateTradeRoutes} from './world-trade-network.mjs';
 import {parsePopulationAddress} from './world-population.mjs';
 const validShard=s=>Number.isInteger(s)&&s>=1&&s<120000;
 const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
@@ -13,9 +14,11 @@ export function diplomaticPairs(shards){
  const set=new Set(shards);
  return [...set].sort((a,b)=>a-b).filter(s=>set.has(s+1)).map(s=>[s,s+1]);
 }
-export function planDiplomacy(first,second,trust){
+export function planDiplomacy(first,second,trust,{route=null}={}){
  if(!validShard(first?.shard)||!validShard(second?.shard)||first.shard>=second.shard)throw new TypeError('invalid pair');
  diplomaticStatus(trust);
+ if(route){route=validateTradeRoutes([route])[0];if(route.first!==first.shard||route.second!==second.shard)throw new TypeError('route pair mismatch');}
+ const capacity=route?.capacity??MAX_FOOD_TRANSFER,fee=route?.fee??0,price=FOOD_TRADE_PRICE+fee;
  const seen=new Set();
  const sides=[first,second].map(s=>{
   if(!int(s.treasury,0,1000000000)||!Array.isArray(s.rows)||s.rows.length>200)throw new TypeError('invalid community');
@@ -36,11 +39,11 @@ export function planDiplomacy(first,second,trust){
   for(const [buyer,seller] of [[sides[0],sides[1]],[sides[1],sides[0]]]){
    const needy=buyer.rows.filter(r=>r.food<2&&r.hunger>=60).sort((a,b)=>b.hunger-a.hunger||a.npc_id.localeCompare(b.npc_id));
    for(const recipient of needy){
-    if(trades.length>=MAX_FOOD_TRANSFER||buyer.treasury<FOOD_TRADE_PRICE)break;
+    if(trades.length>=capacity||buyer.treasury<price||seller.treasury>1000000000-fee)break;
     const supplier=seller.rows.find(r=>r.food>5&&r.hunger<60&&r.health>=60&&(r.born!==true||r.age_hours>=18*8760)&&r.coin<=1000000-FOOD_TRADE_PRICE);
     if(!supplier)break;
-    supplier.food--;supplier.coin+=FOOD_TRADE_PRICE;buyer.treasury-=FOOD_TRADE_PRICE;recipient.food++;
-    trades.push({buyer_shard:buyer.shard,seller_shard:seller.shard,supplier_id:supplier.npc_id,recipient_id:recipient.npc_id,food:1,coin:FOOD_TRADE_PRICE});
+    supplier.food--;supplier.coin+=FOOD_TRADE_PRICE;buyer.treasury-=price;seller.treasury+=fee;recipient.food++;
+    trades.push({buyer_shard:buyer.shard,seller_shard:seller.shard,supplier_id:supplier.npc_id,recipient_id:recipient.npc_id,food:1,coin:FOOD_TRADE_PRICE,...(route?{routeFee:fee,totalCost:price}:{})});
    }
   }
  }
@@ -49,12 +52,13 @@ export function planDiplomacy(first,second,trust){
  const nextTrust=Math.min(100,trust+trades.length);
  const original=new Map([first,second].flatMap(s=>s.rows.map(r=>[r.npc_id,r])));
  const changes=sides.flatMap(s=>s.rows.filter(r=>r.coin!==original.get(r.npc_id).coin||r.food!==original.get(r.npc_id).food).map(r=>({npc_id:r.npc_id,before_coin:original.get(r.npc_id).coin,before_food:original.get(r.npc_id).food,coin:r.coin,food:r.food})));
- return {trust:nextTrust,status:diplomaticStatus(nextTrust),trades,changes,treasuries:sides.map(s=>({shard:s.shard,treasury:s.treasury})),before,after};
+ return {trust:nextTrust,status:diplomaticStatus(nextTrust),trades,changes,treasuries:sides.map(s=>({shard:s.shard,treasury:s.treasury})),before,after,...(route?{route}:{})};
 }
 export function createDiplomacyEngine(pool){
  if(typeof pool?.connect!=='function')throw new TypeError('pool required');
- return {async tickPair(first,second,minute){
-  if(!validShard(first)||!validShard(second)||first+1!==second||!Number.isSafeInteger(minute)||minute<0)throw new RangeError('invalid diplomatic tick');
+ return {async tickPair(first,second,minute,{route=null}={}){
+  if(!validShard(first)||!validShard(second)||first>=second||(!route&&first+1!==second)||!Number.isSafeInteger(minute)||minute<0)throw new RangeError('invalid diplomatic tick');
+  if(route){route=validateTradeRoutes([route])[0];if(route.first!==first||route.second!==second)throw new TypeError('route pair mismatch');}
   const day=Math.floor(minute/1440),db=await pool.connect();
   try{
    await db.query('BEGIN');
@@ -73,7 +77,7 @@ export function createDiplomacyEngine(pool){
      ORDER BY e.npc_ordinal LIMIT 200`,[c.shard]);
     sides.push({...c,rows});
    }
-   const plan=planDiplomacy(sides[0],sides[1],previous[0]?.trust??0);
+   const plan=planDiplomacy(sides[0],sides[1],previous[0]?.trust??0,{route});
    if(plan.changes.length){
     const changed=await db.query(`UPDATE world_npc_economy a SET coin=c.coin,food=c.food,revision=a.revision+1
       FROM jsonb_to_recordset($1::jsonb) AS c(npc_id text,before_coin integer,before_food integer,coin integer,food integer)
