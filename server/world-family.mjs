@@ -1,5 +1,6 @@
+import {parsePopulationAddress,generationAddress,nextPopulationSlot,readPopulationSlots,summarizePopulation} from './world-population.mjs';
 const YEAR=8760;
-const npc=/^cw:npc:[0-9]{8}$/;
+
 export const MAX_UNIONS=4;
 export const MAX_BIRTHS=2;
 export function nextBirthSlot(shard,occupied,founderLimit=180){
@@ -10,7 +11,7 @@ export function nextBirthSlot(shard,occupied,founderLimit=180){
   return null;
 }
 export function eligiblePartner(row){
-  return !!row&&npc.test(row.npc_id||'')&&Number.isInteger(row.age_hours)&&row.age_hours>=18*YEAR&&row.age_hours<46*YEAR&&
+  return !!row&&parsePopulationAddress(row.npc_id)!==null&&Number.isInteger(row.age_hours)&&row.age_hours>=18*YEAR&&row.age_hours<46*YEAR&&
     row.health>=70&&row.hunger<60&&row.thirst<60&&row.illness<40&&row.founder===true;
 }
 export function chooseUnions(rows,links){
@@ -31,8 +32,8 @@ export function birthFunding(first,second){
     ![first,second].every(r=>Number.isInteger(r.coin)&&r.coin>=10&&Number.isInteger(r.food)&&r.food>=4&&Number.isInteger(r.water)&&r.water>=3))return null;
   return {perParent:{coin:5,food:2,water:1},child:{coin:10,food:4,water:2}};
 }
-export function childProfile(ordinal,parent,hour){
-  return {generator:'cw-generated-v1',name:'Resident '+String(ordinal+1).padStart(8,'0'),
+export function childProfile(ordinal,parent,hour,generation=0){
+  return {generator:'cw-generated-v1',name:'Resident '+String(ordinal+1).padStart(8,'0')+(generation?' G'+generation:''),
     occupation:parent.occupation,district:parent.district,faction:parent.faction,goal:'grow-and-learn',scheduleOffset:0,bornHour:hour};
 }
 export function createNPCFamily(pool,{generateShard}={}){
@@ -56,11 +57,18 @@ export function createNPCFamily(pool,{generateShard}={}){
         return {shard,founders:180,reserved:20};
       });
     },
+    async enableReuse(shard){
+      return tx(shard,async db=>{
+        await db.query('INSERT INTO world_family_shard(shard,reuse_slots) VALUES($1,true) ON CONFLICT(shard) DO UPDATE SET reuse_slots=true',[shard]);
+        return summarizePopulation(shard,await readPopulationSlots(db,shard));
+      });
+    },
+    async population(shard){return tx(shard,async db=>summarizePopulation(shard,await readPopulationSlots(db,shard)));},
     async tickShard(shard,minute){
       if(!Number.isSafeInteger(minute)||minute<0)throw new RangeError('invalid minute');
       const day=Math.floor(minute/1440),hour=Math.floor(minute/60);
       return tx(shard,async db=>{
-        const config=await db.query('SELECT founder_limit FROM world_family_shard WHERE shard=$1',[shard]);
+        const config=await db.query('SELECT founder_limit,COALESCE((to_jsonb(world_family_shard)->>'reuse_slots')::boolean,false) AS reuse_slots FROM world_family_shard WHERE shard=$1',[shard]);
         if(!config.rows.length)return {shard,unions:0,births:0,status:'not-enabled'};
         const tick=await db.query(`INSERT INTO world_family_tick(shard,last_day) VALUES($1,$2)
           ON CONFLICT(shard) DO UPDATE SET last_day=EXCLUDED.last_day WHERE world_family_tick.last_day<EXCLUDED.last_day`,[shard,day]);
@@ -81,7 +89,9 @@ export function createNPCFamily(pool,{generateShard}={}){
           await db.query('INSERT INTO world_family_member(npc_id,first_id,second_id) VALUES($1,$1,$2),($2,$1,$2)',[p.first_id,p.second_id]);
           await db.query("INSERT INTO world_relation(from_id,to_id,predicate) VALUES($1,$2,'partner'),($2,$1,'partner') ON CONFLICT DO NOTHING",[p.first_id,p.second_id]);
         }
-        const {rows:occupied}=await db.query('SELECT npc_ordinal FROM world_entity WHERE shard=$1 ORDER BY npc_ordinal LIMIT 200',[shard]);
+        const reuse=config.rows[0].reuse_slots===true;
+        const latest=reuse?await readPopulationSlots(db,shard):[];
+        const occupied=reuse?[]:(await db.query('SELECT npc_ordinal FROM world_entity WHERE shard=$1 ORDER BY npc_ordinal LIMIT 200',[shard])).rows;
         const used=occupied.map(r=>r.npc_ordinal);
         const {rows:parents}=await db.query(`SELECT u.first_id,u.second_id FROM world_family_union u
           WHERE u.first_id=ANY($1::text[]) AND u.second_id=ANY($1::text[]) AND u.formed_day<=$2-30
@@ -90,18 +100,22 @@ export function createNPCFamily(pool,{generateShard}={}){
         let births=0;
         for(const p of parents){
           if(births>=MAX_BIRTHS)break;
-          const ordinal=nextBirthSlot(shard,used,config.rows[0].founder_limit);
-          if(ordinal===null)break;
+          const legacySlot=reuse?null:nextBirthSlot(shard,used,config.rows[0].founder_limit);
+          const address=reuse?nextPopulationSlot(shard,latest):legacySlot===null?null:generationAddress(legacySlot);
+          if(!address)break;
+          const {ordinal,generation,id:childId}=address;
           const first=byId.get(p.first_id),second=byId.get(p.second_id);
           const funding=birthFunding(first,second);if(!funding)continue;
-          const childId='cw:npc:'+String(ordinal+1).padStart(8,'0');
-          await db.query("INSERT INTO world_entity(entity_id,kind,npc_ordinal,profile) VALUES($1,'npc',$2,$3::jsonb)",[childId,ordinal,JSON.stringify(childProfile(ordinal,first.profile,hour))]);
+          if(reuse)await db.query("INSERT INTO world_entity(entity_id,kind,npc_ordinal,profile,npc_generation) VALUES($1,'npc',$2,$3::jsonb,$4)",[childId,ordinal,JSON.stringify(childProfile(ordinal,first.profile,hour,generation)),generation]);
+          else await db.query("INSERT INTO world_entity(entity_id,kind,npc_ordinal,profile) VALUES($1,'npc',$2,$3::jsonb)",[childId,ordinal,JSON.stringify(childProfile(ordinal,first.profile,hour))]);
           const debit=await db.query('UPDATE world_npc_economy SET coin=coin-5,food=food-2,water=water-1,revision=revision+1 WHERE npc_id=ANY($1::text[]) AND coin>=10 AND food>=4 AND water>=3',[[p.first_id,p.second_id]]);
           if(debit.rowCount!==2)throw Error('BIRTH_FUNDING_CONFLICT');
           await db.query('INSERT INTO world_npc_economy(npc_id,coin,food,goods,material,hunger,health,energy,thirst,water,age_hours,illness,last_hour) VALUES($1,10,4,0,0,0,100,100,0,2,0,0,$2)',[childId,hour]);
           await db.query('INSERT INTO world_family_birth(child_id,first_id,second_id,born_day) VALUES($1,$2,$3,$4)',[childId,p.first_id,p.second_id,day]);
           await db.query("INSERT INTO world_relation(from_id,to_id,predicate) VALUES($1,$2,'child-of'),($1,$3,'child-of'),($2,$1,'parent-of'),($3,$1,'parent-of'),($2,$1,'heir'),($3,$1,'heir') ON CONFLICT DO NOTHING",[childId,p.first_id,p.second_id]);
-          used.push(ordinal);births++;
+          if(reuse){const previous=latest.findIndex(r=>r.npc_ordinal===ordinal);const living={npc_ordinal:ordinal,npc_generation:generation,dead:false};if(previous<0)latest.push(living);else latest[previous]=living;}
+          else used.push(ordinal);
+          births++;
         }
         return {shard,unions:unions.length,births,status:'complete'};
       });
