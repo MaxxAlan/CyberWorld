@@ -1381,3 +1381,27 @@ Six research and 28 related regression contracts passed in the
 JavaScript assertion harness using mock SQL against committed source.
 Native Node CI, real PostgreSQL migration/concurrency, long-run
 technology balance and public gameplay remain unverified.
+
+### Regional knowledge exchange (V1.36)
+
+Apply `server/schema/world-knowledge-exchange.sql` after research with
+writers stopped. Enable WORLD_NPC_KNOWLEDGE_EXCHANGE=1 with research
+and diplomacy. The regional phase runs after trade on the existing
+active route registry (or default consecutive shard pairs). A trade
+pact (trust >= 10), current-hour economic settlement in both shards,
+and a healthy experienced literate adult scribe in each community
+are required. Each pair may settle once per observed day. A community
+can buy up to 20 research points toward an eligible technology for
+eight treasury coins paid to the source community. Source knowledge
+is retained; monetary balances are conserved. Prerequisites apply,
+and discoveries made this hour cannot be licensed or used as a
+prerequisite until a later hour. Progress, payment and the exchange
+report commit atomically under ordered shard locks.
+
+Six knowledge exchange tests and 26 trade, diplomacy, logistics and
+scheduler regression contracts passed using the JavaScript assertion
+harness with mock SQL. Native Node CI, PostgreSQL migration and
+concurrency, long-run civilization balance, and public gameplay are
+unverified. Knowledge exchange is abstract licensing, not physical
+books, traveling scholars, a negotiated intellectual-property system
+or a new work shift. The daily limit is per pair, not per community.
