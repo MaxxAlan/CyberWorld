@@ -61,3 +61,24 @@ test('construction runs after community phase',async()=>{
  const seen=[];const sim=withConstruction({async tickShard(){seen.push('community');return 1;}},{async tickShard(){seen.push('construction');return 2;}});
  assert.deepEqual(await sim.tickShard(1,1440),{world:1,infrastructure:2});assert.deepEqual(seen,['community','construction']);
 });
+
+test('independent resource contributors need reserves only for assets they contribute',async()=>{
+ const rows=[row(201,{material:7,goods:0}),row(202,{material:0,goods:3})];
+ const p=planConstruction(rows,[]);
+ assert.deepEqual(p.contributions,[{npc_id:row(201).npc_id,material:5,goods:0},{npc_id:row(202).npc_id,material:0,goods:2}]);
+ const db={async query(sql,params){
+  if(sql.startsWith('INSERT INTO world_construction_day'))return {rowCount:1};
+  if(sql.startsWith('SELECT e.entity_id'))return {rows};
+  if(sql.startsWith('SELECT kind,slot'))return {rows:[]};
+  if(sql.startsWith('UPDATE world_npc_economy')){
+   assert.match(sql,/\(c.material=0 OR a.material>=c.material\+2\)/);
+   assert.match(sql,/\(c.goods=0 OR a.goods>=c.goods\+1\)/);
+   return {rowCount:JSON.parse(params[0]).filter(c=>{
+    const a=rows.find(r=>r.npc_id===c.npc_id);
+    return (c.material===0||a.material>=c.material+2)&&(c.goods===0||a.goods>=c.goods+1);
+   }).length};
+  }
+  return {rows:[]};
+ },release(){}};
+ assert.deepEqual((await createConstructionEngine({connect:async()=>db}).tickShard(1,1440)).built,{kind:'well',slot:1});
+});
