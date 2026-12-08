@@ -670,6 +670,11 @@ export async function loadAvatar(T,GLTFLoader){
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
+ function ragdollPose(names){
+  root.updateMatrixWorld(true);
+  const bones=names.map(n=>model.getObjectByName(n)??model.getObjectByName(n.replace(/([LR])$/,'.$1')));
+  return bones.every(b=>b?.isBone)?bones.map(b=>b.getWorldPosition(new T.Vector3()).toArray()):null;
+ }
  // Derive the trail endpoints once from the actual mounted mesh, rather than
  // relying on a fixed world offset that would break when the wrist rotates.
  root.updateMatrixWorld(true);
@@ -765,5 +770,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth,ragdollPose};
 }

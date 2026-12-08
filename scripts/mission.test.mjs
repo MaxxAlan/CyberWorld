@@ -450,3 +450,27 @@ test('cape cloth fixed-step simulation gives the same result across frame subdiv
  assert.equal(a.advance(10,1,[100,0,100]),6);
  assert.ok(a.points.every(p=>p.every(Number.isFinite)));
 });
+
+const ragPose=[[0,.9,0],[0,1.2,0],[0,1.4,0],[0,1.6,0],[.2,1.3,0],[.45,1.1,0],[.65,.95,0],[-.2,1.3,0],[-.45,1.1,0],[-.65,.95,0],[.12,.85,0],[.15,.47,.05],[.15,.1,0],[-.12,.85,0],[-.15,.47,.05],[-.15,.1,0]];
+test('ragdoll proxy falls onto terrain without stretching its bone links excessively',async()=>{
+ const {createRagdoll}=await import('../assets/ragdoll.mjs');
+ const r=createRagdoll(ragPose,[0,.5,-2.2]);
+ assert.equal(r.stats().joints,16);assert.equal(r.stats().constraints,21);
+ for(let i=0;i<180;i++)r.advance(1/60,()=>0);
+ assert.equal(r.stats().steps,360);
+ assert.ok(r.points.every(p=>p.every(Number.isFinite)&&p[1]>=.0449));
+ assert.ok(r.stats().maxLengthError<.07);
+ assert.ok(r.stats().groundContacts>0);
+ assert.ok(r.points[3][1]<ragPose[3][1]);
+});
+test('ragdoll uses bounded substeps and independent pose copies',async()=>{
+ const {createRagdoll}=await import('../assets/ragdoll.mjs');
+ assert.equal(createRagdoll(null),null);
+ const a=createRagdoll(ragPose,[0,0,-1]),b=createRagdoll(ragPose,[0,0,-1]);
+ for(let i=0;i<60;i++)a.advance(1/60,()=>.1);
+ for(let i=0;i<120;i++)b.advance(1/120,()=>.1);
+ assert.deepEqual(a.points,b.points);
+ assert.equal(a.advance(5,()=>.1),6);
+ assert.equal(ragPose[0][1],.9);
+ assert.ok(a.points.every(p=>p[1]>=.1449));
+});
