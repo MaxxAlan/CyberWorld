@@ -698,8 +698,9 @@ export function residentMetrics(input){
  }
  return {maxQuaternionError,maxSpin,finite:input.every(Number.isFinite)};
 }
-export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3,steps=4,iterations=4,dynamic=false}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:dynamic?'resident dynamic AABB graph, gravity, angular solver, orientation; no terrain or CCD':'resident fixed-graph gravity, angular solver, orientation; no dynamic broadphase, terrain or CCD',rows:[]};
+export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3,steps=4,iterations=4,dynamic=false,terrain=false}={}){
+ if(terrain)dynamic=true;
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:terrain?'resident dynamic graph, heightfield, sleeping, angular solver; no CCD':dynamic?'resident dynamic AABB graph, gravity, angular solver, orientation; no terrain or CCD':'resident fixed-graph gravity, angular solver, orientation; no dynamic broadphase, terrain or CCD',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -715,10 +716,13 @@ export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
    return device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
   };
   const graphPipeline=dynamic?await compile(DYNAMIC_GRAPH_WGSL,'main'):null;
-  const solve=await compile(dynamic?DYNAMIC_SOLVER_WGSL:PIPELINE_SOLVER_WGSL,'main'),translate=await compile(PIPELINE_INTEGRATE_WGSL,'translate'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient');
+  const solve=await compile(dynamic?DYNAMIC_SOLVER_WGSL:PIPELINE_SOLVER_WGSL,'main'),translate=await compile(terrain?TERRAIN_WGSL:PIPELINE_INTEGRATE_WGSL,terrain?'advance':'translate'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient'),settle=terrain?await compile(TERRAIN_WGSL,'settle'):null;
   for(const count of counts){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const {bodies,graph,pairs}=makeResidentFixture(count),reference=()=>dynamic?dynamicPipelineReference(bodies,steps,iterations).bodies:residentPipelineReference(bodies,graph,steps,iterations),expected=reference();
+   const {bodies,graph,pairs}=makeResidentFixture(count);
+   if(terrain)for(let i=0;i<count;i++){const o=i*16;bodies[o+1]=gpuTerrainHeight(bodies[o],bodies[o+2])+bodies[o+3]+(i%4)*.1;}
+   const reference=()=>terrain?terrainPipelineReference(bodies,steps,iterations):{bodies:dynamic?dynamicPipelineReference(bodies,steps,iterations).bodies:residentPipelineReference(bodies,graph,steps,iterations)};
+   const expected=reference();
    const size=bodies.byteLength,groups=Math.ceil(count/64),buffers=[];
    const graphBytes=dynamic?count*Math.ceil(count/32)*4:graph.offsets.byteLength,neighborBytes=dynamic?count*4:Math.max(4,graph.neighbors.byteLength);
    if(Math.max(size,graphBytes,neighborBytes)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
@@ -726,29 +730,33 @@ export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
    try{
     const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),offsets=alloc(graphBytes,U.STORAGE|U.COPY_DST),neighbors=alloc(neighborBytes,U.STORAGE|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
     if(!dynamic){device.queue.writeBuffer(offsets,0,graph.offsets);if(graph.neighbors.length)device.queue.writeBuffer(neighbors,0,graph.neighbors);}
+    const restData=terrain?makeRestState(bodies):null,restBuffer=terrain?alloc(restData.byteLength,U.STORAGE|U.COPY_DST|U.COPY_SRC):null,restRead=terrain?alloc(restData.byteLength,U.COPY_DST|U.MAP_READ):null;
     const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
-    const sb=[bind(solve,[a,offsets,neighbors,b]),bind(solve,[b,offsets,neighbors,a])],tb=[bind(translate,[a]),bind(translate,[b])],qb=[bind(orient,[a]),bind(orient,[b])],gb=dynamic?[bind(graphPipeline,[a,offsets,neighbors]),bind(graphPipeline,[b,offsets,neighbors])]:null;
+    const sb=[bind(solve,[a,offsets,neighbors,b]),bind(solve,[b,offsets,neighbors,a])],tb=[bind(translate,terrain?[a,restBuffer]:[a]),bind(translate,terrain?[b,restBuffer]:[b])],qb=[bind(orient,[a]),bind(orient,[b])],gb=dynamic?[bind(graphPipeline,[a,offsets,neighbors]),bind(graphPipeline,[b,offsets,neighbors])]:null,fb=terrain?[bind(settle,[a,restBuffer]),bind(settle,[b,restBuffer])]:null;
     const dispatch=async()=>{
-     device.queue.writeBuffer(a,0,bodies);const encoder=device.createCommandEncoder();let slot=0;
+     device.queue.writeBuffer(a,0,bodies);if(terrain)device.queue.writeBuffer(restBuffer,0,restData);const encoder=device.createCommandEncoder();let slot=0;
      const pass=(pipeline,bind)=>{const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(groups);p.end();};
      for(let step=0;step<steps;step++){
       pass(translate,tb[slot]);
       for(let i=0;i<iterations;i++){if(dynamic)pass(graphPipeline,gb[slot]);pass(solve,sb[slot]);slot=1-slot;}
-      pass(orient,qb[slot]);
+      if(terrain)pass(settle,fb[slot]);pass(orient,qb[slot]);
      }
-     encoder.copyBufferToBuffer(slot?b:a,0,readback,0,size);device.queue.submit([encoder.finish()]);
-     await readback.mapAsync(M.READ);try{return new Float32Array(readback.getMappedRange()).slice();}finally{readback.unmap();}
+     encoder.copyBufferToBuffer(slot?b:a,0,readback,0,size);if(terrain)encoder.copyBufferToBuffer(restBuffer,0,restRead,0,restData.byteLength);device.queue.submit([encoder.finish()]);
+     await readback.mapAsync(M.READ);let data;try{data=new Float32Array(readback.getMappedRange()).slice();}finally{readback.unmap();}
+     let rest=null;if(terrain){await restRead.mapAsync(M.READ);try{rest=new Float32Array(restRead.getMappedRange()).slice();}finally{restRead.unmap();}}
+     return {bodies:data,rest};
     };
-    let parity=compareGPUResult(await dispatch(),expected,8e-4),cpu=0,gpuTime=0,metrics=null;
+    const check=actual=>{const cmp=compareGPUResult(actual.bodies,expected.bodies,8e-4);if(terrain){const rc=compareGPUResult(actual.rest,expected.rest,8e-4);cmp.pass=cmp.pass&&rc.pass;cmp.restError=rc.maxError;}return cmp;};
+    let parity=check(await dispatch()),cpu=0,gpuTime=0,metrics=null;
     const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
     for(let i=0;i<n;i++){
      if(signal?.aborted)return {...report,status:'cancelled'};
      let start=now();reference();cpu+=now()-start;
      start=now();const actual=await dispatch();gpuTime+=now()-start;
-     const cmp=compareGPUResult(actual,expected,8e-4);if(!cmp.pass)parity=cmp;
-     metrics=residentMetrics(actual);if(!metrics.finite||metrics.maxQuaternionError>1e-5)parity={...parity,pass:false};
+     const cmp=check(actual);if(!cmp.pass)parity=cmp;
+     metrics=terrain?terrainMetrics(actual.bodies,actual.rest):residentMetrics(actual.bodies);if(!metrics.finite||metrics.maxQuaternionError>1e-5)parity={...parity,pass:false};
     }
-    report.rows.push({count,steps,iterations,pairs:pairs.length/2,dynamic,graphBytes:graphBytes+neighborBytes,dispatches:steps*(iterations*(dynamic?2:1)+2),stateUploadBytes:size,stateReadbackBytes:size,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,steps,iterations,pairs:pairs.length/2,dynamic,graphBytes:graphBytes+neighborBytes,terrain,dispatches:steps*(iterations*(dynamic?2:1)+2+(terrain?1:0)),stateUploadBytes:size+(restData?.byteLength??0),stateReadbackBytes:size+(restData?.byteLength??0),cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
@@ -833,4 +841,102 @@ export function dynamicPipelineReference(input,steps=4,iterations=4){
   for(let i=0;i<out.length;i+=16)if(out[i+7]>0)out.set(integrateQuaternion(Array.from(out.subarray(i+12,i+16)),Array.from(out.subarray(i+8,i+11))),i+12);
  }
  return {bodies:out,graphBuilds,maxPairs};
+}
+
+// Heightfield support uses the same analytic height as Entry Mission.
+// Vertical projection is an approximation, not a swept terrain contact.
+// Sleep only skips free integration; sleeping bodies still participate
+// in the symmetric contact solver and can be woken by its impulses.
+export const TERRAIN_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32>, q: vec4<f32> }
+@group(0) @binding(0) var<storage,read_write> bodies: array<Body>;
+@group(0) @binding(1) var<storage,read_write> rest: array<vec4<f32>>;
+fn height(x:f32,z:f32)->f32 {
+ return 0.10*sin(z*0.17+x*0.11)+0.09*cos(x*0.4+z*0.08)+0.02;
+}
+@compute @workgroup_size(64)
+fn advance(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ if(i>=arrayLength(&bodies)){return;}
+ var a=bodies[i];
+ if(a.v.w>0.0 && rest[i].w<30.0){
+  a.v.y-=9.81/120.0;
+  a.p=vec4<f32>(a.p.xyz+a.v.xyz/120.0,a.p.w);
+ }
+ bodies[i]=a;
+}
+@compute @workgroup_size(64)
+fn settle(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;
+ if(i>=arrayLength(&bodies)){return;}
+ var a=bodies[i];
+ if(a.v.w<=0.0){return;}
+ let prev=rest[i];
+ let floor=height(a.p.x,a.p.z)+a.p.w;
+ let grounded=a.p.y<=floor+0.0001;
+ if(a.p.y<floor){a.p.y=floor;}
+ if(grounded){
+  if(a.v.y<0.0){a.v.y=select(0.0,-a.v.y*0.2,a.v.y< -0.5);}
+  let damping=1.0-min(0.08,a.w.w*0.08);
+  a.v.x*=damping;a.v.z*=damping;
+  a.w=vec4<f32>(a.w.xyz*damping,a.w.w);
+ }
+ var quiet=0.0;
+ let moved=length(a.p.xyz-prev.xyz)>0.0001;
+ if(grounded && length(a.v.xyz)<0.075 && length(a.w.xyz)<0.2 && !(prev.w>=30.0 && moved)){
+  quiet=min(30.0,prev.w+1.0);
+ }
+ if(quiet>=30.0){a.v=vec4<f32>(0.0,0.0,0.0,a.v.w);a.w=vec4<f32>(0.0,0.0,0.0,a.w.w);}
+ rest[i]=vec4<f32>(a.p.xyz,quiet);
+ bodies[i]=a;
+}
+`;
+export const gpuTerrainHeight=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08)+.02;
+export function makeRestState(bodies){
+ const rest=new Float32Array(bodies.length/16*4);
+ for(let i=0;i<bodies.length/16;i++)rest.set(bodies.subarray(i*16,i*16+3),i*4);
+ return rest;
+}
+export function terrainSettleReference(bodies,rest){
+ for(let i=0;i<bodies.length/16;i++){
+  const a=i*16,r=i*4;
+  if(bodies[a+7]<=0)continue;
+  const floor=gpuTerrainHeight(bodies[a],bodies[a+2])+bodies[a+3],grounded=bodies[a+1]<=floor+.0001;
+  if(bodies[a+1]<floor)bodies[a+1]=floor;
+  if(grounded){
+   if(bodies[a+5]<0)bodies[a+5]=bodies[a+5]<-.5?-bodies[a+5]*.2:0;
+   const damping=1-Math.min(.08,bodies[a+11]*.08);
+   bodies[a+4]*=damping;bodies[a+6]*=damping;
+   for(let k=8;k<11;k++)bodies[a+k]*=damping;
+  }
+  const moved=Math.hypot(bodies[a]-rest[r],bodies[a+1]-rest[r+1],bodies[a+2]-rest[r+2])>.0001;
+  const quiet=grounded&&Math.hypot(...bodies.subarray(a+4,a+7))<.075&&Math.hypot(...bodies.subarray(a+8,a+11))<.2&&!(rest[r+3]>=30&&moved)?Math.min(30,rest[r+3]+1):0;
+  if(quiet>=30){bodies.fill(0,a+4,a+7);bodies.fill(0,a+8,a+11);}
+  rest.set([bodies[a],bodies[a+1],bodies[a+2],quiet],r);
+ }
+}
+export function terrainPipelineReference(input,steps=4,iterations=4,initialRest=makeRestState(input)){
+ if(!(input instanceof Float32Array)||input.length%16||input.length<16||input.length>2048*16||!input.every(Number.isFinite)||!(initialRest instanceof Float32Array)||initialRest.length!==input.length/4||!initialRest.every(Number.isFinite)||!Number.isInteger(steps)||steps<1||steps>120||!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid terrain pipeline input');
+ const out=input.slice(),rest=initialRest.slice(),angular=new Float32Array(out.length/16*12);
+ for(let step=0;step<steps;step++){
+  for(let i=0;i<out.length;i+=16)if(out[i+7]>0&&rest[i/4+3]<30){out[i+5]-=9.81*GPU_DT;for(let k=0;k<3;k++)out[i+k]+=out[i+4+k]*GPU_DT;}
+  for(let iter=0;iter<iterations;iter++){
+   const graph=dynamicGraphReference(out);
+   for(let i=0;i<out.length;i+=16)angular.set(out.subarray(i,i+12),i/16*12);
+   const solved=angularJacobiReference(angular,graph,1);
+   for(let i=0;i<out.length;i+=16)out.set(solved.subarray(i/16*12,i/16*12+12),i);
+  }
+  terrainSettleReference(out,rest);
+  for(let i=0;i<out.length;i+=16)if(out[i+7]>0)out.set(integrateQuaternion(Array.from(out.subarray(i+12,i+16)),Array.from(out.subarray(i+8,i+11))),i+12);
+ }
+ return {bodies:out,rest};
+}
+export function terrainMetrics(bodies,rest){
+ let sleeping=0,maxGroundPenetration=0;
+ for(let i=0;i<bodies.length;i+=16){
+  if(bodies[i+7]<=0)continue;
+  if(rest[i/4+3]>=30)sleeping++;
+  maxGroundPenetration=Math.max(maxGroundPenetration,gpuTerrainHeight(bodies[i],bodies[i+2])+bodies[i+3]-bodies[i+1]);
+ }
+ return {sleeping,maxGroundPenetration,...residentMetrics(bodies)};
 }

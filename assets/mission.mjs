@@ -40,7 +40,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
  const solverReview=params.get('gpuSolverReview')==='1';let gpuSolver=solverReview?{status:'pending',backend:'cpu'}:null;
  const angularSolverReview=params.get('gpuAngularReview')==='1';let gpuAngular=angularSolverReview?{status:'pending',backend:'cpu'}:null;
- const dynamicReview=params.get('gpuDynamicReview')==='1',residentReview=params.get('gpuPipelineReview')==='1'||dynamicReview;let gpuPipeline=residentReview?{status:'pending',backend:'cpu'}:null;
+ const terrainReview=params.get('gpuTerrainReview')==='1',dynamicReview=params.get('gpuDynamicReview')==='1'||terrainReview,residentReview=params.get('gpuPipelineReview')==='1'||dynamicReview;let gpuPipeline=residentReview?{status:'pending',backend:'cpu'}:null;
  // Avoid simultaneous diagnostic GPU device workloads.
  if(gpuReview||broadphaseReview||narrowphaseReview||solverReview||angularSolverReview||residentReview)(async()=>{
   if(gpuReview){const r=await probePhysicsGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuReport=r;}
@@ -48,7 +48,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(narrowphaseReview&&!gpuAbort.signal.aborted){const r=await probeNarrowphaseGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuNarrowphase=r;}
   if(solverReview&&!gpuAbort.signal.aborted){const r=await probeSolverGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuSolver=r;}
   if(angularSolverReview&&!gpuAbort.signal.aborted){const r=await probeAngularSolverGPU({signal:gpuAbort.signal});if(!gpuAbort.signal.aborted)gpuAngular=r;}
-  if(residentReview&&!gpuAbort.signal.aborted){const r=await probeResidentGPU({signal:gpuAbort.signal,dynamic:dynamicReview});if(!gpuAbort.signal.aborted)gpuPipeline=r;}
+  if(residentReview&&!gpuAbort.signal.aborted){const r=await probeResidentGPU({signal:gpuAbort.signal,dynamic:dynamicReview,terrain:terrainReview});if(!gpuAbort.signal.aborted)gpuPipeline=r;}
  })();
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;

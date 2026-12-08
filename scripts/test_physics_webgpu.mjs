@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -196,4 +196,24 @@ test('dynamic resident steps keep finite normalized orientation',async()=>{
   assert.equal(d.graphBuilds,4);assert.ok(d.maxPairs>0&&metrics.finite&&metrics.maxQuaternionError<1e-6);
  }
  assert.equal((await probeResidentGPU({gpu:null,dynamic:true})).backend,'cpu');
+});
+
+test('terrain prevents ground penetration and puts a resting sphere to sleep',()=>{
+ const b=new Float32Array([0,1,0,.5,0,0,0,1,0,0,0,.5,0,0,0,1]);
+ const out=terrainPipelineReference(b,120,1),metrics=terrainMetrics(out.bodies,out.rest);
+ assert.equal(metrics.sleeping,1);assert.ok(metrics.maxGroundPenetration<1e-6);
+ assert.ok(Math.abs(out.bodies[1]-gpuTerrainHeight(0,0)-.5)<1e-6);
+ assert.equal(out.bodies[5],0);assert.equal(out.rest[3],30);
+});
+test('sleeping sphere wakes after a moving sphere contacts it',()=>{
+ const h=gpuTerrainHeight(0,0)+.5;
+ const b=new Float32Array([0,h,0,.5,0,0,0,1,0,0,0,.5,0,0,0,1,1.05,h,0,.5,-12,0,0,1,0,0,0,.5,0,0,0,1]);
+ const rest=makeRestState(b);rest[3]=30;
+ const out=terrainPipelineReference(b,1,1,rest);
+ assert.equal(out.rest[3],0);assert.ok(out.bodies[4]<-1);
+});
+test('terrain fixtures remain finite with bounded ground penetration',async()=>{
+ const f=makeResidentFixture(48),out=terrainPipelineReference(f.bodies,4,4),metrics=terrainMetrics(out.bodies,out.rest);
+ assert.ok(metrics.finite&&metrics.maxQuaternionError<1e-6&&metrics.maxGroundPenetration<1e-6);
+ assert.equal((await probeResidentGPU({gpu:null,terrain:true})).backend,'cpu');
 });
