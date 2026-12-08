@@ -136,3 +136,14 @@ JavaScript errors, checkpoints and backend telemetry are retained as artifacts.
 The smoke test checks registered physics modules, but does not exercise every
 combat, ragdoll or destruction scenario; CPU fallback is reported separately
 from GPU execution. This is not a hardware performance or visual AAA gate.
+
+### Live destruction acceptance
+
+The packaged browser suite includes a controlled destruction fixture and a
+separate player-driven case. The latter resumes the armed training checkpoint,
+walks to the authored straw effigy using WASD, attacks with J, checks per-swing
+durability, fragment emission and checkpoint restoration. Its read-only QA
+telemetry exposes the actual animated blade and target positions. The live
+case selects the CPU fragment solver to separate animation/contact correctness
+from GPU adapter availability; GPU physics execution is covered by its separate
+workflow. A failing target search is a failed case, not a successful fallback.

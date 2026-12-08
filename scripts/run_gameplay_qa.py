@@ -40,7 +40,7 @@ def main():
                 try:
                     for name, mobile, checkpoint in [("desktop-entry", False, None), ("mobile-water", True, 5),
                                                        ("desktop-training", False, 3), ("desktop-boss", False, 4),
-                                                       ("destruction-fixture", False, 3)]:
+                                                       ("destruction-fixture", False, 3), ("desktop-destruction", False, 3)]:
                         case = {"name": name, "pass": False, "checks": {}, "errors": [], "warnings": [], "requests_failed": []}
                         report["cases"].append(case)
                         context = browser.new_context(viewport={"width": 420 if mobile else 960, "height": 820 if mobile else 640},
@@ -69,7 +69,8 @@ def main():
                             finally:
                                 page.keyboard.up(key)
                         try:
-                            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                            case_url = url if name != "desktop-destruction" else url.replace("gpuFragments=1", "gpuFragments=0&voronoiPhysics=1")
+                            page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
                             case["initial"] = start
@@ -215,6 +216,69 @@ def main():
                                 check("fragments_interact_with_ground", evidence["ground"] > 0)
                                 check("fragments_expire", evidence["expired"])
                                 check("reset_restores_target", evidence["visible"] and evidence["reset"]["health"]["straw"] == 2 and evidence["reset"]["fracture"]["active"] == 0)
+                            elif name == "desktop-destruction":
+                                check("armed_checkpoint", start["step"] == 3 and start["weapon"])
+                                targets = [t for t in start["destructionTargets"]
+                                           if t["name"] == "Practice target | straw effigy"]
+                                target = min(targets, key=lambda t: abs(t["position"][0]) + abs(t["position"][2] - 37))
+                                target_id = target["id"]
+                                tx, _, tz = target["position"]
+                                case["target"] = target
+                                def health(snapshot):
+                                    return snapshot["destruction"]["health"][target_id]
+                                def settle():
+                                    page.wait_for_function(
+                                        "Math.hypot(window.__cwQA.locomotion.velocity.x, window.__cwQA.locomotion.velocity.z) < .04",
+                                        timeout=30000)
+                                def move_axis(axis, goal):
+                                    pos = state()[axis]
+                                    if abs(pos - goal) <= .25:
+                                        return
+                                    positive = goal > pos
+                                    key = ("a" if positive else "d") if axis == "x" else ("w" if positive else "s")
+                                    held(key, f"window.__cwQA.{axis} {'>=' if positive else '<='} {goal}")
+                                    settle()
+                                def swing():
+                                    before = state()
+                                    page.locator("#mapStage").focus()
+                                    page.keyboard.press("j")
+                                    page.wait_for_function(f"window.__cwQA.attackStarts > {before['attackStarts']}", timeout=30000)
+                                    page.wait_for_function("window.__cwQA.attack === 0", timeout=30000)
+                                    after = state()
+                                    case.setdefault("swings", []).append({
+                                        "x": before["x"], "z": before["z"], "facing": before["facing"],
+                                        "blade": after["blade"], "hp_before": health(before),
+                                        "hp_after": health(after), "weapon_contacts": after["weaponContact"]["total"],
+                                        "last": after["weaponContact"]["last"]})
+                                    check("one_damage_per_swing", 0 <= health(before) - health(after) <= 1)
+                                    return after
+                                initial_hp = health(start)
+                                check("authored_straw_durability", initial_hp == 2)
+                                # Face the authored center straw target from the north.
+                                # Search a bounded set of reachable attack positions using only real keys.
+                                for offset in (0, -.65, .65):
+                                    if health(state()) == 0:
+                                        break
+                                    move_axis("z", tz + 2.5)
+                                    move_axis("x", tx + offset)
+                                    for distance in (1.2, .65, .15):
+                                        move_axis("z", tz + distance)
+                                        after = swing()
+                                        if health(after) < initial_hp and health(after) > 0:
+                                            after = swing()
+                                        if health(after) == 0:
+                                            break
+                                broken = state()
+                                case["live_destruction_evidence"] = broken["destruction"]
+                                check("actual_animated_weapon_contact", broken["weaponContact"]["total"] > start["weaponContact"]["total"])
+                                check("actual_target_destroyed", health(broken) == 0 and broken["destruction"]["destroyed"] > 0)
+                                check("live_fragments_emitted", broken["destruction"]["fracture"]["emitted"] > 0)
+                                page.screenshot(path=str(out / "desktop-destruction-hit.png"), timeout=30000)
+                                page.keyboard.press("r")
+                                page.wait_for_function(
+                                    "id => window.__cwQA.destruction.health[id] === 2 && window.__cwQA.destruction.fracture.active === 0",
+                                    arg=target_id, timeout=30000)
+                                check("live_checkpoint_restores_target", True)
                             case["final"] = state()
                             # CPU fallback is functional but not evidence of GPU gameplay.
                             case["gpu_backends"] = {key: case["final"][key].get("backend") for key in ("cloth", "water", "ragdoll")}
@@ -236,7 +300,7 @@ def main():
                             context.close()
                 finally:
                     browser.close()
-            report["status"] = "verified" if len(report["cases"]) == 5 and all(c["pass"] for c in report["cases"]) else "failed"
+            report["status"] = "verified" if len(report["cases"]) == 6 and all(c["pass"] for c in report["cases"]) else "failed"
             server.shutdown()
             server.server_close()
             server = None
