@@ -311,11 +311,11 @@ export async function probeNarrowphaseGPU({gpu=globalThis.navigator?.gpu,now=()=
 }
 
 // Jacobi sphere solver: read immutable input, write one body per invocation.
-// Symmetric CSR adjacency and a global relaxation factor keep pair impulses
+// Symmetric CSR adjacency and pair-local relaxation keep pair impulses
 // equal and opposite. Fixed candidate graph, inelastic normal impulses only.
 export const SOLVER_WGSL=`
 struct Body { p: vec4<f32>, v: vec4<f32> }
-struct Config { relaxation: f32, pad0: f32, pad1: f32, pad2: f32 }
+struct Config { relaxation: f32, localWeights: f32, pad1: f32, pad2: f32 }
 @group(0) @binding(0) var<storage,read> bodies: array<Body>;
 @group(0) @binding(1) var<storage,read> offsets: array<u32>;
 @group(0) @binding(2) var<storage,read> neighbors: array<u32>;
@@ -339,10 +339,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
    var n=vec3<f32>(1.0,0.0,0.0);
    if(i>j){n=-n;}
    if(dist>1e-8){n=d/dist;}
-   let weight=a.v.w/(a.v.w+b.v.w);
-   dp-=n*depth*weight*config.relaxation;
+   let degree=max(offsets[i+1u]-offsets[i],offsets[j+1u]-offsets[j]);
+   let relaxation=select(config.relaxation,1.0/f32(max(1u,degree)),config.localWeights>0.5);
+   let weight=a.v.w/(a.v.w+b.v.w)*relaxation;
+   dp-=n*depth*weight;
    let approach=min(0.0,dot(b.v.xyz-a.v.xyz,n));
-   dv+=n*approach*weight*config.relaxation;
+   dv+=n*approach*weight;
   }
  }
  a.p=vec4<f32>(a.p.xyz+dp,a.p.w);
@@ -374,8 +376,9 @@ export function makeSolverFixture(count,dense){
  if(c.overflow)throw Error('candidate overflow');
  return {bodies:b,pairs:c.pairs,graph:buildContactGraph(count,c.pairs)};
 }
-export function jacobiReference(input,graph,iterations=4){
+export function jacobiReference(input,graph,iterations=4,mode='local'){
  if(!(input instanceof Float32Array)||input.length%8||input.length/8+1!==graph.offsets.length||!input.every(Number.isFinite)||!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid solver input');
+ if(!['local','global'].includes(mode))throw Error('invalid relaxation mode');
  let old=input.slice(),next=old.slice();
  for(let pass=0;pass<iterations;pass++){
   for(let i=0;i<old.length/8;i++){
@@ -384,7 +387,10 @@ export function jacobiReference(input,graph,iterations=4){
     const j=graph.neighbors[k],b=j*8,d=[old[b]-old[a],old[b+1]-old[a+1],old[b+2]-old[a+2]];
     const len=Math.hypot(...d),depth=old[a+3]+old[b+3]-len;
     if(depth<=0)continue;
-    const n=len>1e-8?d.map(x=>x/len):[i<j?1:-1,0,0],factor=w/(w+old[b+7])*graph.relaxation;
+    const n=len>1e-8?d.map(x=>x/len):[i<j?1:-1,0,0];
+    const degree=Math.max(1,graph.offsets[i+1]-graph.offsets[i],graph.offsets[j+1]-graph.offsets[j]);
+    const relaxation=mode==='local'?Math.fround(1/degree):graph.relaxation;
+    const factor=w/(w+old[b+7])*relaxation;
     const approach=Math.min(0,n.reduce((s,x,l)=>s+x*(old[b+4+l]-old[a+4+l]),0));
     for(let l=0;l<3;l++){dp[l]-=n[l]*depth*factor;dv[l]+=n[l]*approach*factor;}
    }
@@ -425,7 +431,7 @@ export async function probeSolverGPU({gpu=globalThis.navigator?.gpu,now=()=>perf
   const error=await device.popErrorScope();if(error)throw Error(error.message);
   for(const count of counts)for(const dense of [false,true]){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const {bodies,pairs,graph}=makeSolverFixture(count,dense),expected=jacobiReference(bodies,graph,iterations);
+   const {bodies,pairs,graph}=makeSolverFixture(count,dense),expected=jacobiReference(bodies,graph,iterations),globalReference=jacobiReference(bodies,graph,iterations,'global');
    if(!pairs.length){report.rows.push({count,dense,pass:true,skipped:true});continue;}
    const size=bodies.byteLength,groups=Math.ceil(count/64),buffers=[];
    if(Math.max(size,graph.offsets.byteLength,graph.neighbors.byteLength)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
@@ -433,7 +439,7 @@ export async function probeSolverGPU({gpu=globalThis.navigator?.gpu,now=()=>perf
    try{
     const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC);
     const offsets=alloc(graph.offsets.byteLength,U.STORAGE|U.COPY_DST),neighbors=alloc(graph.neighbors.byteLength,U.STORAGE|U.COPY_DST),config=alloc(16,U.UNIFORM|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
-    device.queue.writeBuffer(offsets,0,graph.offsets);device.queue.writeBuffer(neighbors,0,graph.neighbors);device.queue.writeBuffer(config,0,new Float32Array([graph.relaxation,0,0,0]));
+    device.queue.writeBuffer(offsets,0,graph.offsets);device.queue.writeBuffer(neighbors,0,graph.neighbors);device.queue.writeBuffer(config,0,new Float32Array([graph.relaxation,1,0,0]));
     const bind=(src,dst)=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[src,offsets,neighbors,dst,config].map((buffer,binding)=>({binding,resource:{buffer}}))});
     const binds=[bind(a,b),bind(b,a)];
     const dispatch=async()=>{
@@ -451,10 +457,22 @@ export async function probeSolverGPU({gpu=globalThis.navigator?.gpu,now=()=>perf
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,2e-4);if(!cmp.pass)parity=cmp;
     }
-    report.rows.push({count,dense,iterations,pairs:pairs.length/2,maxDegree:graph.maxDegree,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,initial:solverMetrics(bodies,pairs),reference:solverMetrics(expected,pairs),...parity});
+    report.rows.push({count,dense,iterations,pairs:pairs.length/2,maxDegree:graph.maxDegree,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,initial:solverMetrics(bodies,pairs),globalReference:solverMetrics(globalReference,pairs),reference:solverMetrics(expected,pairs),sceneAudit:auditSolverScene(expected),relaxation:'pair-local',...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)&&report.rows.some(r=>!r.skipped)?'verified':'parity-failed';return report;
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
+}
+
+// Audit contacts that may emerge after a fixed-graph solve. Do not confuse
+// the graph's residual with the total penetration of the resulting scene.
+export function auditSolverScene(bodies){
+ if(!(bodies instanceof Float32Array)||bodies.length%8||bodies.length<8||bodies.length>2048*8)throw Error('invalid scene');
+ const n=bodies.length/8,s=new Float32Array(n*4);
+ for(let i=0;i<n;i++)s.set(bodies.subarray(i*8,i*8+4),i*4);
+ const c=compactBroadphase(broadphaseReference(s),n);
+ if(c.overflow)return {overflow:true,candidates:c.total};
+ const metrics=solverMetrics(bodies,c.pairs);
+ return {overflow:false,candidates:c.total,...metrics};
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -91,4 +91,29 @@ test('Jacobi preserves static bodies and reduces dense fixture penetration',asyn
  assert.ok(z.penetration<a.penetration&&z.energy<=a.energy+1e-4);
  assert.ok(z.momentum.every((v,i)=>Math.abs(v-a.momentum[i])<1e-4));
  assert.equal((await probeSolverGPU({gpu:null})).backend,'cpu');
+});
+
+test('pair-local relaxation isolates unrelated high-degree components',()=>{
+ const b=new Float32Array([0,0,0,.5,2,0,0,1,.75,0,0,.5,-1,0,0,.5,10,0,0,.5,0,0,0,1,12,0,0,.5,0,0,0,1,14,0,0,.5,0,0,0,1]);
+ const pairs=new Uint32Array([0,1,2,3,2,4,3,4]),graph=buildContactGraph(5,pairs);
+ const a=jacobiReference(b,graph,1,'global'),z=jacobiReference(b,graph,1);
+ assert.ok(solverMetrics(z,pairs).penetration<1e-6);
+ assert.ok(solverMetrics(a,pairs).penetration>.1);
+});
+test('pair-local improves dense fixture convergence and preserves momentum and energy bounds',()=>{
+ for(const n of [48,512,2048]){
+  const f=makeSolverFixture(n,true),initial=solverMetrics(f.bodies,f.pairs);
+  const a=jacobiReference(f.bodies,f.graph,4,'global'),b=jacobiReference(f.bodies,f.graph,4);
+  const old=solverMetrics(a,f.pairs),next=solverMetrics(b,f.pairs);
+  assert.ok(next.penetration<old.penetration);
+  assert.ok(next.energy<=initial.energy+1e-4);
+  assert.ok(next.momentum.every((v,i)=>Math.abs(v-initial.momentum[i])<1e-4));
+  const fullOld=auditSolverScene(a),fullNext=auditSolverScene(b);
+  assert.equal(fullNext.overflow,false);assert.ok(fullNext.penetration<fullOld.penetration);
+ }
+});
+test('scene audit catches contacts omitted by a fixed graph',()=>{
+ const b=new Float32Array([0,0,0,.5,0,0,0,1,.75,0,0,.5,0,0,0,1]);
+ assert.equal(solverMetrics(b,new Uint32Array()).penetration,0);
+ assert.equal(auditSolverScene(b).penetration,.25);
 });
