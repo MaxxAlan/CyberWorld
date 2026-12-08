@@ -1188,3 +1188,25 @@ Native Node CI, real PostgreSQL integration and concurrency, full-scale
 load and browser gameplay remain unverified. No autonomous faction
 formation, negotiated treaties, coalition warfare, physical transport,
 or non-neighbor trade network is implemented.
+
+### Configurable regional trade network (V1.29)
+
+Set WORLD_TRADE_ROUTES to a JSON array of route objects, for example
+`[{"first":1,"second":8,"capacity":6,"fee":2}]`, with WORLD_NPC_DIPLOMACY=1.
+Both endpoint shards must be in WORLD_ACTIVE_SHARDS. The registry accepts
+up to 128 unique canonical pairs, with capacity 1–16 food units per
+pair per observed day and fee 0–5 coins per unit. Explicit configuration
+replaces default consecutive-shard routes; an empty array disables
+regional trading. Omitting the configuration retains V1.28 behavior.
+The buying treasury pays the supplier's two-coin price plus the route
+fee credited to the selling treasury. Actual food and coins are
+conserved, respecting reserves, affordability, trust and treasury caps.
+Pair locks, existing daily watermarks and atomic checked writes prevent
+duplicate settlement even when route configuration changes. The daily
+report records route parameters and fees. No new SQL migration is needed.
+
+Six network tests and thirteen diplomacy/scheduler regression tests
+passed in the JavaScript assertion harness with mock SQL. Native Node
+CI, real PostgreSQL concurrency and public gameplay remain unverified.
+Routes are abstract configured links, not physical roads, caravans,
+travel times, actual transport labor, or multi-hop cargo routing.
