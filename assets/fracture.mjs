@@ -154,6 +154,36 @@ export function spatialPairs(bodies){
  }
  return pairs.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
 }
+// Sweep-and-prune for small fragment pools. Numeric pair keys preserve the
+// original solver order, avoiding string hash keys and nested pair arrays.
+function sweepPairKeys(bodies,horizon=0){
+ const count=bodies.length,order=new Array(count),lo=new Array(count),hi=new Array(count);
+ for(let i=0;i<count;i++){
+  const b=bodies[i],p=b.p[0],end=p+b.v[0]*horizon;
+  order[i]=i;lo[i]=Math.min(p,end)-b.radius;hi[i]=Math.max(p,end)+b.radius;
+ }
+ order.sort((a,b)=>lo[a]-lo[b]||a-b);
+ const keys=[];
+ for(let a=0;a<count;a++){
+  const i=order[a];
+  for(let b=a+1;b<count;b++){
+   const j=order[b];if(lo[j]>hi[i])break;
+   keys.push(Math.min(i,j)*count+Math.max(i,j));
+  }
+ }
+ return keys.sort((a,b)=>a-b);
+}
+export function sweepPairs(bodies,horizon=0){
+ const n=bodies.length;
+ return sweepPairKeys(bodies,horizon).map(k=>[Math.floor(k/n),k%n]);
+}
+function axesOverlap(a,b,r){
+ return Math.abs(a.p[0]-b.p[0])<r&&Math.abs(a.p[1]-b.p[1])<r&&Math.abs(a.p[2]-b.p[2])<r;
+}
+function sweptAxesOverlap(a,b,r,dt){
+ for(let k=0;k<3;k++)if(Math.abs(a.p[k]-b.p[k])>r+Math.abs(a.v[k]-b.v[k])*dt)return false;
+ return true;
+}
 // Resting bodies remain in the broadphase so moving fragments can wake them.
  // Sleep state lives on the persistent body even when the render radius changes.
 export function fragmentSleepState(){return {sleeping:false,quiet:0};}
@@ -169,8 +199,9 @@ export function updateFragmentSleep(a,h,grounded){
 // Penetrating bodies are left to the discrete contact solver.
 export function sweptSphereTOI(a,b,dt){
  if(!Number.isFinite(dt)||dt<=0)return null;
- const p=diff(b.p,a.p),v=diff(b.v,a.v),r=a.radius+b.radius;
- const c=inner(p,p)-r*r,pv=inner(p,v),vv=inner(v,v);
+ const px=b.p[0]-a.p[0],py=b.p[1]-a.p[1],pz=b.p[2]-a.p[2];
+ const vx=b.v[0]-a.v[0],vy=b.v[1]-a.v[1],vz=b.v[2]-a.v[2],r=a.radius+b.radius;
+ const c=px*px+py*py+pz*pz-r*r,pv=px*vx+py*vy+pz*vz,vv=vx*vx+vy*vy+vz*vz;
  if(vv<1e-12||pv>=0||c< -1e-9)return null;
  if(c<=0)return 0;
  const discriminant=pv*pv-vv*c;
@@ -181,19 +212,22 @@ export function sweptSphereTOI(a,b,dt){
 }
 // Chronological sphere contacts with a bounded event budget.
 // Terrain is not swept; a discrete solver handles remaining overlaps.
-export function advanceSweptFragments(bodies,dt,angular=false,resting=()=>false,wake=()=>false,maxEvents=8){
- let remaining=dt,events=0,checks=0,woken=0;
+export function advanceSweptFragments(bodies,dt,angular=false,resting=()=>false,wake=()=>false,maxEvents=8,optimized=false){
+ let remaining=dt,events=0,checks=0,woken=0,broadphaseChecks=0;
  const move=h=>{for(const a of bodies)if(!resting(a))for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;};
  while(remaining>1e-10&&events<maxEvents){
   let earliest=Infinity,pair=null;
-  for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++){
-   const a=bodies[i],b=bodies[j];if(resting(a)&&resting(b))continue;
+  function check(i,j){
+   broadphaseChecks++;
+   const a=bodies[i],b=bodies[j];if(resting(a)&&resting(b))return;
    const r=a.radius+b.radius;
-   if(a.p.some((v,k)=>Math.abs(v-b.p[k])>r+Math.abs(a.v[k]-b.v[k])*remaining))continue;
+   if(!sweptAxesOverlap(a,b,r,remaining))return;
    checks++;
    const hit=sweptSphereTOI(a,b,remaining);
    if(hit!==null&&hit<earliest){earliest=hit;pair=[a,b];}
   }
+  if(optimized){const n=bodies.length;for(const k of sweepPairKeys(bodies,remaining))check(Math.floor(k/n),k%n);}
+  else for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++)check(i,j);
   if(!pair)break;
   move(earliest);remaining-=earliest;
   if(!fragmentContact(pair[0],pair[1],angular,true))break;
@@ -202,7 +236,7 @@ export function advanceSweptFragments(bodies,dt,angular=false,resting=()=>false,
  }
  const capped=events===maxEvents&&remaining>1e-10;
  if(remaining>0)move(remaining);
- return {events,checks,capped,woken};
+ return {events,checks,capped,woken,broadphaseChecks};
 }
 export function advanceFragments(bodies,dt,terrain,options={}){
  const sleep=options.sleep===true,angular=options.angular===true,ccd=options.ccd===true;
@@ -211,12 +245,13 @@ export function advanceFragments(bodies,dt,terrain,options={}){
  const resting=a=>sleep&&a.sleepState.sleeping;
  const wake=a=>{if(!sleep)return false;const was=a.sleepState.sleeping;a.sleepState.sleeping=false;a.sleepState.quiet=0;return was;};
  const optimized=options.optimized===true,observer=options.observer;
+ const sweep=optimized&&options.broadphase!=='hash'&&bodies.length<=96;
  const lod=optimized&&Array.isArray(observer)&&observer.length===3&&observer.every(Number.isFinite);
  const range=18;
  const step=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
- if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0,sleeping:bodies.filter(resting).length,integrated:0,sleepSkipped:0,woken:0,ccdEvents:0,ccdChecks:0,ccdCapped:0,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
+ if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0,sleeping:bodies.filter(resting).length,integrated:0,sleepSkipped:0,woken:0,ccdEvents:0,ccdChecks:0,ccdCapped:0,ccdBroadphaseChecks:0,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
  const substeps=Math.ceil(step/(1/120)),h=step/substeps;
- let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0,integrated=0,sleepSkipped=0,woken=0,ccdEvents=0,ccdChecks=0,ccdCapped=0;
+ let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0,integrated=0,sleepSkipped=0,woken=0,ccdEvents=0,ccdChecks=0,ccdCapped=0,ccdBroadphaseChecks=0;
  for(let n=0;n<substeps;n++){
   for(const a of bodies){
    if(resting(a)){
@@ -227,7 +262,7 @@ export function advanceFragments(bodies,dt,terrain,options={}){
    }
    integrated++;a.v[1]-=9.81*h;if(!ccd)for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;
   }
-  if(ccd){const s=advanceSweptFragments(bodies,h,angular,resting,wake);ccdEvents+=s.events;ccdChecks+=s.checks;ccdCapped+=Number(s.capped);woken+=s.woken;}
+  if(ccd){const s=advanceSweptFragments(bodies,h,angular,resting,wake,8,sweep);ccdBroadphaseChecks+=s.broadphaseChecks;ccdEvents+=s.events;ccdChecks+=s.checks;ccdCapped+=Number(s.capped);woken+=s.woken;}
   const grounded=new Set();
   for(let pass=0;pass<3;pass++){
    baseline+=bodies.length*(bodies.length-1)/2;
@@ -238,10 +273,11 @@ export function advanceFragments(bodies,dt,terrain,options={}){
     const a=bodies[i],b=bodies[j],r=a.radius+b.radius;
     if(resting(a)&&resting(b)){sleepSkipped++;return;}
     // Cheap axis rejection before calculating square roots.
-    if(a.p.some((x,k)=>Math.abs(x-b.p[k])>=r))return;
+    if(!axesOverlap(a,b,r))return;
     pairs++;if(fragmentContact(a,b,angular)){contacts++;if(sleep){if(wake(a))woken++;if(wake(b))woken++;}}
    }
-   if(optimized){for(const [i,j] of spatialPairs(bodies))check(i,j);}
+   if(sweep){const n=bodies.length;for(const k of sweepPairKeys(bodies))check(Math.floor(k/n),k%n);}
+   else if(optimized){for(const [i,j] of spatialPairs(bodies))check(i,j);}
    else{for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++)check(i,j);}
    grounded.clear();
    for(const a of bodies)if(!resting(a)&&fragmentGround(a,terrain,angular)){ground++;grounded.add(a);}
@@ -253,7 +289,7 @@ export function advanceFragments(bodies,dt,terrain,options={}){
   }
   if(sleep)for(const a of bodies)updateFragmentSleep(a,h,grounded.has(a));
  }
- return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken,ccdEvents,ccdChecks,ccdCapped,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
+ return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken,ccdEvents,ccdChecks,ccdCapped,ccdBroadphaseChecks,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
 }
 // Convex Voronoi fracture: each cell is the intersection of the source
 // solid and all nearest-site halfspaces. Reject unaudited cells.

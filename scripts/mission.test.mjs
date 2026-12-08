@@ -815,3 +815,22 @@ test('all fragment physics options run together without non-finite state',async(
  assert.ok(bodies.every(b=>b.p[1]>=b.radius-1e-8));
  assert.ok(bodies.every(b=>Math.abs(Math.hypot(...b.angular.q)-1)<1e-8));
 });
+
+test('sweep-and-prune includes all overlaps and swept hits with mixed radii',async()=>{
+ const {sweepPairs,sweptSphereTOI}=await import('../assets/fracture.mjs');
+ const b=Array.from({length:48},(_,i)=>fragment([Math.sin(i*2.1)*3,Math.cos(i*1.3)*2,Math.sin(i*.7)*3],[Math.cos(i)*80,Math.sin(i)*2,0],.08+(i%7)*.07));
+ const dt=1/120,pairs=sweepPairs(b,dt),keys=new Set(pairs.map(p=>p.join(':')));
+ assert.equal(keys.size,pairs.length);
+ for(let i=0;i<b.length;i++)for(let j=i+1;j<b.length;j++){
+  const a=b[i],c=b[j];
+  if(Math.hypot(...a.p.map((v,k)=>v-c.p[k]))<a.radius+c.radius||sweptSphereTOI(a,c,dt)!==null)assert.ok(keys.has(i+':'+j));
+ }
+});
+test('swept broadphase produces identical chronological contacts to all pairs',async()=>{
+ const {advanceSweptFragments}=await import('../assets/fracture.mjs');
+ const make=()=>Array.from({length:48},(_,i)=>fragment([Math.floor(i/2)*8+(i%2)*2,2,0],[(i%2?-1:1)*160,0,0],.2,1,1));
+ const a=make(),b=make(),full=advanceSweptFragments(a,.01,false,()=>false,()=>false,32),fast=advanceSweptFragments(b,.01,false,()=>false,()=>false,32,true);
+ assert.equal(fast.events,full.events);assert.ok(full.events>0);
+ assert.deepEqual(a,b);
+ assert.ok(fast.broadphaseChecks<full.broadphaseChecks*.25);
+});
