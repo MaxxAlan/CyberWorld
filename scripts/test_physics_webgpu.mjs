@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -163,4 +163,37 @@ test('resident pipeline runs dense multi-step fixtures without invalid orientati
   assert.ok(out.some((v,i)=>v!==f.bodies[i]));
  }
  assert.equal((await probeResidentGPU({gpu:null})).backend,'cpu');
+});
+
+test('dynamic graph symmetric bit rows and degrees span word boundaries',()=>{
+ const b=makeResidentFixture(33,false).bodies;
+ for(let i=0;i<33;i++){b[i*16]=i*10;b[i*16+1]=0;b[i*16+2]=0;b[i*16+3]=.5;}
+ b[32*16]=.5;
+ const g=dynamicGraphReference(b);
+ assert.equal(g.pairs,1);assert.equal(g.masks[1],1);assert.equal(g.masks[64],1);
+ assert.equal(g.degrees[0],1);assert.equal(g.degrees[32],1);
+ assert.deepEqual(Array.from(g.neighbors),[32,0]);
+ assert.ok(!DYNAMIC_SOLVER_WGSL.includes('offsets[')&&DYNAMIC_SOLVER_WGSL.includes('firstTrailingBit'));
+});
+test('dynamic pipeline detects a collision absent in the initial graph',()=>{
+ const b=new Float32Array([0,3,0,.5,12,0,0,1,0,0,0,.5,0,0,0,1,1.15,3,0,.5,-12,0,0,1,0,0,0,.5,0,0,0,1]);
+ const start=dynamicGraphReference(b);assert.equal(start.pairs,0);
+ const fixed=residentPipelineReference(b,start,1,1),d=dynamicPipelineReference(b,1,1);
+ assert.equal(d.maxPairs,1);assert.equal(d.graphBuilds,1);
+ assert.ok(Math.abs(d.bodies[4])<1e-6&&Math.abs(d.bodies[20])<1e-6);
+ assert.equal(fixed[4],12);assert.equal(fixed[20],-12);
+});
+test('dynamic contact graph does not truncate dense candidate lists',()=>{
+ const b=makeResidentFixture(400,true).bodies;
+ for(let i=0;i<400;i++){b[i*16]=0;b[i*16+1]=0;b[i*16+2]=0;}
+ const g=dynamicGraphReference(b);
+ assert.equal(g.pairs,79800);assert.equal(g.degrees[399],399);
+ assert.equal(g.neighbors.length,159600);
+});
+test('dynamic resident steps keep finite normalized orientation',async()=>{
+ for(const n of [48,512]){
+  const f=makeResidentFixture(n),d=dynamicPipelineReference(f.bodies,2,2),metrics=residentMetrics(d.bodies);
+  assert.equal(d.graphBuilds,4);assert.ok(d.maxPairs>0&&metrics.finite&&metrics.maxQuaternionError<1e-6);
+ }
+ assert.equal((await probeResidentGPU({gpu:null,dynamic:true})).backend,'cpu');
 });

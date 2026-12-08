@@ -698,8 +698,8 @@ export function residentMetrics(input){
  }
  return {maxQuaternionError,maxSpin,finite:input.every(Number.isFinite)};
 }
-export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3,steps=4,iterations=4}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'resident fixed-graph gravity, angular solver, orientation; no dynamic broadphase, terrain or CCD',rows:[]};
+export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=3,steps=4,iterations=4,dynamic=false}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:dynamic?'resident dynamic AABB graph, gravity, angular solver, orientation; no terrain or CCD':'resident fixed-graph gravity, angular solver, orientation; no dynamic broadphase, terrain or CCD',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -714,24 +714,26 @@ export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
    if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('WGSL compilation failed: '+entryPoint);}
    return device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
   };
-  const solve=await compile(PIPELINE_SOLVER_WGSL,'main'),translate=await compile(PIPELINE_INTEGRATE_WGSL,'translate'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient');
+  const graphPipeline=dynamic?await compile(DYNAMIC_GRAPH_WGSL,'main'):null;
+  const solve=await compile(dynamic?DYNAMIC_SOLVER_WGSL:PIPELINE_SOLVER_WGSL,'main'),translate=await compile(PIPELINE_INTEGRATE_WGSL,'translate'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient');
   for(const count of counts){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const {bodies,graph,pairs}=makeResidentFixture(count),expected=residentPipelineReference(bodies,graph,steps,iterations);
+   const {bodies,graph,pairs}=makeResidentFixture(count),reference=()=>dynamic?dynamicPipelineReference(bodies,steps,iterations).bodies:residentPipelineReference(bodies,graph,steps,iterations),expected=reference();
    const size=bodies.byteLength,groups=Math.ceil(count/64),buffers=[];
-   if(Math.max(size,graph.offsets.byteLength,graph.neighbors.byteLength)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const graphBytes=dynamic?count*Math.ceil(count/32)*4:graph.offsets.byteLength,neighborBytes=dynamic?count*4:Math.max(4,graph.neighbors.byteLength);
+   if(Math.max(size,graphBytes,neighborBytes)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
    try{
-    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),offsets=alloc(graph.offsets.byteLength,U.STORAGE|U.COPY_DST),neighbors=alloc(Math.max(4,graph.neighbors.byteLength),U.STORAGE|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
-    device.queue.writeBuffer(offsets,0,graph.offsets);if(graph.neighbors.length)device.queue.writeBuffer(neighbors,0,graph.neighbors);
+    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),offsets=alloc(graphBytes,U.STORAGE|U.COPY_DST),neighbors=alloc(neighborBytes,U.STORAGE|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
+    if(!dynamic){device.queue.writeBuffer(offsets,0,graph.offsets);if(graph.neighbors.length)device.queue.writeBuffer(neighbors,0,graph.neighbors);}
     const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
-    const sb=[bind(solve,[a,offsets,neighbors,b]),bind(solve,[b,offsets,neighbors,a])],tb=[bind(translate,[a]),bind(translate,[b])],qb=[bind(orient,[a]),bind(orient,[b])];
+    const sb=[bind(solve,[a,offsets,neighbors,b]),bind(solve,[b,offsets,neighbors,a])],tb=[bind(translate,[a]),bind(translate,[b])],qb=[bind(orient,[a]),bind(orient,[b])],gb=dynamic?[bind(graphPipeline,[a,offsets,neighbors]),bind(graphPipeline,[b,offsets,neighbors])]:null;
     const dispatch=async()=>{
      device.queue.writeBuffer(a,0,bodies);const encoder=device.createCommandEncoder();let slot=0;
      const pass=(pipeline,bind)=>{const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(groups);p.end();};
      for(let step=0;step<steps;step++){
       pass(translate,tb[slot]);
-      for(let i=0;i<iterations;i++){pass(solve,sb[slot]);slot=1-slot;}
+      for(let i=0;i<iterations;i++){if(dynamic)pass(graphPipeline,gb[slot]);pass(solve,sb[slot]);slot=1-slot;}
       pass(orient,qb[slot]);
      }
      encoder.copyBufferToBuffer(slot?b:a,0,readback,0,size);device.queue.submit([encoder.finish()]);
@@ -741,15 +743,94 @@ export async function probeResidentGPU({gpu=globalThis.navigator?.gpu,now=()=>pe
     const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
     for(let i=0;i<n;i++){
      if(signal?.aborted)return {...report,status:'cancelled'};
-     let start=now();residentPipelineReference(bodies,graph,steps,iterations);cpu+=now()-start;
+     let start=now();reference();cpu+=now()-start;
      start=now();const actual=await dispatch();gpuTime+=now()-start;
      const cmp=compareGPUResult(actual,expected,8e-4);if(!cmp.pass)parity=cmp;
      metrics=residentMetrics(actual);if(!metrics.finite||metrics.maxQuaternionError>1e-5)parity={...parity,pass:false};
     }
-    report.rows.push({count,steps,iterations,pairs:pairs.length/2,dispatches:steps*(iterations+2),stateUploadBytes:size,stateReadbackBytes:size,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,steps,iterations,pairs:pairs.length/2,dynamic,graphBytes:graphBytes+neighborBytes,dispatches:steps*(iterations*(dynamic?2:1)+2),stateUploadBytes:size,stateReadbackBytes:size,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
+}
+
+// Dynamic symmetric adjacency. One invocation owns a complete row and its
+// degree; subsequent passes only read the finished snapshot. No atomics,
+// capped lists, or CPU readback. Quadratic storage/work is bounded to 2048.
+export const DYNAMIC_GRAPH_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32>, q: vec4<f32> }
+@group(0) @binding(0) var<storage,read> bodies: array<Body>;
+@group(0) @binding(1) var<storage,read_write> masks: array<u32>;
+@group(0) @binding(2) var<storage,read_write> degrees: array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>){
+ let i=id.x;
+ let n=arrayLength(&bodies);
+ if(i>=n){return;}
+ let words=(n+31u)/32u;
+ let a=bodies[i].p;
+ var degree=0u;
+ for(var w=0u;w<words;w++){
+  var mask=0u;
+  for(var bit=0u;bit<32u;bit++){
+   let j=w*32u+bit;
+   if(j!=i && j<n){
+    let b=bodies[j].p;
+    if(all(abs(a.xyz-b.xyz)<=vec3<f32>(a.w+b.w))){mask|=1u<<bit;}
+   }
+  }
+  masks[i*words+w]=mask;
+  degree+=countOneBits(mask);
+ }
+ degrees[i]=degree;
+}
+`;
+export const DYNAMIC_SOLVER_WGSL=PIPELINE_SOLVER_WGSL
+ .replace('offsets: array<u32>','masks: array<u32>')
+ .replace('neighbors: array<u32>','degrees: array<u32>')
+ .replace('for(var k=offsets[i];k<offsets[i+1u];k++){\n   let j=neighbors[k];',
+ `let words=(arrayLength(&bodies)+31u)/32u;
+  for(var word=0u;word<words;word++){
+   var bits=masks[i*words+word];
+   while(bits!=0u){
+   let bit=firstTrailingBit(bits);
+   let j=word*32u+bit;
+   bits=bits&(bits-1u);`)
+ .replace('max(offsets[i+1u]-offsets[i],offsets[j+1u]-offsets[j])','max(degrees[i],degrees[j])')
+ .replace('dw+=cross(ra,impulse)*ia;\n  }','dw+=cross(ra,impulse)*ia;\n   }\n  }');
+export function dynamicGraphReference(bodies){
+ if(!(bodies instanceof Float32Array)||bodies.length%16||bodies.length<16||bodies.length>2048*16||!bodies.every(Number.isFinite))throw Error('invalid dynamic scene');
+ const count=bodies.length/16,words=Math.ceil(count/32),masks=new Uint32Array(count*words),degrees=new Uint32Array(count),f=Math.fround;
+ // CSR is built directly for the CPU reference, with no compact-list cap.
+ const lists=Array.from({length:count},()=>[]);
+ for(let i=0;i<count;i++){
+  const a=i*16;if(bodies[a+3]<=0)throw Error('invalid radius');
+  for(let j=i+1;j<count;j++){
+   const b=j*16,r=f(bodies[a+3]+bodies[b+3]);
+   if(Math.abs(f(bodies[a]-bodies[b]))>r||Math.abs(f(bodies[a+1]-bodies[b+1]))>r||Math.abs(f(bodies[a+2]-bodies[b+2]))>r)continue;
+   masks[i*words+(j>>>5)]|=1<<(j&31);masks[j*words+(i>>>5)]|=1<<(i&31);
+   lists[i].push(j);lists[j].push(i);degrees[i]++;degrees[j]++;
+  }
+ }
+ const offsets=new Uint32Array(count+1);
+ for(let i=0;i<count;i++)offsets[i+1]=offsets[i]+degrees[i];
+ const neighbors=new Uint32Array(offsets[count]);for(let i=0;i<count;i++)neighbors.set(lists[i],offsets[i]);
+ return {masks,degrees,offsets,neighbors,pairs:neighbors.length/2};
+}
+export function dynamicPipelineReference(input,steps=4,iterations=4){
+ if(!(input instanceof Float32Array)||input.length%16||input.length<16||input.length>2048*16||!input.every(Number.isFinite)||!Number.isInteger(steps)||steps<1||steps>16||!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid dynamic pipeline input');
+ const out=input.slice(),angular=new Float32Array(out.length/16*12);let graphBuilds=0,maxPairs=0;
+ for(let step=0;step<steps;step++){
+  for(let i=0;i<out.length;i+=16)if(out[i+7]>0){out[i+5]-=9.81*GPU_DT;for(let k=0;k<3;k++)out[i+k]+=out[i+4+k]*GPU_DT;}
+  for(let iter=0;iter<iterations;iter++){
+   const graph=dynamicGraphReference(out);graphBuilds++;maxPairs=Math.max(maxPairs,graph.pairs);
+   for(let i=0;i<out.length;i+=16)angular.set(out.subarray(i,i+12),i/16*12);
+   const solved=angularJacobiReference(angular,graph,1);
+   for(let i=0;i<out.length;i+=16)out.set(solved.subarray(i/16*12,i/16*12+12),i);
+  }
+  for(let i=0;i<out.length;i+=16)if(out[i+7]>0)out.set(integrateQuaternion(Array.from(out.subarray(i+12,i+16)),Array.from(out.subarray(i+8,i+11))),i+12);
+ }
+ return {bodies:out,graphBuilds,maxPairs};
 }
