@@ -1,3 +1,4 @@
+import {settleSurvival} from './world-survival.mjs';
 import {stepDynamicEconomy} from './world-dynamic-economy.mjs';
 const validMinute=m=>Number.isSafeInteger(m)&&m>=0;
 const id=/^cw:npc:[0-9]{8}$/;
@@ -50,7 +51,8 @@ export function stepEconomy(input){
      after.goods!==before.goods+producedGoods)throw Error('ECONOMY_CONSERVATION');
   return {rows,trades,ledger:{before,after,producedFood,producedGoods,consumedFood}};
 }
-export function createNPCEconomy(pool,{dynamic=false}={}){
+export function createNPCEconomy(pool,{dynamic=false,survival=false}={}){
+  if(survival&&!dynamic)throw new TypeError('Survival requires dynamic economy');
   if(typeof pool?.connect!=='function')throw new TypeError('database pool required');
   return {async tickShard(shard,minute){
     if(!Number.isInteger(shard)||shard<1||shard>=120000||!validMinute(minute))throw new RangeError('invalid tick');
@@ -63,21 +65,22 @@ export function createNPCEconomy(pool,{dynamic=false}={}){
         WHERE world_economy_tick.last_hour<EXCLUDED.last_hour`,[shard,hour]);
       if(!tick.rowCount){await db.query('COMMIT');return {shard,hour,updated:0,trades:0};}
       const {rows}=await db.query(`SELECT e.entity_id AS npc_id,e.profile->>'occupation' AS occupation,s.action,
-        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger${dynamic?', COALESCE(a.material,2) AS material':''}
+        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger${dynamic?', COALESCE(a.material,2) AS material':''}${survival?', COALESCE(a.health,100) AS health, COALESCE(a.energy,100) AS energy, COALESCE(a.thirst,0) AS thirst, COALESCE(a.water,4) AS water':''}
         FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
         LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id
         WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1'
         AND s.world_minute=$2 AND (a.last_hour IS NULL OR a.last_hour<$3)
         ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute,hour]);
       const next=dynamic?stepDynamicEconomy(rows,hour):stepEconomy(rows);
+      if(survival){const settled=settleSurvival(next.rows);next.rows=settled.rows;next.ledger.survival=settled.ledger;}
       let updated=0;
       if(next.rows.length){
-        const values=next.rows.map(({npc_id,coin,food,goods,hunger,material})=>({npc_id,coin,food,goods,hunger,last_hour:hour,...(dynamic?{material}:{})}));
-        const result=await db.query(`INSERT INTO world_npc_economy(npc_id,coin,food,goods,hunger,last_hour${dynamic?',material':''})
-          SELECT npc_id,coin,food,goods,hunger,last_hour${dynamic?',material':''} FROM jsonb_to_recordset($1::jsonb)
-          AS r(npc_id text,coin integer,food integer,goods integer,hunger integer,last_hour bigint${dynamic?',material integer':''})
+        const values=next.rows.map(({npc_id,coin,food,goods,hunger,material,health,energy,thirst,water})=>({npc_id,coin,food,goods,hunger,last_hour:hour,...(dynamic?{material}:{}),...(survival?{health,energy,thirst,water}:{})}));
+        const result=await db.query(`INSERT INTO world_npc_economy(npc_id,coin,food,goods,hunger,last_hour${dynamic?',material':''}${survival?',health,energy,thirst,water':''})
+          SELECT npc_id,coin,food,goods,hunger,last_hour${dynamic?',material':''}${survival?',health,energy,thirst,water':''} FROM jsonb_to_recordset($1::jsonb)
+          AS r(npc_id text,coin integer,food integer,goods integer,hunger integer,last_hour bigint${dynamic?',material integer':''}${survival?',health integer,energy integer,thirst integer,water integer':''})
           ON CONFLICT(npc_id) DO UPDATE SET coin=EXCLUDED.coin,food=EXCLUDED.food,goods=EXCLUDED.goods,
-          hunger=EXCLUDED.hunger,last_hour=EXCLUDED.last_hour${dynamic?',material=EXCLUDED.material':''},revision=world_npc_economy.revision+1
+          hunger=EXCLUDED.hunger,last_hour=EXCLUDED.last_hour${dynamic?',material=EXCLUDED.material':''}${survival?',health=EXCLUDED.health,energy=EXCLUDED.energy,thirst=EXCLUDED.thirst,water=EXCLUDED.water':''},revision=world_npc_economy.revision+1
           WHERE world_npc_economy.last_hour<EXCLUDED.last_hour`,[JSON.stringify(values)]);
         updated=result.rowCount;
         if(updated!==values.length)throw Error('ECONOMY_WRITE_CONFLICT');
