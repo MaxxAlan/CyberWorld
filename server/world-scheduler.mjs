@@ -12,8 +12,8 @@ export function createPersistentClock(pool){
     return minute;
   };
 }
-export function createShardScheduler({readMinute,simulation,shards,maxShards=16}){
-  if(typeof readMinute!=='function'||typeof simulation?.tickShard!=='function'||
+export function createShardScheduler({readMinute,simulation,shards,maxShards=16,afterTick=null}){
+  if((afterTick!==null&&typeof afterTick!=='function')||typeof readMinute!=='function'||typeof simulation?.tickShard!=='function'||
     !Number.isInteger(maxShards)||maxShards<1||maxShards>64||
     !Array.isArray(shards)||!shards.length||shards.length>maxShards||
     !shards.every(validShard)||new Set(shards).size!==shards.length)throw new TypeError('invalid scheduler');
@@ -29,9 +29,10 @@ export function createShardScheduler({readMinute,simulation,shards,maxShards=16}
         if(minute<=lastMinute)return {status:'unchanged',minute:lastMinute};
         const results=[];
         for(const shard of active)results.push(await simulation.tickShard(shard,minute));
+        const regional=afterTick?await afterTick(active,minute):null;
         // Only mark a minute complete after every shard succeeds.
         lastMinute=minute;
-        return {status:'complete',minute,results};
+        return {status:'complete',minute,results,...(afterTick?{regional}:{})};
       }finally{busy=false;}
     }
   };
