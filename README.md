@@ -877,3 +877,26 @@ formation, trade proximity, durable per-trade ledger, player economy,
 or economy-driven NPC intentions. Market access is shard-wide and
 deterministic ordering may favor lower IDs. Shard zero and the browser
 game remain unchanged.
+
+### Dynamic supply, demand and material economy (V1.17)
+
+Apply `server/schema/world-dynamic-economy.sql` after the economy migration.
+Enable WORLD_DYNAMIC_ECONOMY=1 together with WORLD_NPC_ECONOMY=1.
+The optional market calculates bounded integer prices (1–12 coins) from
+unmet demand and available inventory after production and consumption.
+Herbalists produce generic materials; crafts consume one material per
+unit of goods. Existing balances remain intact; two material units are
+an explicit initial endowment. Severe hunger suppresses scheduled
+production and food purchases take priority over materials and goods.
+Hourly rotation reduces fixed ID ordering bias. Merchants can acquire
+and resell goods but cost basis, realized profit and price spreads are
+not yet modeled. The shared hourly watermark prevents duplicate settlement
+across both fixed and dynamic modes. Each dynamic settlement stores
+prices, transfers and resource-flow totals in an atomic market report.
+
+Seven V1.17 contracts and all seven V1.16 regression contracts passed
+using a JavaScript assertion harness with mock SQL against committed source.
+Node CI and real PostgreSQL remain unverified. No cross-shard market,
+authored production chain, wages, survival-driven movement, player
+transactions or browser integration is claimed. Market reports have no
+retention policy yet.
