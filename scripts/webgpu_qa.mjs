@@ -28,7 +28,8 @@ export const CASES=[
  ['coupled-destruction','probeDestructionGPU',{steps:24,coupled:true}],
  ['gameplay-fragments','probeGameplayFragmentsGPU',{}],
  ['gameplay-surface','probeGameplaySurfaceGPU',{}],
- ['fluid-shallow-water','probeFluidGPU',{}]
+ ['fluid-shallow-water','probeFluidGPU',{}],
+ ['gameplay-fluid','probeGameplayFluidGPU',{}]
 ];
 export function evaluateProbe(result){
  return result?.status==='verified'&&Array.isArray(result.rows)&&result.rows.length>0&&result.rows.every(r=>r.pass===true)&&result.rows.some(r=>!r.skipped);

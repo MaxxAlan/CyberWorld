@@ -1,3 +1,4 @@
+import {makeFluidGrid,createHybridFluid} from './physics-webgpu.mjs';
 // Deterministic verge placement. Keep vegetation outside the largest playable
 // corridor, the vocation courtyard and the White Gate crossing.
 export function vergeLayout(count=720){
@@ -11,8 +12,15 @@ export function vergeLayout(count=720){
  }
  return patches;
 }
+// Map an ellipse to the square simulation grid. The solver itself is a rectangular approximation.
+export function poolGridCell(pool,x,z,cols,rows){
+ const [cx,,cz,w,d]=pool,u=(x-cx)/w,v=(z-cz)/d;
+ if(u*u+v*v>1)return null;
+ const inv=(a,b)=>.5*(Math.sqrt(Math.max(0,2+a*a-b*b+2*Math.SQRT2*a))-Math.sqrt(Math.max(0,2+a*a-b*b-2*Math.SQRT2*a)));
+ return [Math.max(0,Math.min(cols-1,Math.round((inv(u,v)+1)*.5*(cols-1)))),Math.max(0,Math.min(rows-1,Math.round((inv(v,u)+1)*.5*(rows-1))))];
+}
 // Original, reusable meshes for the public prototype. No private Unreal assets.
-export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
+export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuWater=false}){
  const seed=(()=>{let s=92821;return()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);})();
  const root=new T.Group();root.position.set(0,.1,145);root.name='The White Gate | web art';scene.add(root);
  const make=(g,m,x,y,z)=>{const a=new T.Mesh(g,m);a.position.set(x,y,z);a.castShadow=true;a.receiveShadow=true;root.add(a);return a;};
@@ -340,7 +348,36 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
  }
  batch('Mist gardens | layered cobblestone banks',new T.IcosahedronGeometry(1,1),terraceMat,banks);
  batch('Mist gardens | stone-lined pools',new T.CircleGeometry(1,24),mossFloor,pools.map(([x,y,z,w,d])=>[x,y,z,w+.31,d+.38,1,-Math.PI/2]));
- batch('Mist gardens | hand-painted water',new T.CircleGeometry(1,24),still,pools.map(([x,y,z,w,d])=>[x,y+.018,z,w,d,1,-Math.PI/2]));
+ batch('Mist gardens | hand-painted water',new T.CircleGeometry(1,24),still,pools.filter((_,i)=>!gpuWater||i!==1).map(([x,y,z,w,d])=>[x,y+.018,z,w,d,1,-Math.PI/2]));
+ let fluid=null,waterMesh=null,waterGeometry=null,waterMaterial=null,waterRevision=-1,rippleDistance=0;
+ const pool=pools[1],cols=32,rows=32;
+ if(gpuWater){
+  const f=makeFluidGrid(cols,rows,0);f.dx=2*pool[3]/(cols-1);f.depth=.3;f.damping=.993;
+  fluid=createHybridFluid(f);
+  waterGeometry=new T.BufferGeometry();
+  const pos=[],uv=[],indices=[];
+  for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+   const u=i/(cols-1)*2-1,v=j/(rows-1)*2-1;
+   const x=u*Math.sqrt(1-v*v*.5),z=v*Math.sqrt(1-u*u*.5);
+   pos.push(x*pool[3],0,z*pool[4]);uv.push((x+1)*.5,(z+1)*.5);
+   if(i+1<cols&&j+1<rows){const k=j*cols+i;indices.push(k,k+cols,k+1,k+1,k+cols,k+cols+1);}
+  }
+  waterGeometry.setAttribute('position',new T.Float32BufferAttribute(pos,3).setUsage(T.DynamicDrawUsage));
+  waterGeometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));waterGeometry.setIndex(indices);waterGeometry.computeVertexNormals();
+  waterMaterial=new T.MeshStandardMaterial({map:ripples,color:0xa6c6b7,roughness:.42,metalness:.12,side:T.DoubleSide});
+  waterMesh=new T.Mesh(waterGeometry,waterMaterial);waterMesh.name='Mist gardens | interactive shallow water';waterMesh.position.set(pool[0],pool[1]+.026,pool[2]);waterMesh.frustumCulled=false;scene.add(waterMesh);
+ }
+ function stepWater(dt,x,z,distance){
+  if(!fluid)return;
+  const cell=poolGridCell(pool,x,z,cols,rows);
+  if(cell&&distance>0){rippleDistance+=distance;if(rippleDistance>=.35){fluid.disturb(...cell,Math.min(.018,.006+distance*.025));rippleDistance=0;}}
+  else if(!cell)rippleDistance=0;
+  fluid.advance(dt);
+  if(fluid.revision()===waterRevision)return;waterRevision=fluid.revision();
+  const state=fluid.state(),p=waterGeometry.attributes.position;
+  for(let i=0;i<p.count;i++)p.setY(i,state[i*4]);
+  p.needsUpdate=true;waterGeometry.computeVertexNormals();
+ }
  // Wind-shaped conifer silhouettes, with upturned strata and color separation.
  // Trunks, boughs and leaves are three instance sets for the whole route.
  const logs=[],forks=[],fans=[];
@@ -410,6 +447,6 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
  batch('Pilgrim road | wildflower heads',new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({color:0xffffff,roughness:.8}),blooms);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},stepWater,waterStats:()=>fluid?.stats()??null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

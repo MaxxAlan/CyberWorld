@@ -2968,3 +2968,92 @@ export async function probeFluidGPU({gpu=globalThis.navigator?.gpu,grids=[[32,32
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+// Zero-volume-change local ripple: lift at a contact cell, depress its
+// four neighbors. Boundary cells use only existing neighbors.
+export function fluidImpulse(f,state,x,y,strength=.012){
+ if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=f.cols||y>=f.rows||!Number.isFinite(strength)||strength<0||strength>.02||state.length!==f.cols*f.rows*4)return false;
+ const i=(y*f.cols+x)*4,neighbors=[];
+ if(x>0)neighbors.push(i-4);if(x+1<f.cols)neighbors.push(i+4);
+ if(y>0)neighbors.push(i-f.cols*4);if(y+1<f.rows)neighbors.push(i+f.cols*4);
+ if(Math.abs(state[i]+strength)>.1||neighbors.some(j=>Math.abs(state[j]-strength/neighbors.length)>.1))return false;
+ state[i]+=strength;for(const j of neighbors)state[j]-=strength/neighbors.length;
+ return true;
+}
+export async function createFluidGPUSession(f,{gpu=globalThis.navigator?.gpu}={}){
+ if(!gpuCapability(gpu).available)return null;
+ validateFluid(f,1);
+ let device=null,disposed=false,busy=false,lost=false;const buffers=[];
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return null;
+  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:FLUID_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('fluid WGSL compilation failed');}
+  const compile=entryPoint=>device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  const velocity=await compile('velocity'),height=await compile('heightUpdate'),size=f.state.byteLength,groups=Math.ceil(f.cols*f.rows/64);
+  if(size>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('fluid device limits exceeded');
+  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE),config=alloc(32,U.UNIFORM|U.COPY_DST),read=alloc(size,U.COPY_DST|U.MAP_READ);
+  const data=new ArrayBuffer(32),v=new DataView(data);
+  v.setUint32(0,f.cols,true);v.setUint32(4,f.rows,true);v.setFloat32(8,f.gravity*f.dt/f.dx,true);v.setFloat32(12,f.depth*f.dt/f.dx,true);v.setFloat32(16,f.damping,true);
+  device.queue.writeBuffer(config,0,data);
+  const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
+  const vb=bind(velocity,[a,b,config]),hb=bind(height,[b,a,config]);
+  async function step(state,steps){
+   if(disposed||busy||lost)throw Error('fluid session unavailable or busy');
+   validateFluid({...f,state},steps);if(steps>6)throw Error('fluid batch too large');
+   busy=true;
+   try{
+    device.queue.writeBuffer(a,0,state);const encoder=device.createCommandEncoder();
+    const pass=(p,b)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(groups);c.end();};
+    for(let i=0;i<steps;i++){pass(velocity,vb);pass(height,hb);}
+    encoder.copyBufferToBuffer(a,0,read,0,size);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let actual;try{actual=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    const before=fluidMetrics(f,state),after=fluidMetrics(f,actual);
+    if(disposed||lost||!after.finite||after.minDepth<=0||after.boundaryFlux!==0||after.maxWave>.2||Math.abs(after.mass-before.mass)>1e-5||after.energy>before.energy*1.15+1e-9)throw Error('fluid safety gate failed');
+    return actual;
+   }finally{busy=false;}
+  }
+  return {step,dispose};
+ }catch(e){dispose();throw e;}
+}
+export async function probeGameplayFluidGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let s;
+ try{
+  const f=makeFluidGrid(32,32,0);s=await createFluidGPUSession(f,{gpu});if(!s)return report;
+  const input=f.state.slice();fluidImpulse(f,input,1,2);const first=await s.step(input,3);
+  fluidImpulse(f,first,15,16,.008);const second=await s.step(first,6),expected=fluidReference({...f,state:first},6),parity=compareGPUResult(second,expected,1e-5),metrics=fluidMetrics(f,second);
+  const pass=parity.pass&&metrics.finite&&metrics.boundaryFlux===0&&Math.abs(metrics.mass)<1e-5&&metrics.maxWave>0;
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,parity,metrics}]};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{s?.dispose();}
+}
+// Single-flight simulation driver; queued ripples are applied only to a
+// new snapshot, never to the in-flight seed. CPU replays failed batches.
+export function createHybridFluid(f,{open=createFluidGPUSession,clock=()=>globalThis.performance?.now()??Date.now()}={}){
+ let state=f.state.slice(),session=null,backend='initializing',pending=null,disposed=false,reason=null,acc=0,steps=0,dropped=0,revision=0,impulses=[];
+ function fallback(e){reason=String(e?.message??e);backend='cpu';session?.dispose();session=null;if(pending){state=fluidReference({...f,state:pending.state},pending.steps);steps+=pending.steps;revision++;pending=null;}}
+ Promise.resolve().then(()=>open(f)).then(s=>{if(disposed||backend!=='initializing'){s?.dispose();return;}if(!s){fallback('WebGPU unavailable');return;}session=s;backend='gpu';},e=>{if(!disposed)fallback(e);});
+ function disturb(x,y,strength=.012){
+  if(disposed||impulses.length>=8||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=f.cols||y>=f.rows||!Number.isFinite(strength)||strength<0||strength>.02)return false;
+  impulses.push([x,y,strength]);return true;
+ }
+ function advance(dt){
+  if(disposed)return;
+  if(pending&&clock()-pending.start>250)fallback('fluid readback timeout');
+  const total=acc+Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));dropped+=Math.max(0,total-.05);acc=Math.min(.05,total);
+  if(pending)return;
+  const n=Math.min(6,Math.floor((acc+1e-10)/f.dt));if(!n)return;
+  acc=Math.max(0,acc-n*f.dt);
+  const seed=state.slice();for(const args of impulses)fluidImpulse(f,seed,...args);impulses=[];
+  if(backend!=='gpu'){state=fluidReference({...f,state:seed},n);steps+=n;revision++;return;}
+  const job={state:seed,steps:n,start:clock()},active=session;pending=job;
+  Promise.resolve().then(()=>active.step(seed,n)).then(result=>{
+   if(disposed||pending!==job)return;
+   state=result;steps+=n;revision++;pending=null;
+  },e=>{if(!disposed&&pending===job)fallback(e);});
+ }
+ return {advance,disturb,state:()=>state,revision:()=>revision,stats:()=>({backend,reason,pending:!!pending,steps,droppedSeconds:dropped,...fluidMetrics(f,state)}),dispose(){if(disposed)return;disposed=true;pending=null;impulses=[];session?.dispose();session=null;backend='disposed';}};
+}
