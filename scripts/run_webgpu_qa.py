@@ -6,8 +6,6 @@ import json
 from pathlib import Path
 import threading
 
-from playwright.sync_api import sync_playwright
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -22,6 +20,7 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        from playwright.sync_api import sync_playwright
         flags = ["--enable-unsafe-webgpu"]
         if not args.hardware:
             flags += ["--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader",
