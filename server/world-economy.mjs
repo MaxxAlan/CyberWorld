@@ -1,3 +1,4 @@
+import {stepDynamicEconomy} from './world-dynamic-economy.mjs';
 const validMinute=m=>Number.isSafeInteger(m)&&m>=0;
 const id=/^cw:npc:[0-9]{8}$/;
 const bounded=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
@@ -49,7 +50,7 @@ export function stepEconomy(input){
      after.goods!==before.goods+producedGoods)throw Error('ECONOMY_CONSERVATION');
   return {rows,trades,ledger:{before,after,producedFood,producedGoods,consumedFood}};
 }
-export function createNPCEconomy(pool){
+export function createNPCEconomy(pool,{dynamic=false}={}){
   if(typeof pool?.connect!=='function')throw new TypeError('database pool required');
   return {async tickShard(shard,minute){
     if(!Number.isInteger(shard)||shard<1||shard>=120000||!validMinute(minute))throw new RangeError('invalid tick');
@@ -62,27 +63,29 @@ export function createNPCEconomy(pool){
         WHERE world_economy_tick.last_hour<EXCLUDED.last_hour`,[shard,hour]);
       if(!tick.rowCount){await db.query('COMMIT');return {shard,hour,updated:0,trades:0};}
       const {rows}=await db.query(`SELECT e.entity_id AS npc_id,e.profile->>'occupation' AS occupation,s.action,
-        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger
+        COALESCE(a.coin,20) AS coin,COALESCE(a.food,4) AS food,COALESCE(a.goods,0) AS goods,COALESCE(a.hunger,0) AS hunger${dynamic?', COALESCE(a.material,2) AS material':''}
         FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
         LEFT JOIN world_npc_economy a ON a.npc_id=e.entity_id
         WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1'
         AND s.world_minute=$2 AND (a.last_hour IS NULL OR a.last_hour<$3)
         ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute,hour]);
-      const next=stepEconomy(rows);
+      const next=dynamic?stepDynamicEconomy(rows,hour):stepEconomy(rows);
       let updated=0;
       if(next.rows.length){
-        const values=next.rows.map(({npc_id,coin,food,goods,hunger})=>({npc_id,coin,food,goods,hunger,last_hour:hour}));
-        const result=await db.query(`INSERT INTO world_npc_economy(npc_id,coin,food,goods,hunger,last_hour)
-          SELECT npc_id,coin,food,goods,hunger,last_hour FROM jsonb_to_recordset($1::jsonb)
-          AS r(npc_id text,coin integer,food integer,goods integer,hunger integer,last_hour bigint)
+        const values=next.rows.map(({npc_id,coin,food,goods,hunger,material})=>({npc_id,coin,food,goods,hunger,last_hour:hour,...(dynamic?{material}:{})}));
+        const result=await db.query(`INSERT INTO world_npc_economy(npc_id,coin,food,goods,hunger,last_hour${dynamic?',material':''})
+          SELECT npc_id,coin,food,goods,hunger,last_hour${dynamic?',material':''} FROM jsonb_to_recordset($1::jsonb)
+          AS r(npc_id text,coin integer,food integer,goods integer,hunger integer,last_hour bigint${dynamic?',material integer':''})
           ON CONFLICT(npc_id) DO UPDATE SET coin=EXCLUDED.coin,food=EXCLUDED.food,goods=EXCLUDED.goods,
-          hunger=EXCLUDED.hunger,last_hour=EXCLUDED.last_hour,revision=world_npc_economy.revision+1
+          hunger=EXCLUDED.hunger,last_hour=EXCLUDED.last_hour${dynamic?',material=EXCLUDED.material':''},revision=world_npc_economy.revision+1
           WHERE world_npc_economy.last_hour<EXCLUDED.last_hour`,[JSON.stringify(values)]);
         updated=result.rowCount;
         if(updated!==values.length)throw Error('ECONOMY_WRITE_CONFLICT');
       }
+      if(dynamic)await db.query('INSERT INTO world_market_hour(shard,world_hour,report) VALUES($1,$2,$3::jsonb)',
+        [shard,hour,JSON.stringify({prices:next.prices,ledger:next.ledger,trades:next.trades})]);
       await db.query('COMMIT');
-      return {shard,hour,updated,trades:next.trades.length,ledger:next.ledger};
+      return {shard,hour,updated,trades:next.trades.length,ledger:next.ledger,...(dynamic?{prices:next.prices}:{})};
     }catch(e){try{await db.query('ROLLBACK')}catch{}throw e;}
     finally{db.release();}
   }};
