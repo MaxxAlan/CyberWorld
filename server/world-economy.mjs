@@ -1,3 +1,4 @@
+import {prepareResearch} from './world-research.mjs';
 import {planEducation,persistEducation} from './world-education.mjs';
 import {settleHealthcare} from './world-healthcare.mjs';
 import {readEnvironment} from './world-environment.mjs';
@@ -58,7 +59,8 @@ export function stepEconomy(input){
      after.goods!==before.goods+producedGoods)throw Error('ECONOMY_CONSERVATION');
   return {rows,trades,ledger:{before,after,producedFood,producedGoods,consumedFood}};
 }
-export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,multigen=false,infrastructure=false,environment=false,healthcare=false,education=false}={}){
+export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,multigen=false,infrastructure=false,environment=false,healthcare=false,education=false,research=false}={}){
+  if(research&&!education)throw new TypeError('Research requires education');
   if(education&&!healthcare)throw new TypeError('Education requires healthcare');
   if(healthcare&&!environment)throw new TypeError('Healthcare requires environment');
   if(environment&&!infrastructure)throw new TypeError('Environment requires active infrastructure');
@@ -90,12 +92,14 @@ export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false,m
       const prepared=infra?infra.rows:rows;
       const care=multigen?provisionChildren(prepared):null;
       const students=education?planEducation(care?care.rows:prepared,hour,infra.allocation.capacity.school):null;
-      const next=dynamic?stepDynamicEconomy(students?students.rows:care?care.rows:prepared,hour,{allocation:infra?.allocation,effects:climate?.effects,education:students?{bonus:students.bonus,teachers:new Set(students.report.teachers)}:null}):stepEconomy(prepared);
+      const innovation=research?await prepareResearch(db,shard,hour,students.rows,{capacity:infra.allocation.capacity.hall,teachers:new Set(students.report.teachers)}):null;
+      const next=dynamic?stepDynamicEconomy(innovation?innovation.rows:students?students.rows:care?care.rows:prepared,hour,{allocation:infra?.allocation,effects:climate?.effects,education:students?{bonus:students.bonus,teachers:new Set(students.report.teachers)}:null,research:innovation}):stepEconomy(prepared);
+      if(innovation)next.ledger.research=innovation.report;
       if(students)next.ledger.education=students.report;
       if(climate)next.ledger.environment=climate;
       if(infra)next.ledger.infrastructure=infra.report;
       if(care)next.ledger.care=care.transfers;
-      if(survival){const settled=settleSurvival(next.rows,{allocation:infra?.allocation,effects:climate?.effects});next.rows=settled.rows;next.ledger.survival=settled.ledger;}
+      if(survival){const settled=settleSurvival(next.rows,{allocation:infra?.allocation,effects:climate?.effects,research:innovation});next.rows=settled.rows;next.ledger.survival=settled.ledger;}
       if(healthcare){const medical=settleHealthcare(next.rows,hour,{clinicCapacity:infra.allocation.capacity.clinic,outbreak:climate.state.event==='outbreak'});next.rows=medical.rows;next.ledger.healthcare=medical.report;}
       const deaths=life?settleLife(next.rows,hour,{effects:climate?.effects}):null;
       if(deaths){next.rows=deaths.rows;next.ledger.deaths=deaths.deaths;}
