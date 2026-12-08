@@ -1,3 +1,4 @@
+import {resolveCombatParams} from './rules.mjs';
 import {createResidentClothGPU} from './physics-webgpu.mjs';
 // Anatomy QA: continuous limb sleeves sampled from the animated bone chain.
 // This is a geometric blockout, not a replacement skinned production mesh.
@@ -829,7 +830,7 @@ export async function loadAvatar(T,GLTFLoader){
   weapon.updateWorldMatrix(true,false);
   return {base:weapon.localToWorld(trailSocket.base.clone()).toArray(),tip:weapon.localToWorld(trailSocket.tip.clone()).toArray()};
  }
- const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
+ const reviewParams=resolveCombatParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
  const balanceReview=reviewParams.get('balanceReview')==='1';
  const combatReview=reviewParams.get('combatReview')==='1'?makeCombatReview(T,root,model):null;
  const fullBodyCombat=reviewParams.get('fullBodyCombat')==='1'?makeFullBodyCombat(T,root,model):null;

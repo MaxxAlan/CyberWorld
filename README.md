@@ -184,3 +184,14 @@ boss hits. The camera offset is applied after follow-camera smoothing and is
 never fed back into the player controller. Reduced motion disables the impulse
 and ribbon. Live destruction acceptance now tries both approach directions and
 logs per-swing evidence; it still fails if the authored target is not destroyed.
+
+### Integrated combat profile
+
+Use `?combatProfile=1` to opt into the combined combat review: inertial locomotion,
+combo inputs, torso and full-body animation, hand/foot IK, sword trail, impact
+camera, hit-stop, material destruction, elastic targets and skinned ragdoll.
+Explicit feature parameters override the preset; GPU flags remain independent.
+The default public play behavior is unchanged pending acceptance. The packaged
+browser suite adds a seventh case for combined module initialization, sword IK,
+guard, dodge and checkpoint recovery. This is not a claim of completed AAA
+assets or hardware performance.

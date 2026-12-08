@@ -968,3 +968,13 @@ test('impact camera is bounded, non-stacking and respects reduced motion',async(
  const disabled=createImpactCamera(false);assert.equal(disabled.trigger('boss'),false);
  assert.equal(disabled.stats().events,0);
 });
+
+
+test('combat integration profile enables shared presentation and simulation flags without changing defaults',()=>{
+ const plain=rules.resolveCombatParams('?qa=1');
+ for(const flag of rules.COMBAT_PROFILE_FLAGS)assert.equal(plain.has(flag),false);
+ const profile=rules.resolveCombatParams('?combatProfile=1&handIK=0&gpuFragments=0');
+ for(const flag of rules.COMBAT_PROFILE_FLAGS)assert.equal(profile.get(flag),flag==='handIK'?'0':'1');
+ assert.equal(profile.get('gpuFragments'),'0');assert.equal(profile.has('gpuCape'),false);
+ assert.equal(rules.resolveCombatParams('?combatProfile=0').has('comboReview'),false);
+});

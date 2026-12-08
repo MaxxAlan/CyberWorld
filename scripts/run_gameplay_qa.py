@@ -40,7 +40,8 @@ def main():
                 try:
                     for name, mobile, checkpoint in [("desktop-entry", False, None), ("mobile-water", True, 5),
                                                        ("desktop-training", False, 3), ("desktop-boss", False, 4),
-                                                       ("destruction-fixture", False, 3), ("desktop-destruction", False, 3)]:
+                                                       ("destruction-fixture", False, 3), ("desktop-destruction", False, 3),
+                                                       ("combat-integrated", False, 3)]:
                         case = {"name": name, "pass": False, "checks": {}, "errors": [], "warnings": [], "requests_failed": []}
                         report["cases"].append(case)
                         context = browser.new_context(viewport={"width": 420 if mobile else 960, "height": 820 if mobile else 640},
@@ -74,6 +75,8 @@ def main():
                                 case_url += "&hitStopReview=1&combatFX=1"
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
+                            elif name == "combat-integrated":
+                                case_url += "&combatProfile=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -300,6 +303,28 @@ def main():
                                     "id => window.__cwQA.destruction.health[id] === 2 && window.__cwQA.destruction.fracture.active === 0",
                                     arg=target_id, timeout=30000)
                                 check("live_checkpoint_restores_target", True)
+                            elif name == "combat-integrated":
+                                check("profile_enabled", start["combatProfile"])
+                                check("integrated_modules", all(start.get(k) is not None for k in
+                                      ["combo", "fullBodyCombat", "combatReview", "handIK", "footIK", "weaponTrail",
+                                       "weaponContact", "destruction", "softBody", "ragdoll"]))
+                                check("integrated_feedback", start["hitStop"]["enabled"] and start["impactCamera"]["enabled"])
+                                page.locator("#mapStage").focus()
+                                page.keyboard.press("j")
+                                page.wait_for_function("window.__cwQA.attackStarts > 0", timeout=30000)
+                                page.wait_for_function("window.__cwQA.attack === 0", timeout=30000)
+                                first = state()
+                                check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)
+                                check("integrated_sword_ik_recovered", not first["fullBodyCombat"]["active"])
+                                page.keyboard.press("k")
+                                page.wait_for_function("window.__cwQA.handIK.weight > .1", timeout=30000)
+                                check("integrated_guard_ik", True)
+                                page.keyboard.press("Space")
+                                page.wait_for_function("window.__cwQA.combo.index === 0 && window.__cwQA.combo.queued === 0", timeout=30000)
+                                check("integrated_dodge_clears_combo", True)
+                                page.keyboard.press("r")
+                                page.wait_for_function("window.__cwQA.attack === 0 && window.__cwQA.hitStop.remaining === 0", timeout=30000)
+                                check("integrated_checkpoint_reset", state()["step"] == 3)
                             case["final"] = state()
                             # CPU fallback is functional but not evidence of GPU gameplay.
                             case["gpu_backends"] = {key: case["final"][key].get("backend") for key in ("cloth", "water", "ragdoll")}
@@ -321,7 +346,7 @@ def main():
                             context.close()
                 finally:
                     browser.close()
-            report["status"] = "verified" if len(report["cases"]) == 6 and all(c["pass"] for c in report["cases"]) else "failed"
+            report["status"] = "verified" if len(report["cases"]) == 7 and all(c["pass"] for c in report["cases"]) else "failed"
             server.shutdown()
             server.server_close()
             server = None

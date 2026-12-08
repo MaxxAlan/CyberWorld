@@ -193,3 +193,12 @@ export function comboTick(r,c,dt){
  }
  return false;
 }
+
+// One opt-in review profile; explicit individual overrides always win.
+// Keep GPU selection independent so CPU integration remains reproducible.
+export const COMBAT_PROFILE_FLAGS=Object.freeze(['motionReview','comboReview','combatReview','fullBodyCombat','handIK','footIK','combatFX','hitStopReview','weaponContact','voronoiPhysics','softBodyReview','ragdollCollision','skinRagdoll']);
+export function resolveCombatParams(search=''){
+ const params=new URLSearchParams(search);
+ if(params.get('combatProfile')==='1')for(const flag of COMBAT_PROFILE_FLAGS)if(!params.has(flag))params.set(flag,'1');
+ return params;
+}
