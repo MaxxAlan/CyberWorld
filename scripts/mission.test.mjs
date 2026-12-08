@@ -337,3 +337,21 @@ test('run playback adapts to actual movement speed',async()=>{
  assert.ok(locomotionRate(3)<locomotionRate(6));
  assert.equal(locomotionRate(99),1.35);assert.equal(locomotionRate(NaN),.35);
 });
+
+test('impact events distinguish guard, damage, evasion and lethal reset',()=>{
+ const r=makeRun();r.step=4;r.x=0;r.z=82;r.blade=true;interact(r);tick(r,.8);
+ action(r,'guard');tick(r,1.4);assert.deepEqual(r.impact,{damage:12,guarded:true,lethal:false});
+ const first=r.impact;tick(r,1.7);tick(r,.9);action(r,'dodge');tick(r,1.4);assert.equal(r.impact,first);
+ tick(r,1.7);tick(r,.9);r.hp=10;tick(r,1.4);
+ assert.deepEqual(r.impact,{damage:34,guarded:false,lethal:true});assert.equal(r.hp,100);assert.equal(r.fight,null);
+ rules.recover(r);assert.equal(r.impact,null);
+});
+test('hit reaction is bounded, weaker when guarded and disabled for dodges',async()=>{
+ const {impactPose}=await import('../assets/avatar.mjs');
+ const hit={damage:34,guarded:false,lethal:false},guard={damage:12,guarded:true,lethal:false};
+ assert.equal(impactPose(hit,0).pitch,0);
+ assert.ok(Math.abs(impactPose(hit,.06).pitch)>Math.abs(impactPose(guard,.06).pitch));
+ assert.equal(impactPose(hit,.33).pitch,0);assert.equal(impactPose(hit,.06,{dodge:.2}).pitch,0);
+ assert.equal(impactPose({...hit,lethal:true},.06).pitch,0);
+ for(let i=0;i<100;i++)assert.ok(Math.abs(impactPose(hit,i*.005).pitch)<=.18);
+});

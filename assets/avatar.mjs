@@ -510,6 +510,33 @@ export function createWarriorReflection(T,renderer){
  try{return pmrem.fromScene(stage,.06,.1,20);}
  finally{pmrem.dispose();geometry.dispose();for(const mat of mats)mat.dispose();}
 }
+// Review-only additive hit reaction, preserving the authored locomotion clips.
+export function impactPose(impact,age,run={}){
+ const duration=impact?.guarded?.18:.32;
+ if(!impact||impact.lethal||run.dodge>0||!Number.isFinite(age)||age<=0||age>=duration)return {pitch:0,roll:0,head:0};
+ const u=age/duration;
+ // Fast onset followed by smooth recovery.
+ const w=u<.18?Math.sin(Math.PI*.5*u/.18):Math.cos(Math.PI*.5*(u-.18)/.82)**2;
+ const amount=(impact.guarded?.45:1)*(run.attack>0?.35:1);
+ return {pitch:-.18*w*amount,roll:.055*w*amount,head:.10*w*amount};
+}
+function makeCombatReview(T,root,model){
+ const chest=model.getObjectByName('Torso'),head=model.getObjectByName('Head');
+ if(!chest?.isBone||!head?.isBone)return null;
+ let seen=null,age=0,saved=null;const stats={};
+ function restore(){if(saved){chest.quaternion.copy(saved[0]);head.quaternion.copy(saved[1]);saved=null;root.updateMatrixWorld(true);}}
+ function update(run,dt){
+  if(run.impact!==seen){seen=run.impact;age=0;}
+  age+=Math.max(0,Math.min(.1,dt));
+  const pose=impactPose(seen,age,run);Object.assign(stats,pose,{active:Boolean(pose.pitch),age:seen?age:0});
+  if(!pose.pitch)return;
+  saved=[chest.quaternion.clone(),head.quaternion.clone()];
+  chest.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(pose.pitch,0,pose.roll))).normalize();
+  head.quaternion.multiply(new T.Quaternion().setFromEuler(new T.Euler(pose.head,0,0))).normalize();
+  root.updateMatrixWorld(true);
+ }
+ return {restore,update,stats};
+}
 // Speed-based playback of existing Run clip; no new clip or motion database.
 export function locomotionRate(speed){
  return Math.max(.35,Math.min(1.35,.35+Math.max(0,Number.isFinite(speed)?speed:0)/6));
@@ -585,6 +612,7 @@ export async function loadAvatar(T,GLTFLoader){
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
  const reviewParams=new URLSearchParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
  const balanceReview=reviewParams.get('balanceReview')==='1';
+ const combatReview=reviewParams.get('combatReview')==='1'?makeCombatReview(T,root,model):null;
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
  const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
@@ -630,11 +658,11 @@ export async function loadAvatar(T,GLTFLoader){
   mixer.update(dt);
  }
  function step(time,dt,moving,run,terrain,speed=null){
-  handIK?.restore();footIK?.restore();
+  handIK?.restore();combatReview?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;
-  footIK?.update(terrain,moving,run,dt);handIK?.update(run,dt);
+  footIK?.update(terrain,moving,run,dt);combatReview?.update(run,dt);handIK?.update(run,dt);
   weapon.visible=run.blade;
   faceTime+=dt;faceStep?.(faceTime,dt,run,moving);bodyReview?.update(run,dt);
   drive+=((moving?1:0)-drive)*(1-Math.exp(-dt*7));
@@ -649,5 +677,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview};
 }

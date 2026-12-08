@@ -134,8 +134,11 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(snap)velocity={x:0,z:0};
   const blocked=Boolean(run.choice||run.complete||run.hp<=0);
   velocity=motionReview?locomotionVelocity(velocity,input,dt,blocked):input;
+  const previousImpact=run.impact;
   move(run,velocity.x,velocity.z,dt);tick(run,dt);update();
-  const traveledX=run.x-oldX,traveledZ=run.z-oldZ,dist=Math.hypot(traveledX,traveledZ);
+  const impact=run.impact!==previousImpact?run.impact:null;
+  if(impact?.lethal){velocity={x:0,z:0};snap=true;walkDistance=0;}
+  const traveledX=impact?.lethal?0:run.x-oldX,traveledZ=impact?.lethal?0:run.z-oldZ,dist=Math.hypot(traveledX,traveledZ);
   if(motionReview&&dt>0){
    // Eliminate accumulated velocity on a blocked axis; do not coast through gates.
    if(Math.abs(traveledX)<.0001)velocity.x=0;
@@ -156,11 +159,11 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   const ground=terrainHeight(run.x,run.z);
   avatar.root.position.set(run.x,ground,run.z);avatar.root.rotation.y=orient;
   avatar.step(time/1000,dt,moving,run,terrainHeight,motionReview?speed:null);
-  walkDistance+=Math.hypot(run.x-oldX,run.z-oldZ);
+  walkDistance+=dist;
   if(walkDistance>.96){if(moving)sound.sfx('foot');walkDistance=0;}
   const boss=run.fight?.hp;
   if(phase==='warn'&&prior.phase!=='warn')sound.sfx('warn');
-  if(run.hp<prior.hp){sound.sfx('damage');effects.burst(run.x,.8,run.z,0xf27558);}
+  if(impact){sound.sfx('damage');effects.burst(impact.lethal?oldX:run.x,.8,impact.lethal?oldZ:run.z,impact.guarded?0xffd18a:0xf27558);}
   if(prior.boss!==null&&(boss<prior.boss||run.step===5&&prior.step===4)){
    sound.sfx('core');effects.burst(0,2.1,84.6,0x81ffe3);
   }
@@ -186,7 +189,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
