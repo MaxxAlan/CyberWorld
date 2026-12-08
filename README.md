@@ -1008,3 +1008,25 @@ generation IDs are not verified. This is a capacity and allocation
 foundation, not proof of 24 million live NPCs or sustainable population:
 the current one-child founder-only union model remains, descendants
 cannot yet reproduce, and no global aggregate reconciliation has run.
+
+### Multi-generation population and family care (V1.22)
+
+Apply `server/schema/world-multigeneration.sql` after the population migration,
+with writers stopped. Enable WORLD_NPC_MULTIGEN=1 alongside the existing
+family, life, survival and economy options. Shards must explicitly enable
+slot reuse for the advanced family phase. Adult descendants can now
+qualify for partnerships. A bounded three-generation ancestry lookup
+blocks unions with shared known ancestors. Existing trust, adulthood,
+health and exclusive union requirements remain. Each advanced union can
+have at most three children, at least 365 game days apart; the daily
+shard birth budget never exceeds the available living slots or two births.
+The hourly economic settlement allows living parents to supply one food
+and one water unit to children in need, without minting resources.
+
+Seven new generation tests and 42 regression tests passed using the
+JavaScript assertion harness and mock SQL. Real PostgreSQL migrations,
+concurrent workers, full native CI and browser integration remain
+unverified. The kinship check is limited to three recorded generations,
+not a complete genetic model. Population replacement is not guaranteed;
+there is no remarriage, adoption, cross-shard migration, or calibrated
+demographic balance yet. Shard zero remains unchanged.
