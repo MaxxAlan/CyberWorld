@@ -518,3 +518,27 @@ test('ragdoll optional collisions keep simulated pose finite on terrain and prop
  assert.ok(r.stats().maxLengthError<.07);
  assert.ok(r.points.every(p=>p.every(Number.isFinite)&&p[1]>=.0449));
 });
+
+test('segment closest points handle crossing, parallel and degenerate segments',async()=>{
+ const {closestSegments}=await import('../assets/ragdoll.mjs');
+ const x=closestSegments([-1,0,0],[1,0,0],[0,-1,0],[0,1,0]);
+ assert.equal(x.distance,0);assert.equal(x.s,.5);assert.equal(x.t,.5);
+ assert.ok(Math.abs(closestSegments([0,0,0],[1,0,0],[0,.2,0],[1,.2,0]).distance-.2)<1e-9);
+ assert.equal(closestSegments([0,0,0],[0,0,0],[1,0,0],[1,0,0]).distance,1);
+});
+test('capsule collision separates crossed limb centers without endpoint overlap',async()=>{
+ const {closestSegments,separateCapsules}=await import('../assets/ragdoll.mjs');
+ const a=[-1,0,0],b=[1,0,0],c=[0,-1,0],d=[0,1,0];
+ assert.equal(separateCapsules(a,b,c,d,.15),.15);
+ assert.ok(closestSegments(a,b,c,d).distance>=.14999);
+ assert.ok([a,b,c,d].every(p=>p.every(Number.isFinite)));
+});
+test('capsule-enabled ragdoll remains bounded during a fall',async()=>{
+ const {createRagdoll}=await import('../assets/ragdoll.mjs');
+ const r=createRagdoll(ragPose,[2,.5,-2.2],{selfCollision:true,capsuleCollision:true});
+ for(let i=0;i<180;i++)r.advance(1/60,()=>0);
+ assert.ok(r.stats().capsulePairs>0);
+ assert.ok(r.stats().maxCapsuleOverlap<.04);
+ assert.ok(r.stats().maxLengthError<.07);
+ assert.ok(r.points.every(p=>p.every(Number.isFinite)));
+});

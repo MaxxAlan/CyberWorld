@@ -36,6 +36,39 @@ export function resolveProxyBox(p,r,box){
  p[axis]=sign<0?lo[axis]:hi[axis];
  return {axis,depth,sign};
 }
+const sub=(a,b)=>a.map((x,i)=>x-b[i]);
+const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+const clamp01=x=>Math.max(0,Math.min(1,x));
+// Closest points on two finite segments, including parallel and degenerate cases.
+export function closestSegments(a,b,c,d){
+ const u=sub(b,a),v=sub(d,c),w=sub(a,c);
+ const A=dot(u,u),B=dot(u,v),C=dot(v,v),D=dot(u,w),E=dot(v,w);
+ let s=0,t=0;
+ if(A<1e-12&&C<1e-12){}
+ else if(A<1e-12)t=clamp01(E/C);
+ else if(C<1e-12)s=clamp01(-D/A);
+ else{
+  const den=A*C-B*B;s=den>1e-12?clamp01((B*E-C*D)/den):0;
+  t=(B*s+E)/C;
+  if(t<0){t=0;s=clamp01(-D/A);}else if(t>1){t=1;s=clamp01((B-D)/A);}
+ }
+ const p=a.map((x,i)=>x+s*u[i]),q=c.map((x,i)=>x+t*v[i]);
+ return {s,t,p,q,distance:dist(p,q)};
+}
+export function separateCapsules(a,b,c,d,minimum){
+ const hit=closestSegments(a,b,c,d),depth=minimum-hit.distance;
+ if(depth<=0)return 0;
+ let n=sub(hit.q,hit.p);
+ if(hit.distance<1e-8){
+  const u=sub(b,a),v=sub(d,c);
+  n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  if(Math.hypot(...n)<1e-8){const axis=Math.abs(u[0])<Math.abs(u[1])?[1,0,0]:[0,1,0];n=[u[1]*axis[2]-u[2]*axis[1],u[2]*axis[0]-u[0]*axis[2],u[0]*axis[1]-u[1]*axis[0]];}
+ }
+ const len=Math.hypot(...n);n=len>1e-8?n.map(x=>x/len):[0,0,1];
+ const weights=[1-hit.s,hit.s,1-hit.t,hit.t],den=weights.reduce((s,x)=>s+x*x,0);
+ [a,b,c,d].forEach((p,i)=>{const sign=i<2?-1:1;for(let k=0;k<3;k++)p[k]+=sign*n[k]*depth*weights[i]/den;});
+ return depth;
+}
 export function createRagdoll(positions,impulse=[0,0,0],options={}){
  if(!Array.isArray(positions)||positions.length!==16||!positions.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)))return null;
  const points=positions.map(p=>[...p]),h=1/120;
@@ -54,15 +87,26 @@ export function createRagdoll(positions,impulse=[0,0,0],options={}){
    pairs.push([i,j,Math.min(radius[i]+radius[j],dist(points[i],points[j]))]);
   }
  }
+ const capsulePairs=[];
+ if(options.capsuleCollision){
+  const segments=links.filter(([i,j])=>i>=4&&j>=4||i===0&&j===1||i===1&&j===2);
+  for(let i=0;i<segments.length;i++)for(let j=i+1;j<segments.length;j++){
+   const [a,b]=segments[i],[c,d]=segments[j];
+   if([a,b].some(x=>x===c||x===d))continue;
+   const r1=(a===0||a===1)?.085:.042,r2=(c===0||c===1)?.085:.042;
+   const rest=closestSegments(points[a],points[b],points[c],points[d]).distance;
+   const minimum=Math.min(r1+r2,rest);if(minimum>.005)capsulePairs.push([a,b,c,d,minimum]);
+  }
+ }
  const boxes=Array.isArray(options.boxes)?options.boxes:[],activeBoxes=boxes.filter(b=>b.min?.length===3&&b.max?.length===3&&b.min.every(Number.isFinite)&&b.max.every(Number.isFinite)&&b.min.every((x,i)=>x<=b.max[i]));
- let accumulator=0,steps=0,groundContacts=0,selfContacts=0,propContacts=0;
+ let accumulator=0,steps=0,groundContacts=0,selfContacts=0,propContacts=0,capsuleContacts=0;
  function substep(terrain){
   steps++;groundContacts=0;
   for(let i=0;i<points.length;i++){
    const p=points[i],old=prior[i];
    for(let k=0;k<3;k++){const x=p[k];p[k]+=(p[k]-old[k])*.985+(k===1?-9.81*h*h:0);old[k]=x;}
   }
-  const touching=new Set(),selfTouching=new Set(),propTouching=new Map();
+  const touching=new Set(),selfTouching=new Set(),propTouching=new Map(),capsuleTouching=new Set();
   for(let pass=0;pass<10;pass++){
    for(const [i,j,len] of constraints){
     const a=points[i],b=points[j],d=dist(a,b);if(d<1e-8)continue;
@@ -75,6 +119,10 @@ export function createRagdoll(positions,impulse=[0,0,0],options={}){
     const dir=d>1e-8?b.map((x,k)=>(x-a[k])/d):[1,0,0];
     const correction=(min-d)*.5;
     for(let k=0;k<3;k++){a[k]-=dir[k]*correction;b[k]+=dir[k]*correction;}
+   }
+   for(let k=0;k<capsulePairs.length;k++){
+    const [a,b,c,d,min]=capsulePairs[k];
+    if(separateCapsules(points[a],points[b],points[c],points[d],min)>1e-6)capsuleTouching.add(k);
    }
    for(const [i,j,min] of pairs)if(separateSpheres(points[i],points[j],min)>1e-6)selfTouching.add(i*16+j);
    for(let i=0;i<points.length;i++){
@@ -90,14 +138,14 @@ export function createRagdoll(positions,impulse=[0,0,0],options={}){
    const p=points[i],old=prior[i];old[1]=p[1];old[0]+=(p[0]-old[0])*.42;old[2]+=(p[2]-old[2])*.42;
   }
   for(const {i,axis,sign} of propTouching.values()){const p=points[i],old=prior[i];if((p[axis]-old[axis])*sign<0)old[axis]=p[axis];}
-  groundContacts=touching.size;selfContacts=selfTouching.size;propContacts=propTouching.size;
+  groundContacts=touching.size;selfContacts=selfTouching.size;propContacts=propTouching.size;capsuleContacts=capsuleTouching.size;
  }
  function advance(dt,terrain=()=>0){
   accumulator+=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
   let n=0;while(accumulator+1e-10>=h&&n<6){substep(terrain);accumulator=Math.max(0,accumulator-h);n++;}
   return n;
  }
- function stats(){return {joints:points.length,constraints:constraints.length,angleLimits:hinges.length,maxSpanViolation:Math.max(0,...hinges.map(([i,j,min])=>min-dist(points[i],points[j]))),steps,groundContacts,selfPairs:pairs.length,selfContacts,propContacts,maxSelfOverlap:Math.max(0,...pairs.map(([i,j,min])=>min-dist(points[i],points[j]))),maxLengthError:Math.max(...constraints.map(([i,j,len])=>Math.abs(dist(points[i],points[j])-len)))};}
+ function stats(){return {joints:points.length,constraints:constraints.length,angleLimits:hinges.length,maxSpanViolation:Math.max(0,...hinges.map(([i,j,min])=>min-dist(points[i],points[j]))),steps,groundContacts,selfPairs:pairs.length,selfContacts,propContacts,capsulePairs:capsulePairs.length,capsuleContacts,maxCapsuleOverlap:Math.max(0,...capsulePairs.map(([a,b,c,d,min])=>min-closestSegments(points[a],points[b],points[c],points[d]).distance)),maxSelfOverlap:Math.max(0,...pairs.map(([i,j,min])=>min-dist(points[i],points[j]))),maxLengthError:Math.max(...constraints.map(([i,j,len])=>Math.abs(dist(points[i],points[j])-len)))};}
  return {points,advance,stats};
 }
 export function createRagdollReview(T,scene,options={}){
