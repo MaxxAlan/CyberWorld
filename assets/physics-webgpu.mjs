@@ -196,3 +196,116 @@ export async function probeBroadphaseGPU({gpu=globalThis.navigator?.gpu,now=()=>
  }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
  finally{device?.destroy();}
 }
+
+// Compact sphere contacts: one vec4 normal/depth per candidate.
+// Zero depth means no penetrating contact. Pair IDs remain in the input.
+export const NARROWPHASE_WGSL=`
+@group(0) @binding(0) var<storage,read> spheres: array<vec4<f32>>;
+@group(0) @binding(1) var<storage,read> pairs: array<vec2<u32>>;
+@group(0) @binding(2) var<storage,read_write> contacts: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+ let k=id.x;
+ if(k>=arrayLength(&pairs)){return;}
+ let pair=pairs[k];
+ let a=spheres[pair.x];
+ let b=spheres[pair.y];
+ let d=b.xyz-a.xyz;
+ let r=a.w+b.w;
+ let dist=length(d);
+ var contact=vec4<f32>(0.0);
+ if(dist<r){
+  var n=vec3<f32>(1.0,0.0,0.0);
+  if(dist>1e-8){n=d/dist;}
+  contact=vec4<f32>(n,r-dist);
+ }
+ contacts[k]=contact;
+}
+`;
+export function compactBroadphase(mask,count,capacity=65536){
+ if(!Number.isInteger(count)||count<1||count>2048||!(mask instanceof Uint32Array)||mask.length!==count*Math.ceil(count/32)||!Number.isInteger(capacity)||capacity<0||capacity>65536)throw Error('invalid compact input');
+ const words=Math.ceil(count/32),pairs=new Uint32Array(Math.min(capacity,count*(count-1)/2)*2);
+ let total=0;
+ for(let i=0;i<count;i++)for(let w=0;w<words;w++){
+  let bits=mask[i*words+w];
+  while(bits){
+   const bit=31-Math.clz32(bits&-bits),j=w*32+bit;
+   if(j<=i||j>=count)throw Error('invalid candidate index');
+   if(total<capacity){pairs[total*2]=i;pairs[total*2+1]=j;}
+   total++;bits=(bits&(bits-1))>>>0;
+  }
+ }
+ return {pairs:pairs.slice(0,Math.min(total,capacity)*2),total,overflow:total>capacity};
+}
+export function narrowphaseReference(spheres,pairs){
+ if(!(spheres instanceof Float32Array)||spheres.length%4||spheres.length>8192||!spheres.every(Number.isFinite)||!(pairs instanceof Uint32Array)||pairs.length%2||pairs.length>131072)throw Error('invalid contact input');
+ const n=spheres.length/4,out=new Float32Array(pairs.length*2),f=Math.fround;
+ for(let k=0;k<pairs.length;k+=2){
+  const i=pairs[k],j=pairs[k+1];if(i>=j||j>=n)throw Error('invalid pair');
+  const a=i*4,b=j*4,x=f(spheres[b]-spheres[a]),y=f(spheres[b+1]-spheres[a+1]),z=f(spheres[b+2]-spheres[a+2]);
+  const r=f(spheres[a+3]+spheres[b+3]),len=f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
+  if(len>=r)continue;
+  out.set(len>1e-8?[f(x/len),f(y/len),f(z/len),f(r-len)]:[1,0,0,f(r-len)],k*2);
+ }
+ return out;
+}
+export function compareContacts(actual,expected,tolerance=3e-5){
+ const numeric=compareGPUResult(actual,expected,tolerance);
+ if(!(actual instanceof Float32Array)||!(expected instanceof Float32Array)||actual.length!==expected.length||actual.length%4)return {...numeric,pass:false,missing:null,extra:null,contacts:null};
+ let missing=0,extra=0,contacts=0;
+ for(let i=3;i<actual.length;i+=4){
+  if(actual[i]>0)contacts++;
+  if(expected[i]>tolerance&&!(actual[i]>0))missing++;
+  if(actual[i]>tolerance&&!(expected[i]>0))extra++;
+ }
+ return {...numeric,pass:numeric.pass&&missing===0&&extra===0,missing,extra,contacts};
+}
+export async function probeNarrowphaseGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=5}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),rows:[],scope:'sphere contact normal and depth; CPU candidate generation'};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:NARROWPHASE_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('narrowphase WGSL compilation failed');}
+  device.pushErrorScope('validation');
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  const error=await device.popErrorScope();if(error)throw Error(error.message);
+  for(const count of counts)for(const dense of [false,true]){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const input=makeBroadphaseFixture(count,dense),compact=compactBroadphase(broadphaseReference(input),count);
+   if(compact.overflow){report.rows.push({count,dense,pass:false,overflow:true,candidates:compact.total});continue;}
+   const pairs=compact.pairs,expected=narrowphaseReference(input,pairs),size=expected.byteLength;
+   if(!pairs.length){report.rows.push({count,dense,candidates:0,pass:true,contacts:0,skipped:true});continue;}
+   const groups=Math.ceil(pairs.length/2/64);
+   if(Math.max(input.byteLength,pairs.byteLength,size)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const buffers=[],alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const spheres=alloc(input.byteLength,U.STORAGE|U.COPY_DST),candidate=alloc(pairs.byteLength,U.STORAGE|U.COPY_DST),output=alloc(size,U.STORAGE|U.COPY_SRC),readback=alloc(size,U.COPY_DST|U.MAP_READ);
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[spheres,candidate,output].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const dispatch=async()=>{
+     device.queue.writeBuffer(spheres,0,input);device.queue.writeBuffer(candidate,0,pairs);
+     const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
+     encoder.copyBufferToBuffer(output,0,readback,0,size);device.queue.submit([encoder.finish()]);
+     await readback.mapAsync(M.READ);try{return new Float32Array(readback.getMappedRange()).slice();}finally{readback.unmap();}
+    };
+    let parity=compareContacts(await dispatch(),expected),cpu=0,gpuTime=0;
+    const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();narrowphaseReference(input,pairs);cpu+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareContacts(actual,expected);if(!cmp.pass)parity=cmp;
+    }
+    report.rows.push({count,dense,candidates:pairs.length/2,uploadBytes:input.byteLength+pairs.byteLength,readbackBytes:size,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)&&report.rows.some(r=>!r.skipped)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -42,4 +42,28 @@ test('broadphase fixture remains bounded and unsupported devices keep CPU',async
  assert.throws(()=>makeBroadphaseFixture(2049));
  assert.equal((await probeBroadphaseGPU({gpu:null})).backend,'cpu');
  assert.equal((await probeBroadphaseGPU({gpu:{requestAdapter:async()=>null}})).status,'no-adapter');
+});
+
+test('compact broadphase produces sorted unique IDs and explicit overflow',()=>{
+ const input=new Float32Array([0,0,0,.5,.1,0,0,.5,.2,0,0,.5]);
+ const mask=broadphaseReference(input),out=compactBroadphase(mask,3);
+ assert.deepEqual(Array.from(out.pairs),[0,1,0,2,1,2]);assert.equal(out.total,3);assert.equal(out.overflow,false);
+ const limited=compactBroadphase(mask,3,2);assert.equal(limited.total,3);assert.equal(limited.overflow,true);assert.equal(limited.pairs.length,4);
+ mask[0]|=1;assert.throws(()=>compactBroadphase(mask,3));
+});
+test('sphere narrowphase returns normal and depth and rejects false broadphase hits',()=>{
+ const s=new Float32Array([0,0,0,.5,.75,0,0,.5,.8,.8,0,.5,0,0,0,.5,1,0,0,.5]);
+ const pairs=new Uint32Array([0,1,0,2,0,3,0,4]),out=narrowphaseReference(s,pairs);
+ assert.deepEqual(Array.from(out),[1,0,0,.25,0,0,0,0,1,0,0,1,0,0,0,0]);
+ assert.equal(compareContacts(out,out).contacts,2);
+ const corrupt=out.slice();corrupt[3]=0;assert.equal(compareContacts(corrupt,out).missing,1);assert.equal(compareContacts(corrupt,out).pass,false);
+ assert.throws(()=>narrowphaseReference(s,new Uint32Array([1,0])));
+});
+test('compact narrowphase fixture remains bounded and unsupported GPU keeps CPU',async()=>{
+ const s=makeBroadphaseFixture(2048,true),c=compactBroadphase(broadphaseReference(s),2048);
+ assert.equal(c.overflow,false);assert.equal(c.total,31263);
+ const out=narrowphaseReference(s,c.pairs),p=compareContacts(out,out);
+ assert.ok(p.contacts>0&&p.contacts<c.total);assert.equal(p.pass,true);
+ assert.equal((await probeNarrowphaseGPU({gpu:null})).backend,'cpu');
+ assert.equal((await probeNarrowphaseGPU({gpu:{requestAdapter:async()=>null}})).status,'no-adapter');
 });
