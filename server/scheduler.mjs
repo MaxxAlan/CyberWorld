@@ -1,6 +1,7 @@
 import pg from 'pg';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createWorldSimulation} from './world-simulation.mjs';
+import {createNPCFamily,withNPCFamily} from './world-family.mjs';
+import {generateNPCShard,createWorldSimulation} from './world-simulation.mjs';
 import {createPersistentClock,createShardScheduler,materializeAcquaintances} from './world-scheduler.mjs';
 import {createNPCDecisionEngine,withNPCDecisions} from './world-decision.mjs';
 import {createNPCExecutionEngine,withNPCExecution} from './world-execution.mjs';
@@ -33,7 +34,10 @@ try{
   const economy=process.env.WORLD_NPC_ECONOMY==='1';
   const dynamic=process.env.WORLD_DYNAMIC_ECONOMY==='1';
   if(dynamic&&!economy)throw new Error('Dynamic economy requires NPC economy');
-  const simulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life})):socialSimulation;
+  const family=process.env.WORLD_NPC_FAMILY==='1';
+  if(family&&!life)throw new Error('Family requires NPC life cycle');
+  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life})):socialSimulation;
+  const simulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard})):economicSimulation;
   const scheduler=createShardScheduler({readMinute:createPersistentClock(pool),
     simulation,shards,maxShards:64});
   // Existing materialized entities only; never silently populate a shard.
