@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -116,4 +116,29 @@ test('scene audit catches contacts omitted by a fixed graph',()=>{
  const b=new Float32Array([0,0,0,.5,0,0,0,1,.75,0,0,.5,0,0,0,1]);
  assert.equal(solverMetrics(b,new Uint32Array()).penetration,0);
  assert.equal(auditSolverScene(b).penetration,.25);
+});
+
+test('angular impulse creates spin and conserves linear momentum in a glancing pair',()=>{
+ const b=new Float32Array([0,0,0,.5,2,1,0,1,0,0,0,.5,.9,0,0,.5,-1,-1,0,.5,0,0,0,.5]),p=new Uint32Array([0,1]),graph=buildContactGraph(2,p);
+ const out=angularJacobiReference(b,graph,1),a=angularSolverMetrics(b,p),z=angularSolverMetrics(out,p);
+ assert.ok(Math.abs(out[10])>0&&Math.abs(out[22])>0);
+ assert.ok(z.totalEnergy<a.totalEnergy);
+ assert.ok(z.momentum.every((v,i)=>Math.abs(v-a.momentum[i])<1e-6));
+ assert.ok(z.penetration<1e-6);
+ b[11]=0;b[23]=0;assert.equal(angularJacobiReference(b,graph,1)[10],0);
+});
+test('angular solver retains static bodies and rejects invalid friction',()=>{
+ const b=new Float32Array([0,0,0,.5,0,0,0,0,0,0,0,.5,.9,0,0,.5,-1,1,0,1,0,0,0,.5]),p=new Uint32Array([0,1]),graph=buildContactGraph(2,p);
+ const out=angularJacobiReference(b,graph,1);
+ assert.deepEqual(Array.from(out.slice(0,12)),Array.from(b.slice(0,12)));
+ assert.ok(Math.abs(out[22])>0);
+ b[11]=-1;assert.throws(()=>angularJacobiReference(b,graph,1));
+});
+test('angular Jacobi dense fixtures preserve energy bounds and momentum',async()=>{
+ for(const count of [48,512,2048]){
+  const f=makeAngularSolverFixture(count,true),a=angularSolverMetrics(f.bodies,f.pairs),z=angularSolverMetrics(angularJacobiReference(f.bodies,f.graph,4),f.pairs);
+  assert.ok(z.penetration<a.penetration&&z.totalEnergy<=a.totalEnergy+1e-4&&z.rotationalEnergy>0);
+  assert.ok(z.momentum.every((v,i)=>Math.abs(v-a.momentum[i])<1e-4));
+ }
+ assert.equal((await probeAngularSolverGPU({gpu:null})).backend,'cpu');
 });

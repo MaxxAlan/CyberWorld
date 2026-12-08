@@ -476,3 +476,158 @@ export function auditSolverScene(bodies){
  const metrics=solverMetrics(bodies,c.pairs);
  return {overflow:false,candidates:c.total,...metrics};
 }
+
+// Angular Jacobi diagnostic. Body stride: position/radius, velocity/inverse
+// mass, angular velocity/friction. Spherical inertia, shared contact point,
+// inelastic normal impulse, Coulomb friction, no orientation integration.
+export const ANGULAR_SOLVER_WGSL=`
+struct Body { p: vec4<f32>, v: vec4<f32>, w: vec4<f32> }
+@group(0) @binding(0) var<storage,read> bodies: array<Body>;
+@group(0) @binding(1) var<storage,read> offsets: array<u32>;
+@group(0) @binding(2) var<storage,read> neighbors: array<u32>;
+@group(0) @binding(3) var<storage,read_write> next: array<Body>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+ let i=id.x;
+ if(i>=arrayLength(&bodies)){return;}
+ var a=bodies[i];
+ var dp=vec3<f32>(0.0);
+ var dv=vec3<f32>(0.0);
+ var dw=vec3<f32>(0.0);
+ if(a.v.w>0.0){
+  let ia=2.5*a.v.w/max(1e-6,a.p.w*a.p.w);
+  for(var k=offsets[i];k<offsets[i+1u];k++){
+   let j=neighbors[k];
+   let b=bodies[j];
+   let d=b.p.xyz-a.p.xyz;
+   let dist=length(d);
+   let depth=a.p.w+b.p.w-dist;
+   if(depth<=0.0){continue;}
+   var n=vec3<f32>(1.0,0.0,0.0);
+   if(i>j){n=-n;}
+   if(dist>1e-8){n=d/dist;}
+   let degree=max(offsets[i+1u]-offsets[i],offsets[j+1u]-offsets[j]);
+   let relax=1.0/f32(max(1u,degree));
+   let mass=a.v.w+b.v.w;
+   dp-=n*depth*(a.v.w/mass)*relax;
+   // Midpoint between opposing surfaces is shared by both bodies.
+   let la=0.5*(dist+a.p.w-b.p.w);
+   let lb=dist-la;
+   let ra=n*la;
+   let rb=-n*lb;
+   let ib=2.5*b.v.w/max(1e-6,b.p.w*b.p.w);
+   let rel=b.v.xyz+cross(b.w.xyz,rb)-a.v.xyz-cross(a.w.xyz,ra);
+   let vn=dot(rel,n);
+   let jn=max(0.0,-vn)/mass;
+   let tangent=rel-n*vn;
+   let speed=length(tangent);
+   var impulse=-n*jn;
+   if(speed>1e-8 && jn>0.0){
+    let jt=min(speed/(mass+ia*la*la+ib*lb*lb),min(a.w.w,b.w.w)*jn);
+    impulse+=tangent*(jt/speed);
+   }
+   impulse*=relax;
+   dv+=impulse*a.v.w;
+   dw+=cross(ra,impulse)*ia;
+  }
+ }
+ a.p=vec4<f32>(a.p.xyz+dp,a.p.w);
+ a.v=vec4<f32>(a.v.xyz+dv,a.v.w);
+ a.w=vec4<f32>(a.w.xyz+dw,a.w.w);
+ next[i]=a;
+}
+`;
+const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const scale3=(a,s)=>a.map(v=>v*s);
+export function angularJacobiReference(input,graph,iterations=4){
+ if(!(input instanceof Float32Array)||input.length%12||input.length/12+1!==graph.offsets.length||!input.every(Number.isFinite)||!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid angular solver input');
+ for(let i=0;i<input.length;i+=12)if(input[i+3]<=0||input[i+7]<0||input[i+11]<0||input[i+11]>1)throw Error('invalid body properties');
+ let old=input.slice(),next=old.slice();
+ for(let pass=0;pass<iterations;pass++){
+  for(let i=0;i<old.length/12;i++){
+   const a=i*12,wa=old[a+7],ia=2.5*wa/Math.max(1e-6,old[a+3]**2),dp=[0,0,0],dv=[0,0,0],dw=[0,0,0];
+   if(wa>0)for(let k=graph.offsets[i];k<graph.offsets[i+1];k++){
+    const j=graph.neighbors[k],b=j*12,wb=old[b+7],mass=wa+wb;
+    const d=[old[b]-old[a],old[b+1]-old[a+1],old[b+2]-old[a+2]],len=Math.hypot(...d),depth=old[a+3]+old[b+3]-len;
+    if(depth<=0)continue;
+    const n=len>1e-8?scale3(d,1/len):[i<j?1:-1,0,0],relax=1/Math.max(1,graph.offsets[i+1]-graph.offsets[i],graph.offsets[j+1]-graph.offsets[j]);
+    const la=.5*(len+old[a+3]-old[b+3]),lb=len-la,ra=scale3(n,la),rb=scale3(n,-lb),ib=2.5*wb/Math.max(1e-6,old[b+3]**2);
+    const ca=cross3(old.subarray(a+8,a+11),ra),cb=cross3(old.subarray(b+8,b+11),rb);
+    const rel=n.map((_,l)=>old[b+4+l]+cb[l]-old[a+4+l]-ca[l]),vn=dot3(rel,n),jn=Math.max(0,-vn)/mass;
+    const tangent=rel.map((v,l)=>v-n[l]*vn),speed=Math.hypot(...tangent);
+    const jt=speed>1e-8&&jn>0?Math.min(speed/(mass+ia*la*la+ib*lb*lb),Math.min(old[a+11],old[b+11])*jn):0;
+    const impulse=n.map((v,l)=>(-v*jn+(jt?tangent[l]*jt/speed:0))*relax),torque=cross3(ra,impulse);
+    for(let l=0;l<3;l++){dp[l]-=n[l]*depth*wa/mass*relax;dv[l]+=impulse[l]*wa;dw[l]+=torque[l]*ia;}
+   }
+   next.set(old.subarray(a,a+12),a);
+   for(let l=0;l<3;l++){next[a+l]+=dp[l];next[a+4+l]+=dv[l];next[a+8+l]+=dw[l];}
+  }
+  [old,next]=[next,old];
+ }
+ return old;
+}
+export function makeAngularSolverFixture(count,dense,friction=.45){
+ const f=makeSolverFixture(count,dense),bodies=new Float32Array(count*12);
+ for(let i=0;i<count;i++){bodies.set(f.bodies.subarray(i*8,i*8+8),i*12);bodies.set([0,0,0,friction],i*12+8);}
+ return {...f,bodies};
+}
+export function angularSolverMetrics(bodies,pairs){
+ const linear=new Float32Array(bodies.length/12*8);let rotationalEnergy=0,maxSpin=0;
+ for(let i=0;i<bodies.length;i+=12){
+  linear.set(bodies.subarray(i,i+8),i/12*8);
+  const w=bodies[i+7],spin=Math.hypot(...bodies.subarray(i+8,i+11));maxSpin=Math.max(maxSpin,spin);
+  if(w>0)rotationalEnergy+=.2*bodies[i+3]**2/w*spin**2;
+ }
+ const metrics=solverMetrics(linear,pairs);
+ return {...metrics,rotationalEnergy,totalEnergy:metrics.energy+rotationalEnergy,maxSpin};
+}
+export async function probeAngularSolverGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[48,512,2048],samples=5,iterations=4}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'sphere normal and angular friction impulses; fixed graph; no orientation, CCD or terrain',rows:[]};
+ if(!report.capability.available)return report;
+ if(signal?.aborted)return {...report,status:'cancelled'};
+ let device=null;
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return {...report,status:'no-adapter'};
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  device=await adapter.requestDevice();
+  if(signal?.aborted)return {...report,status:'cancelled'};
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const module=device.createShaderModule({code:ANGULAR_SOLVER_WGSL});
+  if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('angular WGSL compilation failed');}
+  device.pushErrorScope('validation');
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  const error=await device.popErrorScope();if(error)throw Error(error.message);
+  for(const count of counts){
+   if(signal?.aborted)return {...report,status:'cancelled'};
+   const {bodies,pairs,graph}=makeAngularSolverFixture(count,true),expected=angularJacobiReference(bodies,graph,iterations);
+   if(!pairs.length){report.rows.push({count,pass:true,skipped:true});continue;}
+   const size=bodies.byteLength,groups=Math.ceil(count/64),buffers=[];
+   if(Math.max(size,graph.offsets.byteLength,graph.neighbors.byteLength)>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),offsets=alloc(graph.offsets.byteLength,U.STORAGE|U.COPY_DST),neighbors=alloc(graph.neighbors.byteLength,U.STORAGE|U.COPY_DST),readback=alloc(size,U.COPY_DST|U.MAP_READ);
+    device.queue.writeBuffer(offsets,0,graph.offsets);device.queue.writeBuffer(neighbors,0,graph.neighbors);
+    const bind=(src,dst)=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[src,offsets,neighbors,dst].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const binds=[bind(a,b),bind(b,a)];
+    const dispatch=async()=>{
+     device.queue.writeBuffer(a,0,bodies);const encoder=device.createCommandEncoder();
+     for(let i=0;i<iterations;i++){const pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,binds[i%2]);pass.dispatchWorkgroups(groups);pass.end();}
+     encoder.copyBufferToBuffer(iterations%2?b:a,0,readback,0,size);device.queue.submit([encoder.finish()]);
+     await readback.mapAsync(M.READ);try{return new Float32Array(readback.getMappedRange()).slice();}finally{readback.unmap();}
+    };
+    let parity=compareGPUResult(await dispatch(),expected,3e-4),cpu=0,gpuTime=0;
+    const n=Math.max(1,Math.min(20,Math.floor(samples)||1));
+    for(let i=0;i<n;i++){
+     if(signal?.aborted)return {...report,status:'cancelled'};
+     let start=now();angularJacobiReference(bodies,graph,iterations);cpu+=now()-start;
+     start=now();const actual=await dispatch();gpuTime+=now()-start;
+     const cmp=compareGPUResult(actual,expected,3e-4);if(!cmp.pass)parity=cmp;
+    }
+    report.rows.push({count,iterations,pairs:pairs.length/2,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,initial:angularSolverMetrics(bodies,pairs),reference:angularSolverMetrics(expected,pairs),...parity});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  report.status=report.rows.length&&report.rows.every(r=>r.pass)&&report.rows.some(r=>!r.skipped)?'verified':'parity-failed';return report;
+ }catch(e){return {...report,status:signal?.aborted?'cancelled':'failed',error:String(e?.message??e)};}
+ finally{device?.destroy();}
+}
