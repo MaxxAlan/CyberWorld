@@ -1,3 +1,4 @@
+import {loadAncestry,unrelated,birthBudget,MAX_CHILDREN,BIRTH_INTERVAL} from './world-generations.mjs';
 import {parsePopulationAddress,generationAddress,nextPopulationSlot,readPopulationSlots,summarizePopulation} from './world-population.mjs';
 const YEAR=8760;
 
@@ -10,14 +11,14 @@ export function nextBirthSlot(shard,occupied,founderLimit=180){
   for(let i=founderLimit;i<200;i++)if(!used.has(shard*200+i))return shard*200+i;
   return null;
 }
-export function eligiblePartner(row){
+export function eligiblePartner(row,{multigen=false}={}){
   return !!row&&parsePopulationAddress(row.npc_id)!==null&&Number.isInteger(row.age_hours)&&row.age_hours>=18*YEAR&&row.age_hours<46*YEAR&&
-    row.health>=70&&row.hunger<60&&row.thirst<60&&row.illness<40&&row.founder===true;
+    row.health>=70&&row.hunger<60&&row.thirst<60&&row.illness<40&&(multigen||row.founder===true);
 }
-export function chooseUnions(rows,links){
+export function chooseUnions(rows,links,{multigen=false,ancestry=null}={}){
   if(!Array.isArray(rows)||rows.length>200||!Array.isArray(links)||links.length>40000)throw new RangeError('invalid family snapshot');
-  const available=new Map(rows.filter(r=>eligiblePartner(r)&&!r.union_member).map(r=>[r.npc_id,r]));
-  const candidates=links.filter(l=>l.first_id<l.second_id&&available.has(l.first_id)&&available.has(l.second_id)&&l.score>=40&&l.reverse_score>=40)
+  const available=new Map(rows.filter(r=>eligiblePartner(r,{multigen})&&!r.union_member).map(r=>[r.npc_id,r]));
+  const candidates=links.filter(l=>l.first_id<l.second_id&&available.has(l.first_id)&&available.has(l.second_id)&&l.score>=40&&l.reverse_score>=40&&(!multigen||unrelated(l.first_id,l.second_id,ancestry)))
     .sort((a,b)=>Math.min(b.score,b.reverse_score)-Math.min(a.score,a.reverse_score)||a.first_id.localeCompare(b.first_id)||a.second_id.localeCompare(b.second_id));
   const result=[];
   for(const l of candidates){
@@ -27,8 +28,8 @@ export function chooseUnions(rows,links){
   }
   return result;
 }
-export function birthFunding(first,second){
-  if(!eligiblePartner(first)||!eligiblePartner(second)||first.npc_id===second.npc_id||
+export function birthFunding(first,second,{multigen=false}={}){
+  if(!eligiblePartner(first,{multigen})||!eligiblePartner(second,{multigen})||first.npc_id===second.npc_id||
     ![first,second].every(r=>Number.isInteger(r.coin)&&r.coin>=10&&Number.isInteger(r.food)&&r.food>=4&&Number.isInteger(r.water)&&r.water>=3))return null;
   return {perParent:{coin:5,food:2,water:1},child:{coin:10,food:4,water:2}};
 }
@@ -36,7 +37,7 @@ export function childProfile(ordinal,parent,hour,generation=0){
   return {generator:'cw-generated-v1',name:'Resident '+String(ordinal+1).padStart(8,'0')+(generation?' G'+generation:''),
     occupation:parent.occupation,district:parent.district,faction:parent.faction,goal:'grow-and-learn',scheduleOffset:0,bornHour:hour};
 }
-export function createNPCFamily(pool,{generateShard}={}){
+export function createNPCFamily(pool,{generateShard,multigen=false}={}){
   if(typeof pool?.connect!=='function'||typeof generateShard!=='function')throw new TypeError('pool and generator required');
   async function tx(shard,work){
     if(!Number.isInteger(shard)||shard<1||shard>=120000)throw new RangeError('invalid shard');
@@ -83,7 +84,9 @@ export function createNPCFamily(pool,{generateShard}={}){
         const {rows:links}=await db.query(`SELECT a.npc_id AS first_id,a.subject_id AS second_id,a.score,b.score AS reverse_score
           FROM world_social_reputation a JOIN world_social_reputation b ON b.npc_id=a.subject_id AND b.subject_id=a.npc_id
           WHERE a.npc_id=ANY($1::text[]) AND a.subject_id=ANY($1::text[]) AND a.npc_id<a.subject_id AND a.score>=40 AND b.score>=40`,[[...byId.keys()]]);
-        const unions=chooseUnions(rows,links);
+        const advanced=multigen&&config.rows[0].reuse_slots===true;
+        const ancestry=advanced?await loadAncestry(db,[...byId.keys()]):null;
+        const unions=chooseUnions(rows,links,{multigen:advanced,ancestry});
         for(const p of unions){
           await db.query('INSERT INTO world_family_union(first_id,second_id,formed_day) VALUES($1,$2,$3)',[p.first_id,p.second_id,day]);
           await db.query('INSERT INTO world_family_member(npc_id,first_id,second_id) VALUES($1,$1,$2),($2,$1,$2)',[p.first_id,p.second_id]);
@@ -95,17 +98,19 @@ export function createNPCFamily(pool,{generateShard}={}){
         const used=occupied.map(r=>r.npc_ordinal);
         const {rows:parents}=await db.query(`SELECT u.first_id,u.second_id FROM world_family_union u
           WHERE u.first_id=ANY($1::text[]) AND u.second_id=ANY($1::text[]) AND u.formed_day<=$2-30
-          AND NOT EXISTS(SELECT 1 FROM world_family_birth b WHERE b.first_id=u.first_id AND b.second_id=u.second_id)
-          ORDER BY u.first_id,u.second_id`,[[...byId.keys()],day]);
+          AND ${advanced?'(SELECT count(*) FROM world_family_birth b WHERE b.first_id=u.first_id AND b.second_id=u.second_id)<$3 AND NOT EXISTS(SELECT 1 FROM world_family_birth b WHERE b.first_id=u.first_id AND b.second_id=u.second_id AND b.born_day>$2-$4)':'NOT EXISTS(SELECT 1 FROM world_family_birth b WHERE b.first_id=u.first_id AND b.second_id=u.second_id)'}
+          ORDER BY u.first_id,u.second_id`,advanced?[[...byId.keys()],day,MAX_CHILDREN,BIRTH_INTERVAL]:[[...byId.keys()],day]);
+        const budget=advanced?birthBudget(summarizePopulation(shard,latest).living):MAX_BIRTHS;
         let births=0;
         for(const p of parents){
-          if(births>=MAX_BIRTHS)break;
+          if(births>=budget)break;
           const legacySlot=reuse?null:nextBirthSlot(shard,used,config.rows[0].founder_limit);
           const address=reuse?nextPopulationSlot(shard,latest):legacySlot===null?null:generationAddress(legacySlot);
           if(!address)break;
           const {ordinal,generation,id:childId}=address;
           const first=byId.get(p.first_id),second=byId.get(p.second_id);
-          const funding=birthFunding(first,second);if(!funding)continue;
+          if(advanced&&!unrelated(p.first_id,p.second_id,ancestry))continue;
+          const funding=birthFunding(first,second,{multigen:advanced});if(!funding)continue;
           if(reuse)await db.query("INSERT INTO world_entity(entity_id,kind,npc_ordinal,profile,npc_generation) VALUES($1,'npc',$2,$3::jsonb,$4)",[childId,ordinal,JSON.stringify(childProfile(ordinal,first.profile,hour,generation)),generation]);
           else await db.query("INSERT INTO world_entity(entity_id,kind,npc_ordinal,profile) VALUES($1,'npc',$2,$3::jsonb)",[childId,ordinal,JSON.stringify(childProfile(ordinal,first.profile,hour))]);
           const debit=await db.query('UPDATE world_npc_economy SET coin=coin-5,food=food-2,water=water-1,revision=revision+1 WHERE npc_id=ANY($1::text[]) AND coin>=10 AND food>=4 AND water>=3',[[p.first_id,p.second_id]]);
