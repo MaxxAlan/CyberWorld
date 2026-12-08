@@ -1309,3 +1309,19 @@ test('entry NPC graph shares stable identities, symmetric acquaintances and boun
  assert.equal(graph.remember('npc-0',{kind:'encounter',subject:'unknown',minute:21}),false);assert.equal(graph.stats().maxMemory,12);
  assert.throws(()=>createEntryKnowledgeGraph([actors[0],actors[0]]));
 });
+
+
+test('NPC decisions consume graph schedules and recent player memory',async()=>{
+ const {createEntryKnowledgeGraph,decideEntryNPC,updateEntryDecisions}=await import('../assets/rules.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:24,phase:0},{id:'b',role:'resident',x:8,z:24,phase:1}];
+ const graph=createEntryKnowledgeGraph(actors);
+ assert.equal(decideEntryNPC(graph.context('a',480),actors[0],null,480).action,'patrol');
+ assert.equal(decideEntryNPC(graph.context('b',720),actors[1],null,720).action,'meal');
+ assert.equal(decideEntryNPC(graph.context('b',0),actors[1],null,0).action,'rest');
+ graph.remember('b',{kind:'encounter',subject:'player:local',minute:480});
+ const result=updateEntryDecisions(graph,actors,{x:8,z:26},481);
+ assert.equal(actors[1].decision.action,'acknowledge');assert.equal(actors[1].decision.moving,false);assert.equal(result.recognized,1);
+ assert.equal(decideEntryNPC(graph.context('b',481),actors[1],{x:8,z:24.5},481).action,'give-way');
+ assert.equal(decideEntryNPC(graph.context('b',520),actors[1],{x:8,z:26},520).action,'work');
+ assert.equal(result.changed,2);assert.equal(updateEntryDecisions(graph,actors,{x:8,z:26},481).changed,0);
+});

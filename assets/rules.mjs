@@ -267,3 +267,36 @@ export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
  }
  return {context,schedule,remember,stats};
 }
+
+// Rule-based decision layer consuming explicit graph context, not an LLM.
+export function decideEntryNPC(context,actor,player,minute){
+ const {profile,schedule,memories}=context;
+ const [x,z]=profile.home;
+ const distance=player?Math.hypot(actor.x-player.x,actor.z-player.z):Infinity;
+ const recent=memories.some(e=>e.kind==='encounter'&&e.subject==='player:local'&&minute-e.minute>=0&&minute-e.minute<=30);
+ const phase=actor.phase??0,side=Math.sign(x)||1;
+ const workShift={herbalist:.6,smith:-.6,merchant:.8,carpenter:-.8,farmer:1,scribe:-.4,cook:.4,weaver:-1};
+ let action=schedule,target=[x,z],moving=true;
+ if(distance<1.6){action='give-way';target=[x,z];}
+ else if(distance<3&&recent&&schedule!=='rest'){action='acknowledge';target=[actor.x,actor.z];moving=false;}
+ else if(schedule==='patrol'||schedule==='watch'){target=[x+side*.15,z+(schedule==='watch'?.4:1.3)*Math.sin(minute*.15+phase)];}
+ else if(schedule==='work'){target=[x+side*.25,z+(workShift[profile.occupation]??0)];}
+ else if(schedule==='meal'){target=[x+side*.15,z-.35];}
+ else if(schedule==='social'){target=[x,z+.55];}
+ else if(schedule==='rest'||schedule==='prepare'){target=[x,z];}
+ else {action='idle';moving=false;}
+ return {action,target,moving,recognizesPlayer:recent};
+}
+export function updateEntryDecisions(graph,actors,player,minute){
+ const counts={};let changed=0,recognized=0;
+ for(const a of actors){
+  if(a.navActive===false){counts.unplaced=(counts.unplaced??0)+1;continue;}
+  const context=graph.context(a.id,minute);
+  if(!context)continue;
+  const next=decideEntryNPC(context,a,player,minute);
+  if(a.decision?.action!==next.action){changed++;graph.remember(a.id,{kind:'behavior',subject:a.id,minute});a.replanAt=0;a.path=[];}
+  a.decision=next;counts[next.action]=(counts[next.action]??0)+1;
+  if(next.recognizesPlayer)recognized++;
+ }
+ return {counts,changed,recognized};
+}

@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1&crowdReview=1&gpuCrowd=1&crowdNavigation=1&crowdPathfinding=1&crowdKnowledge=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1&jointCorrection=1&armorResponse=1&armorTrunk=1&armorPairs=1&armorBVH=1&armorTemporal=1&armorAdaptive=1&armorCCD=1&armorImpulse=1&armorAngular=1&armorSocket=1&armorLOD=1&armorGPU=1&armorGPUContacts=1&armorGPUSolver=1&armorGPUApply=1&crowdReview=1&gpuCrowd=1&crowdNavigation=1&crowdPathfinding=1&crowdKnowledge=1&crowdDecisions=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -346,6 +346,8 @@ def main():
                                 check("runtime_crowd_pathfinding", path is not None and path["placed"] > 0 and path["placed"] + path["unplaced"] == 200 and path["obstacles"] > 0 and 0 < path["blockedCells"] < path["cells"] and path["planned"] > 0)
                                 kg = crowd["knowledge"]
                                 check("runtime_npc_knowledge_graph", kg is not None and kg["npcs"] == 200 and kg["nodes"] == 209 and kg["edges"] >= 400 and kg["ticks"] > 0 and 0 <= kg["maxMemory"] <= kg["memoryLimit"] == 12)
+                                decision = crowd["decisions"]
+                                check("runtime_npc_graph_decisions", decision is not None and decision["ticks"] > 0 and sum(decision["counts"].values()) == 200 and decision["changed"] > 0 and decision["recognized"] <= 200)
                                 sampling = first["strikeSampling"]
                                 check("integrated_strike_sampling", sampling["frames"] > 0 and sampling["frames"] <= sampling["samples"] <= 6 * sampling["frames"] and 1 <= sampling["maxPerFrame"] <= 6)
                                 check("facial_rig_animated", first["headMesh"]["rigFrames"] > 0 and 0 < first["headMesh"]["maxJawOpen"] <= 1)

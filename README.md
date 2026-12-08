@@ -603,3 +603,16 @@ navigation. Profiles and relationships are generated placeholders, not
 independently authored biographies. This is an in-memory chapter graph,
 not persistent storage, an LLM, or the centralized 24-million-NPC service.
 Unit and integrated browser tests cover identity, relation and memory bounds.
+
+### Graph-driven NPC decisions (V1.02)
+
+Opt-in `crowdDecisions=1` evaluates the graph profile, schedule and
+recent encounter memory twice per simulation second. Occupations select
+local work targets; guard patrol, rest, meal, social and prepare states
+provide bounded targets to the existing steering/A* system. Nearby
+recognized players trigger acknowledgement or giving way. Action changes
+invalidate cached paths and add bounded behavior memories. These are
+rule-based decisions and placeholder local destinations; no LLM dialogue,
+actual profession economy, or persistent world simulation is implemented.
+Browser QA records counts, changes and recognition. No live acceptance
+claim is made before CI completes.

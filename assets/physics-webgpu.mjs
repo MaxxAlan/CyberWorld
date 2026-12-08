@@ -3701,8 +3701,9 @@ export function advanceCrowdNavigation(actors,dt,time,player=null,nav=null){
  let checks=0,yielding=0,walking=0,waiting=0,blocked=0,maxSpeed=0,minSeparation=Infinity,planned=0,noPath=0,expanded=0,obstacleStops=0;
  for(let i=0;i<actors.length;i++){
   const a=prev[i],out=actors[i],side=Math.sign(a.homeX)||1;
-  const phase=time*.55+a.phase,patrol=a.role==='guard'||Math.sin(phase)>.15;
+  const phase=time*.55+a.phase,patrol=a.decision?a.decision.moving:a.role==='guard'||Math.sin(phase)>.15;
   let gx=a.homeX+Math.sin(phase)*.24,gz=a.homeZ+Math.sin(phase*.82)* (a.role==='guard'?1.25:.65);
+  if(a.decision)[gx,gz]=a.decision.target;
   if(nav){
    if(!a.navActive){waiting++;continue;}
    const goal=nav.id(gx,gz),start=nav.id(a.x,a.z);
