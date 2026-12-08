@@ -44,7 +44,7 @@ export function createNPCInteractionEngine(pool){
       const {rows}=await db.query(`SELECT e.entity_id,s.action,i.intent,i.target_id,m.x,m.z,m.activity
         FROM world_entity e JOIN world_npc_state s ON s.entity_id=e.entity_id
         JOIN world_npc_intent i ON i.npc_id=e.entity_id JOIN world_npc_motion m ON m.npc_id=e.entity_id
-        WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1'
+        WHERE e.kind='npc' AND e.shard=$1 AND e.profile->>'generator'='cw-generated-v1' AND COALESCE(e.profile->>'lifeStatus','alive')<>'dead'
         AND s.world_minute=$2 AND i.world_minute=$2 AND m.world_minute=$2
         ORDER BY e.npc_ordinal LIMIT 200`,[shard,minute]);
       const candidates=selectContacts(rows),used=new Set();
