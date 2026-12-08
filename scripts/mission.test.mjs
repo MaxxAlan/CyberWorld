@@ -873,3 +873,15 @@ test('hybrid ragdoll keeps one submission and falls back after a prop changes',a
  active=false;c.advance(.025,()=>0);assert.equal(c.stats().backend,'cpu');assert.equal(closed,1);const steps=c.stats().steps;
  resolve({state:source,steps:99});await flush();assert.equal(c.stats().steps,steps);c.dispose();
 });
+
+test('fragment GPU transport emits stable job IDs and drops retired replies',async()=>{
+ const {createFragmentGPUTransport}=await import('../assets/fracture.mjs');
+ let resolve,disposed=0,replies=0;const flush=()=>new Promise(r=>setTimeout(r,0));
+ const w=createFragmentGPUTransport(async()=>({step:()=>new Promise(r=>resolve=r),dispose:()=>disposed++}));
+ w.onmessage=()=>replies++;w.postMessage({id:1,bodies:[],dt:1/120});await flush();w.terminate();resolve({bodies:[],stats:{backend:'gpu'}});await flush();
+ assert.equal(replies,0);assert.equal(disposed,1);
+});
+test('fragment GPU transport reports missing adapter to CPU fallback bridge',async()=>{
+ const {createFragmentGPUTransport}=await import('../assets/fracture.mjs');
+ let errors=0;const w=createFragmentGPUTransport(async()=>null);w.onerror=()=>errors++;w.postMessage({id:2,bodies:[],dt:1/120});await new Promise(r=>setTimeout(r,0));assert.equal(errors,1);w.terminate();
+});

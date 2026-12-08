@@ -1,3 +1,4 @@
+import {createFragmentGPUSession} from './physics-webgpu.mjs';
 import {createPhysicsWorkerBridge,browserPhysicsWorker,missionTerrainHeight} from './physics-worker-client.mjs';
 // Deterministic surface fracture: assign complete triangles to spatial bins.
  // This preserves the original outer surface but does not create interior cut faces.
@@ -354,9 +355,26 @@ export function voronoiConvex(vertices,indices,sites){
  if(Math.abs(total-original.volume)>Math.max(1e-8,original.volume*1e-6))return null;
  return {cells,audits,originalVolume:original.volume};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false,voronoi=false,workerPhysics=false){
+// Worker-compatible asynchronous GPU transport uses the existing single-flight
+// bridge, ID validation, CPU replay on failure and stale-reply protection.
+export function createFragmentGPUTransport(open=()=>createFragmentGPUSession()){
+ let session=null,dead=false,opening=null;
+ const transport={onmessage:null,onerror:null,onmessageerror:null,
+  postMessage(job){
+   opening??=Promise.resolve().then(open);
+   opening.then(s=>{
+    if(dead){s?.dispose();return null;}
+    if(!s)throw Error('WebGPU unavailable');
+    session=s;return s.step(job.bodies,Math.max(1,Math.min(6,Math.round(job.dt*120))));
+   }).then(result=>{if(!dead&&result)transport.onmessage?.({data:{id:job.id,bodies:result.bodies,stats:result.stats}});},()=>{if(!dead)transport.onerror?.();});
+  },
+  terminate(){if(dead)return;dead=true;session?.dispose();session=null;}
+ };
+ return transport;
+}
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false,ccd=false,voronoi=false,workerPhysics=false,gpuPhysics=false){
  const fragments=[];let nextId=0,queuedDt=0,droppedDt=0;
- const bridge=workerPhysics?createPhysicsWorkerBridge(browserPhysicsWorker,job=>({id:job.id,bodies:job.bodies,stats:advanceFragments(job.bodies,job.dt,missionTerrainHeight,job.options)}),()=>performance.now(),100,true):null;
+ const bridge=gpuPhysics||workerPhysics?createPhysicsWorkerBridge(gpuPhysics?()=>createFragmentGPUTransport(()=>createFragmentGPUSession({capacity})):browserPhysicsWorker,job=>({id:job.id,bodies:job.bodies,stats:{...advanceFragments(job.bodies,job.dt,missionTerrainHeight,job.options),backend:'cpu'}}),()=>performance.now(),gpuPhysics?1000:100,!gpuPhysics):null;
  let emitted=0,triangles=0,closedSplits=0,voronoiSplits=0,voronoiFallbacks=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
@@ -425,8 +443,8 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
     else{
      droppedDt+=Math.max(0,queuedDt+dt-.05);queuedDt=Math.min(.05,queuedDt+dt);
      if(!bridge.busy()&&queuedDt>0){
-      if(!bridge.submit(bodies,queuedDt,options))lastCollision=advanceFragments(bodies,queuedDt,terrain,options);
-      queuedDt=0;
+      const elapsed=gpuPhysics?Math.floor((queuedDt+1e-10)*120)/120:queuedDt;
+      if(elapsed>0){if(!bridge.submit(bodies,elapsed,options))lastCollision={...advanceFragments(bodies,elapsed,terrain,options),backend:'cpu'};queuedDt=Math.max(0,queuedDt-elapsed);}
      }
     }
    }else lastCollision=advanceFragments(bodies,dt,terrain,options);
@@ -443,5 +461,5 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
   }
  }
  function reset(){bridge?.reset();queuedDt=0;droppedDt=0;while(fragments.length)remove(fragments.length-1);lastCollision={pairs:0,contacts:0,ground:0};}
- return {spawn,step,reset,dispose(){reset();bridge?.dispose();},stats:()=>({worker:bridge?{...bridge.stats(),queuedDt,droppedDt}:null,active:fragments.length,capacity,emitted,triangles,closedSplits,voronoiSplits,voronoiFallbacks,fallbacks,collision:collision?lastCollision:null})};
+ return {spawn,step,reset,dispose(){reset();bridge?.dispose();},stats:()=>({worker:bridge&&!gpuPhysics?{...bridge.stats(),queuedDt,droppedDt}:null,gpu:bridge&&gpuPhysics?{...bridge.stats(),queuedDt,droppedDt,backend:lastCollision.backend??'initializing'}:null,active:fragments.length,capacity,emitted,triangles,closedSplits,voronoiSplits,voronoiFallbacks,fallbacks,collision:collision?lastCollision:null})};
 }

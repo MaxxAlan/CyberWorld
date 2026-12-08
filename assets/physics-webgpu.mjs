@@ -2701,3 +2701,85 @@ export async function probeResidentRagdollGPU({gpu=globalThis.navigator?.gpu}={}
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{session?.dispose();}
 }
+
+// Actual render-fragment bodies, packed by stable ID at each submission.
+// Empty slots are excluded from the contact graph and integration.
+export function packFragmentGPU(bodies,capacity=48){
+ if(!Number.isInteger(capacity)||capacity<1||capacity>96||bodies.length>capacity)throw Error('invalid fragment capacity');
+ const state=new Float32Array(capacity*16),rest=new Float32Array(capacity*4),ids=new Set();
+ for(let i=0;i<capacity;i++){
+  const o=i*16;state[o+3]=.001;state[o+15]=1;
+  if(i>=bodies.length)continue;
+  const b=bodies[i],q=b.angular?.q??[0,0,0,1],omega=b.angular?.omega??[0,0,0];
+  if(!Number.isSafeInteger(b.id)||ids.has(b.id)||b.p.length!==3||b.v.length!==3||q.length!==4||omega.length!==3||![...b.p,...b.v,b.radius,b.invMass,b.drag,...q,...omega].every(Number.isFinite)||b.radius<=0||b.invMass<=0||Math.abs(Math.hypot(...q)-1)>.001)throw Error('invalid fragment body');
+  ids.add(b.id);
+  state.set([...b.p,b.radius,...b.v,b.invMass,...omega,Math.max(0,Math.min(1,1-b.drag)),...q],o);
+  rest.set([...b.p,b.sleepState?.sleeping?30:Math.max(0,Math.min(29,Math.round((b.sleepState?.quiet??0)*120)))],i*4);
+ }
+ return {state,rest};
+}
+export function unpackFragmentGPU(bodies,result){
+ if(!result.bodies.every(Number.isFinite)||!result.rest.every(Number.isFinite)||result.bodies.length/16< bodies.length||result.rest.length!==result.bodies.length/4)throw Error('invalid fragment GPU output');
+ return bodies.map((b,i)=>{
+  const o=i*16,quiet=result.rest[i*4+3];
+  if(Math.abs(Math.hypot(...result.bodies.subarray(o+12,o+16))-1)>1e-5||quiet<0||quiet>30)throw Error('invalid fragment orientation or sleep');
+  return {...b,p:Array.from(result.bodies.subarray(o,o+3)),v:Array.from(result.bodies.subarray(o+4,o+7)),angular:{omega:Array.from(result.bodies.subarray(o+8,o+11)),q:Array.from(result.bodies.subarray(o+12,o+16))},sleepState:{quiet:quiet/120,sleeping:quiet>=30}};
+ });
+}
+export async function createFragmentGPUSession({gpu=globalThis.navigator?.gpu,capacity=48}={}){
+ if(!gpuCapability(gpu).available)return null;
+ if(!Number.isInteger(capacity)||capacity<1||capacity>96)throw Error('invalid fragment capacity');
+ let device=null,disposed=false,busy=false,lost=false;const buffers=[];
+ const dispose=()=>{if(disposed)return;disposed=true;for(const b of buffers)b.destroy();device?.destroy();};
+ try{
+  const adapter=await gpu.requestAdapter();if(!adapter)return null;
+  device=await adapter.requestDevice();device.lost?.then(()=>{lost=true;});
+  const U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;if(!U||!M)throw Error('WebGPU constants unavailable');
+  const compile=async(code,entryPoint)=>{
+   const module=device.createShaderModule({code});
+   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('fragment WGSL compilation failed: '+entryPoint);}
+   return device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  };
+  const graph=await compile(FRAGMENT_GRAPH_WGSL,'main'),solve=await compile(DYNAMIC_SOLVER_WGSL,'main'),translate=await compile(TERRAIN_WGSL,'advance'),settle=await compile(TERRAIN_WGSL,'settle'),orient=await compile(PIPELINE_INTEGRATE_WGSL,'orient');
+  const size=capacity*64,rs=capacity*16,groups=Math.ceil(capacity/64);
+  const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+  const a=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),b=alloc(size,U.STORAGE|U.COPY_SRC),masks=alloc(capacity*Math.ceil(capacity/32)*4,U.STORAGE),degrees=alloc(capacity*4,U.STORAGE),rest=alloc(rs,U.STORAGE|U.COPY_DST|U.COPY_SRC),read=alloc(size+rs,U.COPY_DST|U.MAP_READ);
+  const bind=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
+  const gb=[bind(graph,[a,masks,degrees]),bind(graph,[b,masks,degrees])],sb=[bind(solve,[a,masks,degrees,b]),bind(solve,[b,masks,degrees,a])],tb=[bind(translate,[a,rest]),bind(translate,[b,rest])],fb=[bind(settle,[a,rest]),bind(settle,[b,rest])],qb=[bind(orient,[a]),bind(orient,[b])];
+  async function step(bodies,steps){
+   if(disposed||lost||busy)throw Error('fragment GPU session unavailable or busy');
+   if(!Number.isInteger(steps)||steps<1||steps>6)throw Error('invalid fragment steps');
+   const packed=packFragmentGPU(bodies,capacity);busy=true;
+   try{
+    device.queue.writeBuffer(a,0,packed.state);device.queue.writeBuffer(rest,0,packed.rest);
+    const encoder=device.createCommandEncoder();let slot=0;
+    const pass=(pipeline,bind)=>{const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(groups);p.end();};
+    for(let i=0;i<steps;i++){
+     pass(translate,tb[slot]);for(let j=0;j<4;j++){pass(graph,gb[slot]);pass(solve,sb[slot]);slot=1-slot;}
+     pass(settle,fb[slot]);pass(orient,qb[slot]);
+    }
+    encoder.copyBufferToBuffer(slot?b:a,0,read,0,size);encoder.copyBufferToBuffer(rest,0,read,size,rs);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(M.READ);let data;
+    try{data=new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    const result={bodies:data.slice(0,size/4),rest:data.slice(size/4)},metrics=terrainMetrics(result.bodies,result.rest);
+    if(disposed||lost||!metrics.finite||!result.rest.every(Number.isFinite)||metrics.maxQuaternionError>1e-5||metrics.maxGroundPenetration>1e-5)throw Error('fragment GPU safety gate failed');
+    const live=unpackFragmentGPU(bodies,result),contacts=fragmentContactMetrics(result.bodies);
+    return {bodies:live,raw:result,stats:{backend:'gpu',pairs:fragmentActiveGraph(result.bodies).pairs,contacts:contacts.contacts,ground:live.filter(x=>x.p[1]<=gpuTerrainHeight(x.p[0],x.p[2])+x.radius+.0001).length,...metrics}};
+   }finally{busy=false;}
+  }
+  return {step,dispose};
+ }catch(e){dispose();throw e;}
+}
+export async function probeGameplayFragmentsGPU({gpu=globalThis.navigator?.gpu}={}){
+ const report={backend:'cpu',status:'unavailable',rows:[]};let session;
+ try{
+  session=await createFragmentGPUSession({gpu,capacity:48});if(!session)return report;
+  const bodies=[{id:17,p:[12,.6,20],v:[1,0,.5],radius:.3,invMass:2,drag:.55},{id:29,p:[12.4,.6,20],v:[-1,0,0],radius:.3,invMass:1,drag:.68}];
+  const first=await session.step(bodies,3),packed=packFragmentGPU(bodies),expected=terrainPipelineReference(packed.state,3,4,packed.rest,fragmentActiveGraph),parity=compareGPUResult(first.raw.bodies,expected.bodies,.001),restParity=compareGPUResult(first.raw.rest,expected.rest,.001);
+  // Remove one live mesh and add another while reusing the same buffers.
+  const changed=[first.bodies[1],{...bodies[0],id:41,p:[14,.8,20]}],second=await session.step(changed,2),next=packFragmentGPU(changed),expected2=terrainPipelineReference(next.state,2,4,next.rest,fragmentActiveGraph),ch=compareGPUResult(second.raw.bodies,expected2.bodies,.001);
+  const pass=parity.pass&&restParity.pass&&ch.pass&&second.bodies.map(b=>b.id).join(',')==='29,41';
+  return {...report,status:pass?'verified':'parity-failed',rows:[{pass,parity,restParity,changedParity:ch,metrics:second.stats}]};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{session?.dispose();}
+}
