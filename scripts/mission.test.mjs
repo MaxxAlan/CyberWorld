@@ -474,3 +474,21 @@ test('ragdoll uses bounded substeps and independent pose copies',async()=>{
  assert.equal(ragPose[0][1],.9);
  assert.ok(a.points.every(p=>p[1]>=.1449));
 });
+
+test('ragdoll joint span limits and animation blend are bounded',async()=>{
+ const {jointSpan,ragdollBlend}=await import('../assets/ragdoll.mjs');
+ assert.equal(jointSpan(1,1,0),0);assert.equal(jointSpan(1,1,180),2);
+ assert.ok(jointSpan(.4,.4,25)>.16);
+ assert.equal(ragdollBlend(0),0);assert.equal(ragdollBlend(.12),1);
+ assert.equal(ragdollBlend(2),1);assert.ok(ragdollBlend(2.8)<1);
+ assert.equal(ragdollBlend(3),0);
+});
+test('ragdoll angle constraints resist excessive folding during ground impact',async()=>{
+ const {createRagdoll}=await import('../assets/ragdoll.mjs');
+ const r=createRagdoll(ragPose,[2,.5,-2.2]);
+ for(let i=0;i<180;i++)r.advance(1/60,()=>0);
+ assert.equal(r.stats().angleLimits,4);
+ assert.ok(r.stats().maxSpanViolation<.04);
+ assert.ok(r.stats().maxLengthError<.07);
+ assert.ok(r.points.every(p=>p.every(Number.isFinite)));
+});

@@ -670,6 +670,34 @@ export async function loadAvatar(T,GLTFLoader){
  }
 
  const weapon=mounts.get('PalmR__Weapon');weapon.visible=false;
+ // Apply the simulated joint directions to the real animated skeleton as
+ // a reversible visual layer. Root/game position stays authoritative.
+ let savedRagdoll=null;
+ function restoreRagdoll(){
+  if(!savedRagdoll)return;
+  for(const [bone,position,rotation] of savedRagdoll){bone.position.copy(position);bone.quaternion.copy(rotation);}
+  savedRagdoll=null;root.updateMatrixWorld(true);
+ }
+ function applyRagdoll(names,pose){
+  if(!pose||pose.weight<=0)return null;
+  const bones=names.map(n=>model.getObjectByName(n)??model.getObjectByName(n.replace(/([LR])$/,'.$1')));
+  if(!bones.every(b=>b?.isBone))return null;
+  savedRagdoll=bones.map(b=>[b,b.position.clone(),b.quaternion.clone()]);
+  root.updateMatrixWorld(true);
+  const target=bones.map((b,i)=>b.getWorldPosition(new T.Vector3()).lerp(new T.Vector3(...pose.points[i]),pose.weight));
+  const hips=bones[0];
+  hips.position.copy(hips.parent.worldToLocal(target[0].clone()));hips.updateWorldMatrix(false,true);
+  // Each joint follows its primary child; secondary branches are solved
+  // independently. Twist and exact multi-child fitting are not solved.
+  for(const [i,j] of [[0,1],[1,2],[2,3],[4,5],[5,6],[7,8],[8,9],[10,11],[11,12],[13,14],[14,15]]){
+   const p=bones[i].getWorldPosition(new T.Vector3());
+   const direction=target[j].clone().sub(target[i]);
+   if(direction.lengthSq()>1e-10)alignBone(T,bones[i],bones[j],p.add(direction).toArray());
+  }
+  root.updateMatrixWorld(true);
+  const maxError=Math.max(...bones.map((b,i)=>b.getWorldPosition(new T.Vector3()).distanceTo(target[i])));
+  return {weight:pose.weight,maxError,joints:bones.length};
+ }
  function ragdollPose(names){
   root.updateMatrixWorld(true);
   const bones=names.map(n=>model.getObjectByName(n)??model.getObjectByName(n.replace(/([LR])$/,'.$1')));
@@ -746,7 +774,7 @@ export async function loadAvatar(T,GLTFLoader){
   mixer.update(dt);
  }
  function step(time,dt,moving,run,terrain,speed=null){
-  handIK?.restore();combatReview?.restore();footIK?.restore();
+  restoreRagdoll();handIK?.restore();combatReview?.restore();footIK?.restore();
   const motion=avatarMotion(run,moving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&run.attack>lastAttack;
   anim(motion,dt,restart,speed);lastAttack=run.attack;lastDodge=run.dodge;
@@ -770,5 +798,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth,ragdollPose};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,headCandidate,bodyReview,footIK,handIK,combatReview,weaponTrailPoints,clothReview,resetCloth,ragdollPose,applyRagdoll,restoreRagdoll};
 }
