@@ -185,7 +185,7 @@ function makeFootIK(T,root,model,balanceEnabled=false){
  }
  return {restore,update,stats};
 }
-export function limbSleeve(points,radii,n=16,rest=null,effort=0){
+export function limbSleeve(points,radii,n=16,rest=null,effort=0,detail=false){
  const [a,b,c]=points;
  const d1=unit(vsub(b,a)),d2=unit(vsub(c,b));
  if(!d1||!d2)return null;
@@ -195,16 +195,30 @@ export function limbSleeve(points,radii,n=16,rest=null,effort=0){
  const middle=unit(vadd(d1,d2))??d1;
  // A shared plane normal avoids twisting rings as the joint flexes.
  const normal=unit(cross(d1,d2))??unit(cross(d1,Math.abs(d1[1])<.9?[0,1,0]:[1,0,0]));
- const rings=[
+ let rings=[
   [a,d1,radii[0]*.82],[lerp(a,b,.25),d1,radii[0]],
   [lerp(a,b,.70),d1,radii[1]*1.12],
   [b,middle,radii[1]],[lerp(b,c,.25),d2,radii[2]],
   [lerp(b,c,.65),d2,radii[2]*.80],[c,d2,radii[3]]
  ];
+ if(detail){
+  const source=rings; rings=[];
+  for(let i=0;i<source.length-1;i++)for(let k=0;k<4;k++){
+   const t=k/4,[p,d,r]=source[i],[p2,d2,r2]=source[i+1];
+   rings.push([lerp(p,p2,t),unit(lerp(d,d2,t))??d,r+(r2-r)*t]);
+  }
+  rings.push(source.at(-1));
+ }
  const positions=[],indices=[];
- for(const [p,d,r] of rings){
-  const u=unit(cross(d,normal))??[1,0,0],v=unit(cross(d,u))??normal;
-  for(let j=0;j<n;j++){const q=j*2*Math.PI/n;positions.push(...vadd(p,vadd(vmul(u,Math.cos(q)*r),vmul(v,Math.sin(q)*r))));}
+ for(let i=0;i<rings.length;i++){
+  const [p,d,r]=rings[i],u=unit(cross(d,normal))??[1,0,0],v=unit(cross(d,u))??normal;
+  const at=i/(rings.length-1),joint=Math.exp(-((at-.5)**2)/.009);
+  const belly=Math.sin(Math.PI*at)**2*(1-joint),flex=Math.sin(angle*Math.PI/360)**2;
+  for(let j=0;j<n;j++){
+   const q=j*2*Math.PI/n;
+   const shape=detail?1+belly*(.08+.045*flex)*Math.cos(2*q)-joint*.10*flex*Math.cos(2*q):1;
+   positions.push(...vadd(p,vadd(vmul(u,Math.cos(q)*r*shape),vmul(v,Math.sin(q)*r*shape))));
+  }
  }
  for(let i=0;i<rings.length-1;i++)for(let j=0;j<n;j++){
   const x=i*n+j,y=i*n+(j+1)%n;indices.push(x,y,x+n,y,y+n,x+n);
@@ -250,7 +264,7 @@ export function handDigits(side,grip=0){
  ].map(([y,len,r])=>({radius:r,points:[[0,y,0],[sign*len*.43,y,-curl*.008],[sign*len*(.76-.20*curl),y,-curl*len*.39],[sign*len*(1-.54*curl),y,-curl*len*.60]]}))
  .concat([{radius:.012,points:[[0,-.034,0],[sign*.019,-.049,-.009],[sign*(.044-.013*curl),-.052+.019*curl,-.018-.023*curl]]}]);
 }
-function makeBodyReview(T,root,model,mounts,armorReview=false){
+function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=false){
  const group=new T.Group();group.name='QA / joint-following limb blockout';
  const cloth=new T.MeshStandardMaterial({color:0x53534b,roughness:.86,metalness:0,side:T.DoubleSide});
  const chains=[];
@@ -288,7 +302,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false){
   root.add(hand);root.updateMatrixWorld(true);bone.attach(hand);hands.push({side,pieces});
  }
  root.add(group);
- const vec=new T.Vector3(),stats={};
+ const vec=new T.Vector3(),stats={anatomyDetail,frames:0};
  const samples=[];
  if(armorReview){
   for(const [key,gear] of mounts){
@@ -305,6 +319,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false){
  }
  let elapsed=.2;
  function update(run={},dt=0){
+  stats.frames++;
   root.updateMatrixWorld(true);
   const trunk=torsoBlockout(...trunkBones.map(b=>root.worldToLocal(b.getWorldPosition(vec)).toArray()));
   torso.visible=Boolean(trunk);
@@ -320,11 +335,11 @@ function makeBodyReview(T,root,model,mounts,armorReview=false){
    const lengths=[vlen(vsub(points[1],points[0])),vlen(vsub(points[2],points[1]))];
    if(!chain.rest&&lengths.every(x=>x>.0001))chain.rest=lengths;
    const effort=run.attack>0||run.dodge>0?1:run.guard>0?.7:0;
-   const data=limbSleeve(points,radii,16,chain.rest,effort);
+   const data=limbSleeve(points,radii,anatomyDetail?32:16,chain.rest,effort,anatomyDetail);
    if(!data){mesh.visible=false;stats[name]={valid:false};continue;}
    mesh.visible=true;
    writeMesh(mesh,data);
-   stats[name]={valid:true,angle:data.angle,lengths:data.lengths,radii:data.radii};
+   stats[name]={valid:true,angle:data.angle,lengths:data.lengths,radii:data.radii,vertices:data.positions.length/3,triangles:data.indices.length/3};
    proxies.push({name,points,radii:data.radii});
   }
   // A sampled cross-limb check only: own mount contact and torso are
@@ -1061,7 +1076,7 @@ export async function loadAvatar(T,GLTFLoader){
  const fullBodyCombat=reviewParams.get('fullBodyCombat')==='1'?makeFullBodyCombat(T,root,model):null;
  const handIK=reviewParams.get('handIK')==='1'?makeHandIK(T,root,model):null;
  const footIK=reviewParams.get('footIK')==='1'||balanceReview?makeFootIK(T,root,model,balanceReview):null;
- const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview):null;
+ const bodyReview=reviewParams.get('bodyReview')==='1'||armorReview?makeBodyReview(T,root,model,mounts,armorReview,reviewParams.get('anatomyDetail')==='1'):null;
  if(bodyReview&&!armorReview){model.traverse(o=>{if(o.isSkinnedMesh&&o.material?.name==='Armor')o.visible=false;});for(const key of ['Torso','Hips','UpperArmL','UpperArmR','LowerArmL','LowerArmR','LowerLegL','LowerLegR','PalmL','PalmR']){const gear=mounts.get(key)??mounts.get(key.replace(/([LR])$/,'.$1'));if(gear)gear.visible=false;}}
  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=192;
  const g=canvas.getContext('2d');g.fillStyle='#254f4a';g.fillRect(0,0,128,192);

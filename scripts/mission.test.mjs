@@ -1106,3 +1106,17 @@ test('nape groom anchors roots and capsule contacts push penetrations outside',a
  }
  assert.deepEqual(projectHairCapsules([1,.5,0],capsules),{point:[1,.5,0],contacts:0});
 });
+
+
+test('refined limb sleeves preserve endpoints and closed topology across joint poses',async()=>{
+ const {limbSleeve}=await import('../assets/avatar.mjs');
+ for(const c of [[0,2,0],[.7,1.7,0],[.2,.1,0]]){
+  const points=[[0,0,0],[0,1,0],c],r=[.07,.045,.055,.032];
+  const mesh=limbSleeve(points,r,32,null,1,true),count=mesh.positions.length/3;
+  assert.equal(count,802);assert.equal(mesh.indices.length/3,1600);
+  assert.deepEqual(mesh.positions.slice(-6),[...points[0],...points[2]]);
+  assert.ok(mesh.positions.every(Number.isFinite));
+  const edges=new Map();for(let i=0;i<mesh.indices.length;i+=3){const tri=mesh.indices.slice(i,i+3);for(let j=0;j<3;j++){const key=[tri[j],tri[(j+1)%3]].sort((a,b)=>a-b).join(':');edges.set(key,(edges.get(key)||0)+1);}}
+  assert.ok([...edges.values()].every(x=>x===2));
+ }
+});

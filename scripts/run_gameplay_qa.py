@@ -78,7 +78,7 @@ def main():
                             elif name == "desktop-training":
                                 case_url += "&fullBodyCombat=1&combatReview=1"
                             elif name == "combat-integrated":
-                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1"
+                                case_url += "&combatProfile=1&strikeSampling=1&warriorMaterials=1&headReview=1&highDetailHead=1&faceLookdev=1&facialRig=1&hairGroom=1&hairCollision=1&bodyReview=1&armorReview=1&anatomyDetail=1"
                             page.goto(case_url, wait_until="domcontentloaded", timeout=60000)
                             page.wait_for_function("window.__cwQA && document.querySelector('#cwBoot').hidden", timeout=90000)
                             start = state()
@@ -343,6 +343,8 @@ def main():
                                 check("facial_rig_animated", first["headMesh"]["rigFrames"] > 0 and 0 < first["headMesh"]["maxJawOpen"] <= 1)
                                 check("hair_groom_animated", first["headMesh"]["hairFrames"] > 0 and 0 < first["headMesh"]["maxHairMotion"] <= 1)
                                 check("bone_following_hair_colliders", first["headMesh"]["hairCollision"] and first["headMesh"]["hairColliders"] == 3 and first["headMesh"]["hairCollisionFrames"] > 0)
+                                body = first["bodyReview"]
+                                check("refined_body_anatomy", body is not None and body["anatomyDetail"] and body["frames"] > 1 and body["torso"]["valid"] and all(body[k]["valid"] and body[k]["vertices"] == 802 for k in ["armL", "armR", "legL", "legR"]))
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)
                                 check("integrated_sword_ik_recovered", not first["fullBodyCombat"]["active"])
                                 page.keyboard.press("k")

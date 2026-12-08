@@ -314,3 +314,12 @@ vertices receive at most three projection passes; roots are not moved.
 Unit tests exercise contact, exact-centre fallback and non-contact points.
 Browser QA requires the actual bone proxies to be active. The capsules are
 approximations, not skinned armor collisions, self-collision or a strand solver.
+
+### Refined limb anatomy (V0.78)
+
+`anatomyDetail=1&armorReview=1` enables 25 rings × 32 radial segments plus
+caps per limb (802 vertices, 1,600 triangles). Bounded angle-dependent
+elliptical cross sections approximate muscle belly and joint compression;
+the original skeleton and gameplay remain authoritative. Armor review keeps
+existing garments and overlays the diagnostic surface. This is not a
+production skin-weighted body or biomechanical muscle simulation.
