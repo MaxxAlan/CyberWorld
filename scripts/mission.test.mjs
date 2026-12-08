@@ -693,3 +693,31 @@ test('physics LOD skips distant mutual collisions but retains terrain and mixed-
  assert.ok(Math.abs(bodies[5].p[0]-bodies[4].p[0])>=.39999);
  assert.ok(Math.abs(bodies[3].p[0]-bodies[2].p[0])<.3);
 });
+
+test('resting fragments sleep, stop integration, and follow shrinking ground proxies',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const a=fragment([0,.2,0],[0,0,0]);
+ for(let i=0;i<30;i++)advanceFragments([a],1/60,()=>0,{sleep:true});
+ assert.equal(a.sleepState.sleeping,true);
+ let s=advanceFragments([a],1/60,()=>0,{sleep:true});
+ assert.equal(s.integrated,0);assert.equal(s.sleeping,1);
+ a.radius=.1;s=advanceFragments([a],1/60,()=>0,{sleep:true});
+ assert.equal(a.p[1],.1);assert.equal(s.integrated,0);
+});
+test('moving fragments wake resting collision partners',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const a=fragment([0,.2,0],[0,0,0]);
+ for(let i=0;i<30;i++)advanceFragments([a],1/60,()=>0,{sleep:true});
+ const b=fragment([-.39,.2,0],[2,0,0]);
+ const s=advanceFragments([a,b],1/60,()=>0,{sleep:true,optimized:true});
+ assert.ok(s.woken>=1);assert.equal(a.sleepState.sleeping,false);assert.ok(a.v[0]>0);
+});
+test('sleep scheduler skips integration and resting pairs without moving settled fragments',async()=>{
+ const {advanceFragments}=await import('../assets/fracture.mjs');
+ const bodies=Array.from({length:48},(_,i)=>fragment([i*.41,.2,0],[0,0,0]));
+ for(let i=0;i<30;i++)advanceFragments(bodies,1/60,()=>0,{sleep:true});
+ const positions=bodies.map(b=>[...b.p]);
+ const s=advanceFragments(bodies,1/60,()=>0,{sleep:true});
+ assert.equal(s.sleeping,48);assert.equal(s.integrated,0);assert.equal(s.sleepSkipped,s.baseline);
+ assert.deepEqual(bodies.map(b=>b.p),positions);
+});

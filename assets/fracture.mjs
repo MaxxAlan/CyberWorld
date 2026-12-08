@@ -114,16 +114,40 @@ export function spatialPairs(bodies){
  }
  return pairs.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
 }
+// Resting bodies remain in the broadphase so moving fragments can wake them.
+ // Sleep state lives on the persistent body even when the render radius changes.
+export function fragmentSleepState(){return {sleeping:false,quiet:0};}
+export function updateFragmentSleep(a,h,grounded){
+ const s=a.sleepState;
+ if(!s||s.sleeping)return false;
+ if(grounded&&Math.hypot(...a.v)<.075)s.quiet+=h;
+ else s.quiet=0;
+ if(s.quiet<.25)return false;
+ s.sleeping=true;a.v.fill(0);return true;
+}
 export function advanceFragments(bodies,dt,terrain,options={}){
+ const sleep=options.sleep===true;
+ if(sleep)for(const a of bodies)a.sleepState??=fragmentSleepState();
+ const resting=a=>sleep&&a.sleepState.sleeping;
+ const wake=a=>{if(!sleep)return false;const was=a.sleepState.sleeping;a.sleepState.sleeping=false;a.sleepState.quiet=0;return was;};
  const optimized=options.optimized===true,observer=options.observer;
  const lod=optimized&&Array.isArray(observer)&&observer.length===3&&observer.every(Number.isFinite);
  const range=18;
  const step=Math.max(0,Math.min(.05,Number.isFinite(dt)?dt:0));
- if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0};
+ if(!step)return {pairs:0,contacts:0,ground:0,candidates:0,baseline:0,lodSkipped:0,sleeping:bodies.filter(resting).length,integrated:0,sleepSkipped:0,woken:0};
  const substeps=Math.ceil(step/(1/120)),h=step/substeps;
- let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0;
+ let pairs=0,contacts=0,ground=0,candidates=0,baseline=0,lodSkipped=0,integrated=0,sleepSkipped=0,woken=0;
  for(let n=0;n<substeps;n++){
-  for(const a of bodies){a.v[1]-=9.81*h;for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;}
+  for(const a of bodies){
+   if(resting(a)){
+    // Follow the supporting terrain while the visible fragment shrinks.
+    const floor=terrain(a.p[0],a.p[2])+a.radius;
+    if(Number.isFinite(floor)){a.p[1]=floor;continue;}
+    if(wake(a))woken++;
+   }
+   integrated++;a.v[1]-=9.81*h;for(let k=0;k<3;k++)a.p[k]+=a.v[k]*h;
+  }
+  const grounded=new Set();
   for(let pass=0;pass<3;pass++){
    baseline+=bodies.length*(bodies.length-1)/2;
    const near=lod?bodies.map(b=>Math.hypot(...b.p.map((v,k)=>v-observer[k]))<=range+b.radius):null;
@@ -131,18 +155,21 @@ export function advanceFragments(bodies,dt,terrain,options={}){
     candidates++;
     if(near&&!near[i]&&!near[j]){lodSkipped++;return;}
     const a=bodies[i],b=bodies[j],r=a.radius+b.radius;
+    if(resting(a)&&resting(b)){sleepSkipped++;return;}
     // Cheap axis rejection before calculating square roots.
     if(a.p.some((x,k)=>Math.abs(x-b.p[k])>=r))return;
-    pairs++;if(fragmentContact(a,b))contacts++;
+    pairs++;if(fragmentContact(a,b)){contacts++;if(sleep){if(wake(a))woken++;if(wake(b))woken++;}}
    }
    if(optimized){for(const [i,j] of spatialPairs(bodies))check(i,j);}
    else{for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++)check(i,j);}
-   for(const a of bodies)if(fragmentGround(a,terrain))ground++;
+   grounded.clear();
+   for(const a of bodies)if(!resting(a)&&fragmentGround(a,terrain)){ground++;grounded.add(a);}
   }
+  if(sleep)for(const a of bodies)updateFragmentSleep(a,h,grounded.has(a));
  }
- return {pairs,contacts,ground,candidates,baseline,lodSkipped};
+ return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false){
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false){
  const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
@@ -182,7 +209,7 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    // Radius is measured about the fragment pivot, not geometry.boundingSphere.center.
    let radius=.02;for(let i=0;i<pos.length;i+=3)radius=Math.max(radius,Math.hypot(pos[i],pos[i+1],pos[i+2]));
    const density=profile.density??1,invMass=1/Math.max(.001,density*radius**3);
-   const body={p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag};
+   const body={p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag,sleepState:fragmentSleepState()};
    fragments.push({mesh,v,body,age:0,profile,spin:dir.x*2+1});emitted++;triangles+=part.triangles.length;
   }
   return parts.length;
@@ -193,8 +220,8 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    for(let i=fragments.length-1;i>=0;i--){const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life)remove(i);}
    // Shrinking render meshes use matching shrinking proxies.
    const bodies=fragments.map(f=>({...f.body,radius:f.body.radius*Math.min(1,(f.profile.life-f.age)*3)}));
-   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer});
-   for(const f of fragments){f.mesh.position.fromArray(f.body.p);f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
+   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer,sleep});
+   for(const f of fragments){f.mesh.position.fromArray(f.body.p);if(!sleep||!f.body.sleepState.sleeping){f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;}f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
    return;
   }
   for(let i=fragments.length-1;i>=0;i--){
