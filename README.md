@@ -785,3 +785,25 @@ retention policy yet. Five mock-client contract tests are included in CI.
 The module is not wired to real combat, trade or quest events yet; there
 is no client endpoint, recursive gossip, NPC decision integration,
 distributed queue, reputation decay or production database acceptance.
+
+### Contextual NPC decision engine (V1.13)
+
+Apply `server/schema/world-decision.sql` after the social migration.
+Set WORLD_SOCIAL_DECISIONS=1 on the development scheduler to evaluate
+contextual intentions after each successful schedule tick. The query
+reads at most 200 generated NPCs and eight recent memories per NPC,
+including direct reputation and acquaintance links. Recent direct
+threats take priority over routine, guards may investigate hearsay,
+trusted subjects may receive offers of help, and known contacts may
+receive social intentions during social time. Stale and future memories
+are excluded. The deterministic selection stores one intent per NPC
+with monotonic world minutes, independently of its scheduled action.
+Seven contract tests are wired into CI. The seven cases were also
+executed from the committed source using a JavaScript assertion harness
+with mocked SQL; this is not Node test runner or PostgreSQL acceptance.
+
+These are symbolic intentions, not executed combat, navigation, trade,
+dialogue or quest actions. The separate schedule and intent transactions
+may complete at different times; retry can recover an incomplete tick.
+No spatial proximity checks, actual gameplay event ingestion, real
+database acceptance, or public game changes are claimed.
