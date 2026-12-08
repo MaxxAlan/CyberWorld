@@ -1,8 +1,9 @@
+import {parsePopulationAddress} from './world-population.mjs';
 import {settleLife} from './world-life.mjs';
 import {settleSurvival} from './world-survival.mjs';
 import {stepDynamicEconomy} from './world-dynamic-economy.mjs';
 const validMinute=m=>Number.isSafeInteger(m)&&m>=0;
-const id=/^cw:npc:[0-9]{8}$/;
+
 const bounded=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
 export const FOOD_PRICE=2;
 export const GOODS_PRICE=3;
@@ -15,7 +16,7 @@ export function stepEconomy(input){
   if(!Array.isArray(input)||input.length>200)throw new RangeError('invalid shard batch');
   const seen=new Set();
   const rows=input.map(row=>{
-    if(!id.test(row.npc_id||'')||seen.has(row.npc_id)||
+    if(!parsePopulationAddress(row.npc_id)||seen.has(row.npc_id)||
       !bounded(row.coin,1000000)||!bounded(row.food,1000)||!bounded(row.goods,1000)||!bounded(row.hunger,100))
       throw new TypeError('invalid economy row');
     seen.add(row.npc_id);return {...row};
