@@ -1132,3 +1132,15 @@ test('joint corrective masks preserve rigid areas and bounded flex weights',asyn
  assert.equal(jointFlexWeight([0,0,0],[0,1,0],[0,0,0]),1);
  assert.equal(jointFlexWeight([0,0,0],[0,0,0],[0,1,0]),0);
 });
+
+
+test('rig resolver accepts authored and GLTFLoader-sanitized bone names',async()=>{
+ const {findRigBone}=await import('../assets/avatar.mjs');
+ const l={isBone:true,name:'UpperArmL'},r={isBone:true,name:'UpperArm.R'},n={isBone:true,name:'Neck'};
+ const objects=new Map([[l.name,l],[r.name,r],[n.name,n],['LowerLegL',{isBone:false}]]);
+ const model={getObjectByName:name=>objects.get(name)};
+ assert.equal(findRigBone(model,'UpperArm.L'),l);
+ assert.equal(findRigBone(model,'UpperArmR'),r);
+ assert.equal(findRigBone(model,'Neck'),n);
+ assert.equal(findRigBone(model,'LowerLeg.L'),null);
+});

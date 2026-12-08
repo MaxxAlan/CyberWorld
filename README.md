@@ -334,3 +334,14 @@ scale, and driven by the animated bend angle. The source skin weights, mesh
 connectivity, and skeleton are preserved. This is a limited volume-loss
 correction prototype, not dual-quaternion skinning, a collision solver or
 artist-authored corrective shapes. Browser QA checks target counts and motion.
+
+### Rig alias hotfix and armor audit (V0.80)
+
+V0.77 packaged browser QA failed only at the three bone-following hair
+colliders gate. The new resolver handles dotted source names and GLTFLoader's
+sanitized runtime names and rejects non-bone objects. Hair and weighted joint
+correction share that resolver. The existing sampled armor review now records
+mesh/proxy counts and audit frames; integrated browser QA requires nonempty
+armor coverage. Cross-limb penetration candidates are diagnostics, not a
+physical collision correction. No mesh displacement or combat constraints
+were added in this hotfix. Full CI acceptance remains required.

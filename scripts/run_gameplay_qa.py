@@ -347,6 +347,8 @@ def main():
                                 check("weighted_joint_correction", correction is not None and correction["meshes"] == 2 and correction["targets"] == 6 and correction["affectedVertices"] > 100 and correction["frames"] > 0 and 0 < correction["maxWeight"] <= 1 and correction["maxDisplacement"] <= .012)
                                 body = first["bodyReview"]
                                 check("refined_body_anatomy", body is not None and body["anatomyDetail"] and body["frames"] > 1 and body["torso"]["valid"] and all(body[k]["valid"] and body[k]["vertices"] == 802 for k in ["armL", "armR", "legL", "legR"]))
+                                armor = body["armor"]
+                                check("armor_cross_limb_audit", armor["proxyCount"] == 4 and armor["meshCount"] > 0 and armor["sampledVertices"] > 0 and armor["frames"] > 0)
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)
                                 check("integrated_sword_ik_recovered", not first["fullBodyCombat"]["active"])
                                 page.keyboard.press("k")

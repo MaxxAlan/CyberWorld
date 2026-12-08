@@ -41,11 +41,21 @@ export function jointFlexWeight(a,b,c){
  const dot=Math.max(-1,Math.min(1,u.reduce((s,x,i)=>s+x*v[i],0)));
  return (1-dot)*.5;
 }
+// GLTFLoader sanitizes node names for animation track paths. Accept both
+// the authored dotted names and the sanitized runtime names, but only bones.
+export function findRigBone(model,name){
+ const aliases=[name,name.replace(/\.([LR])$/,'$1'),name.replace(/(?<!\.)([LR])$/,'.$1')];
+ for(const alias of new Set(aliases)){
+  const node=model.getObjectByName(alias);
+  if(node?.isBone)return node;
+ }
+ return null;
+}
 function makeJointCorrection(T,model,root,scale){
  const bindings=[],stats={meshes:0,targets:0,affectedVertices:0,frames:0,maxWeight:0,maxDisplacement:0};
  const pairs=[];
  for(const side of ['L','R'])for(const type of ['Arm','Leg']){
-  const bones=[`Upper${type}.${side}`,`Lower${type}.${side}`,`${type==='Arm'?'Palm':'Foot'}.${side}`].map(n=>model.getObjectByName(n));
+  const bones=[`Upper${type}.${side}`,`Lower${type}.${side}`,`${type==='Arm'?'Palm':'Foot'}.${side}`].map(n=>findRigBone(model,n));
   if(bones.every(b=>b?.isBone))pairs.push({name:type+side,bones});
  }
  model.traverse(mesh=>{
@@ -414,7 +424,7 @@ function makeBodyReview(T,root,model,mounts,armorReview=false,anatomyDetail=fals
      if(clearance<-.008){penetrating++;maxDepth=Math.max(maxDepth,-clearance);pairs.add(key+' / '+other.name);}
     }
    }
-   stats.armor={sampledVertices:checked,penetratingPairs:penetrating,maxDepth,candidates:[...pairs]};
+   stats.armor={sampledVertices:checked,penetratingPairs:penetrating,maxDepth,candidates:[...pairs],proxyCount:proxies.length,meshCount:samples.length,frames:(stats.armor?.frames??0)+1};
   }
  }
  function writeMesh(mesh,data){
@@ -1063,7 +1073,7 @@ export async function loadAvatar(T,GLTFLoader){
   const candidate=makeHeadCandidate(T,headParams.get('highDetailHead')==='1',headParams.get('faceLookdev')==='1',headParams.get('facialRig')==='1',headParams.get('hairGroom')==='1',headParams.get('hairCollision')==='1'&&headParams.get('hairGroom')==='1'),bone=model.getObjectByName('Head');
   if(bone?.isBone){root.add(candidate);root.updateMatrixWorld(true);bone.attach(candidate);
    const helmet=mounts.get('Head');if(helmet)helmet.visible=false;headCandidate=true;headMeshStats=candidate.userData.meshStats;
-   const neck=model.getObjectByName('Neck'),left=model.getObjectByName('UpperArm.L'),right=model.getObjectByName('UpperArm.R');
+   const neck=findRigBone(model,'Neck'),left=findRigBone(model,'UpperArm.L'),right=findRigBone(model,'UpperArm.R');
    faceStep=(time,dt,run,moving)=>{
     const capsules=[];
     if(headMeshStats.hairCollision&&neck&&left&&right){
