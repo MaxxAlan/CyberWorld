@@ -2,7 +2,7 @@ import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover
 import {createSound,createEffects,createWeaponTrail,createWeaponContact} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
-import {createDestruction} from './destruction.mjs';
+import {createDestruction,materialProfile,contactMaterial} from './destruction.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
 export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
@@ -32,7 +32,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  shadowDisc.rotation.x=-Math.PI/2; scene.add(avatar.root,shadowDisc);
  const contactEntries=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest)/.test(o.name)).map((o,i)=>{const b=new THREE.Box3().setFromObject(o);return {o,id:o.name+'#'+i,min:b.min.toArray(),max:b.max.toArray()};});
  const contactBoxes=contactEntries.map(({id,min,max})=>({id,min,max}));
- const params=new URLSearchParams(location.search),qa=params.has('qa'),motionReview=params.get('motionReview')==='1',comboReview=params.get('comboReview')==='1',combo=makeCombo(),trailReview=params.get('trailReview')==='1',weaponTrail=trailReview?createWeaponTrail(THREE,scene):null,destruction=params.get('destructionReview')==='1'?createDestruction(THREE,scene,contactEntries):null,softBody=params.get('softBodyReview')==='1'?createSoftBodyReview(THREE,contactEntries,id=>!destruction||destruction.alive(id)):null,weaponContact=params.get('weaponContact')==='1'||destruction||softBody?createWeaponContact(contactBoxes,id=>!destruction||destruction.alive(id),id=>destruction?.groupKey(id)??id):null,skinRagdoll=params.get('skinRagdoll')==='1',capsuleReview=params.get('capsuleReview')==='1',ragdollCollision=params.get('ragdollCollision')==='1'||capsuleReview,ragdoll=params.get('ragdollReview')==='1'||skinRagdoll||ragdollCollision?createRagdollReview(THREE,scene,ragdollCollision?{selfCollision:true,capsuleCollision:capsuleReview,boxes:contactBoxes,isBoxActive:id=>!destruction||destruction.alive(id)}:{}):null;let orient=0,snap=true,velocity={x:0,z:0};
+ const params=new URLSearchParams(location.search),qa=params.has('qa'),motionReview=params.get('motionReview')==='1',comboReview=params.get('comboReview')==='1',combo=makeCombo(),trailReview=params.get('trailReview')==='1',weaponTrail=trailReview?createWeaponTrail(THREE,scene):null,materialReview=params.get('materialReview')==='1',destruction=params.get('destructionReview')==='1'||materialReview?createDestruction(THREE,scene,contactEntries,materialReview):null,softBody=params.get('softBodyReview')==='1'?createSoftBodyReview(THREE,contactEntries,id=>!destruction||destruction.alive(id)):null,weaponContact=params.get('weaponContact')==='1'||destruction||softBody?createWeaponContact(contactBoxes,id=>!destruction||destruction.alive(id),id=>destruction?.groupKey(id)??id):null,skinRagdoll=params.get('skinRagdoll')==='1',capsuleReview=params.get('capsuleReview')==='1',ragdollCollision=params.get('ragdollCollision')==='1'||capsuleReview,ragdoll=params.get('ragdollReview')==='1'||skinRagdoll||ragdollCollision?createRagdollReview(THREE,scene,ragdollCollision?{selfCollision:true,capsuleCollision:capsuleReview,boxes:contactBoxes,isBoxActive:id=>!destruction||destruction.alive(id)}:{}):null;let orient=0,snap=true,velocity={x:0,z:0};
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
@@ -172,7 +172,10 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(weaponContact){
    const hits=weaponContact.step(blade,swordActive?run.attack:0,terrainHeight);
    const broken=destruction?.hit(hits)??[];softBody?.hit(hits);
-   if(broken.length)effects.burst(...broken[0].point,0xe8bc82);
+   if(materialReview&&(broken.length||hits.length)){
+    const h=broken[0]??hits[0],kind=broken.length?h.kind:contactMaterial(h.kind==='terrain'?'terrain':contactEntries.find(e=>e.id===h.id)?.o.name??'');
+    const profile=materialProfile(kind);effects.burst(...h.point,profile.color);sound.sfx(profile.sound);
+   }else if(broken.length)effects.burst(...broken[0].point,0xe8bc82);
    else if(hits.length){const h=hits[0];effects.burst(...h.point,h.kind==='terrain'?0xd2bb93:0xffd890);}
   }
   walkDistance+=dist;

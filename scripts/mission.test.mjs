@@ -581,3 +581,22 @@ test('elastic impacts are bounded and fixed-step deterministic',async()=>{
  assert.deepEqual(a.points,b.points);
  assert.equal(a.advance(10),6);a.reset();assert.deepEqual(a.points,v);
 });
+
+test('material profiles classify contact surfaces and vary gameplay durability',async()=>{
+ const {materialProfile,contactMaterial}=await import('../assets/destruction.mjs');
+ assert.equal(contactMaterial('Practice target | straw effigy'),'straw');
+ assert.equal(contactMaterial('Practice target | body'),'metal');
+ assert.equal(contactMaterial('Armour chest | timber body'),'wood');
+ assert.equal(contactMaterial('Armour chest | plinth'),'stone');
+ assert.equal(contactMaterial('terrain'),'stone');
+ assert.ok(materialProfile('metal').durability>materialProfile('straw').durability);
+ assert.ok(materialProfile('metal').bounce>materialProfile('wood').bounce);
+});
+test('material-dependent durability restores each original maximum',async()=>{
+ const {createDurability,materialProfile}=await import('../assets/destruction.mjs');
+ const h=createDurability(['straw','metal'],id=>materialProfile(id).durability);
+ h.hit(['straw','metal']);assert.deepEqual(h.hit(['straw','metal']),['straw']);
+ assert.equal(h.stats().health.metal,3);
+ assert.equal(h.alive('stone'),true);
+ h.reset();assert.deepEqual(h.stats().health,{straw:2,metal:5});
+});

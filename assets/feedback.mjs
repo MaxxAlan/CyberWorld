@@ -48,6 +48,10 @@ export function createSound(){
   strike:()=>{noise(.17,.34,1650);tone(260,95,.14,.075,'triangle');},
   warn:()=>{tone(118,69,.48,.25,'triangle');tone(148,95,.35,.11,'sine',.14);},
   damage:()=>{noise(.22,.31,240,'lowpass');tone(88,42,.24,.20,'triangle');},
+  impactStraw:()=>noise(.12,.18,850,'lowpass'),
+  impactWood:()=>{noise(.09,.21,650);tone(180,85,.09,.065,'triangle');},
+  impactStone:()=>{noise(.15,.24,1200);tone(95,55,.12,.06,'triangle');},
+  impactMetal:()=>{noise(.07,.18,2600,'highpass');tone(1550,1240,.22,.085);tone(2150,1880,.15,.035);},
   core:()=>{tone(415,660,.19,.13);tone(640,835,.29,.10,'sine',.03);noise(.1,.13,1120);},
   reward:()=>{[329,440,587].forEach((x,i)=>tone(x,x*.98,.42,.16,'sine',i*.09));},
   gate:()=>{noise(.9,.32,290,'lowpass');tone(82,54,.95,.23);[294,440,587].forEach((x,i)=>tone(x,x*1.015,.75,.16,'sine',.13+i*.12));}
