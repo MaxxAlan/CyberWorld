@@ -94,7 +94,7 @@ export function createNPCEconomy(pool,{dynamic=false,survival=false,life=false}=
         await db.query(`INSERT INTO world_npc_death(npc_id,world_hour,cause,heir_id,transferred)
           SELECT npc_id,$2,cause,heir_id,transferred FROM jsonb_to_recordset($1::jsonb)
           AS r(npc_id text,cause text,heir_id text,transferred jsonb)`,[JSON.stringify(deaths.deaths),hour]);
-        const retired=await db.query("UPDATE world_entity SET profile=jsonb_set(profile,'{lifeStatus}','\\"dead\\"'::jsonb),revision=revision+1 WHERE entity_id=ANY($1::text[]) AND COALESCE(profile->>'lifeStatus','alive')<>'dead'",[ids]);
+        const retired=await db.query("UPDATE world_entity SET profile=jsonb_set(profile,'{lifeStatus}',to_jsonb('dead'::text)),revision=revision+1 WHERE entity_id=ANY($1::text[]) AND COALESCE(profile->>'lifeStatus','alive')<>'dead'",[ids]);
         if(retired.rowCount!==ids.length)throw Error('LIFE_WRITE_CONFLICT');
       }
       if(dynamic)await db.query('INSERT INTO world_market_hour(shard,world_hour,report) VALUES($1,$2,$3::jsonb)',
