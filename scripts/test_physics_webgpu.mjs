@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -495,4 +495,28 @@ test('strong tensile load disconnects both faces without healing',async()=>{
  assert.equal(m.broken,48*16);assert.equal(m.splitBodies,48);assert.equal(m.maxComponents,2);
  assert.ok(last.damage.every((v,i)=>v>=first.damage[i])&&m.finite&&m.maxGroundPenetration<1e-5);
  assert.equal((await probeDestructionGPU({gpu:null})).backend,'cpu');
+});
+
+test('fragment component IDs and mass proxy remain consistent for intact and split bodies',()=>{
+ for(const load of [.01,.65]){
+  const f=makeBreakableFixture(48,load),r=destructionReference(f,120),c=fragmentComponents(f,r);
+  for(let i=0;i<48;i++){
+   const l=c.labels.slice(i*8,i*8+8);assert.equal(new Set(l).size,load<.1?1:2);
+   let mass=0;
+   for(let k=0;k<8;k++)mass+=c.fragments[(i*8+k)*8+3];
+   assert.equal(mass,8);
+   for(let k=0;k<8;k++){const o=(i*8+l[k])*8,p=(i*8+k)*8;assert.ok(Math.hypot(...[0,1,2].map(j=>r.state[p+j]-c.fragments[o+j]))+r.state[p+3]<=c.fragments[o+7]+1e-5);}
+  }
+ }
+});
+test('fragment IDs handle isolated particles and transitive connectivity',()=>{
+ const f=makeBreakableFixture(1),r={state:f.state,damage:new Float32Array(f.bonds.length).fill(1)};
+ const a=fragmentComponents(f,r);assert.deepEqual(Array.from(a.labels),[0,1,2,3,4,5,6,7]);
+ for(const [x,y] of [[0,7],[6,7],[2,6]])r.damage[f.bonds.findIndex(e=>e.a===x&&e.b===y)]=0;
+ const b=fragmentComponents(f,r);assert.deepEqual(Array.from(b.labels),[0,1,0,3,4,5,0,0]);assert.equal(b.fragments[3],4);
+});
+test('fragment summary returns mean particle velocity and conservative radius',()=>{
+ const f=makeBreakableFixture(1),r={state:f.state.slice(),damage:f.damage};
+ for(let i=0;i<8;i++)r.state[i*8+4]-=1/120;
+ const c=fragmentComponents(f,r);assert.ok(Math.abs(c.fragments[4]-1)<1e-5);assert.equal(c.fragments[3],8);assert.ok(c.fragments[7]>.5);
 });
