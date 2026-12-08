@@ -33,6 +33,7 @@ export const CASES=[
  ['armor-broadphase-resident','probeArmorBroadphaseGPU',{}],
  ['armor-contact-resident','probeArmorContactsGPU',{}],
  ['armor-impulse-resident','probeArmorImpulseGPU',{}],
+ ['armor-crowd-batch','probeArmorCrowdGPU',{characters:[10,50,100,200],rounds:3}],
  ['shared-gameplay-device','probeSharedGameplayGPU',{}],
  ['scheduled-gameplay-device','probeScheduledGameplayGPU',{}],
  ['unified-physics-stress','probeUnifiedPhysicsStress',{rounds:12}]
@@ -79,7 +80,7 @@ export async function runWebGPUQA(physics,{gpu=globalThis.navigator?.gpu,notify=
    const result=await physics[fn]({gpu:checkedGPU,counts:[48],samples:1,...options});
    row={name,pass:evaluateProbe(result),result};
   }catch(e){row={name,pass:false,error:String(e?.message??e)};}
-  out.cases.push(row);notify({stage:'probe',name,pass:row.pass,status:row.result?.status,...(!row.pass?{error:row.error??row.result?.error,rows:row.result?.rows}: {})});
+  out.cases.push(row);notify({stage:'probe',name,pass:row.pass,status:row.result?.status,...(!row.pass?{error:row.error??row.result?.error,rows:row.result?.rows}:name==='armor-crowd-batch'?{rows:row.result.rows}: {})});
  }
  out.status=out.shaders.length>0&&out.shaders.every(r=>r.pass)&&out.cases.length===CASES.length&&out.cases.every(r=>r.pass)?'verified':'failed';
  return out;

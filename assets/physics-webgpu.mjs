@@ -3514,3 +3514,107 @@ export async function probeArmorImpulseGPU({gpu=globalThis.navigator?.gpu}={}){
  }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
  finally{session?.dispose();}
 }
+
+// Batched independent avatar-local armor proxies. No cross-avatar contacts.
+// Fuse the sphere tests and impulse gather instead of storing dense tables.
+export const ARMOR_CROWD_WGSL=`
+@group(0) @binding(0) var<storage,read> spheres: array<vec4<f32>>;
+@group(0) @binding(1) var<storage,read> motion: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> settings: vec4<f32>;
+@group(0) @binding(3) var<storage,read_write> result: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+ let i=id.x;
+ if(i>=arrayLength(&spheres)){return;}
+ let base=(i/16u)*16u;
+ let a=spheres[i];
+ let av=motion[i];
+ var delta=vec3<f32>(0.0);
+ var count=0.0;
+ for(var j=base;j<base+16u;j++){
+  let bv=motion[j];
+  if(j==i || av.w<=0.0 || bv.w<=0.0 || av.w==bv.w){continue;}
+  let b=spheres[j];
+  let diff=a.xyz-b.xyz;
+  let dist=length(diff);
+  let depth=a.w+b.w-dist;
+  if(depth<=0.008){continue;}
+  var normal=select(vec3<f32>(1.0,0.0,0.0),vec3<f32>(-1.0,0.0,0.0),i<j);
+  if(dist>1e-8){normal=diff/dist;}
+  let v=av.xyz-bv.xyz;
+  let vn=dot(v,normal);
+  let impulse=clamp(-1.1*vn+0.2*min(depth,0.025)/settings.x,0.0,1.5);
+  let tangent=v-normal*vn;
+  let speed=length(tangent);
+  let friction=min(speed,0.35*impulse);
+  delta+=normal*impulse;
+  if(speed>1e-8){delta-=tangent*(friction/speed);}
+  count+=1.0;
+ }
+ let speed=length(delta);
+ if(speed>1.5){delta*=1.5/speed;}
+ result[i]=vec4<f32>(delta,count);
+}
+`;
+export function makeArmorCrowdFixture(characters,frame=0){
+ if(!Number.isInteger(characters)||characters<1||characters>200||!Number.isInteger(frame)||frame<0||frame>1000)throw Error('invalid armor crowd fixture');
+ const spheres=new Float32Array(characters*16*4),motion=new Float32Array(spheres.length);
+ for(let c=0;c<characters;c++)for(let i=0;i<16;i++){
+  const k=(c*16+i)*4,phase=c*.31+frame*.13+i*.4;
+  spheres.set([(i%4)*.037+Math.sin(phase)*.004,1+Math.floor(i/4)*.041,Math.cos(phase)*.007,.038],k);
+  motion.set([Math.sin(phase)*.6,Math.cos(phase)*.4,Math.sin(phase*.7)*.2,1+i%4],k);
+ }
+ return {characters,spheres,motion,dt:Math.fround(.2)};
+}
+export function armorCrowdReference(f){
+ if(!Number.isInteger(f.characters)||f.characters<1||f.characters>200||f.spheres.length!==f.characters*64||f.motion.length!==f.spheres.length||!Number.isFinite(f.dt)||f.dt<=0)throw Error('invalid crowd state');
+ const out=new Float32Array(f.spheres.length);
+ for(let c=0;c<f.characters;c++){
+  const k=c*64,s=f.spheres.subarray(k,k+64),m=f.motion.subarray(k,k+64);
+  out.set(armorImpulseReference(armorContactTableReference(s),m,f.dt),k);
+ }
+ return out;
+}
+export async function probeArmorCrowdGPU({gpu=globalThis.navigator?.gpu,characters=[10,50,100,200],rounds=3,now=()=>performance.now()}={}){
+ const report={backend:'cpu',status:'unavailable',scope:'synthetic independent avatar-local armor proxies; no animation, renderer, or cross-NPC contacts',rows:[]};
+ if(!gpuCapability(gpu).available)return report;
+ if(!Number.isInteger(rounds)||rounds<1||rounds>10||!Array.isArray(characters)||!characters.length||characters.some(n=>!Number.isInteger(n)||n<1||n>200))throw Error('invalid crowd benchmark');
+ const manager=createGameplayGPUManager(gpu);let lease=null;
+ try{
+  lease=await manager.acquire();if(!lease)return report;
+  const device=lease.device,U=globalThis.GPUBufferUsage,M=globalThis.GPUMapMode;
+  const module=device.createShaderModule({code:ARMOR_CROWD_WGSL});
+  const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+  // A single set of resident buffers is allocated per benchmark size.
+  // Reserve the maximum simultaneously resident capacity once.
+  const max=Math.max(...characters)*16*16;
+  lease.reserve(max*4+16);
+  for(const count of characters){
+   const bytes=count*16*16,groups=Math.ceil(count*16/64),buffers=[];
+   if(bytes>device.limits.maxStorageBufferBindingSize||groups>device.limits.maxComputeWorkgroupsPerDimension)throw Error('crowd GPU limits exceeded');
+   const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
+   try{
+    const s=alloc(bytes,U.STORAGE|U.COPY_DST),m=alloc(bytes,U.STORAGE|U.COPY_DST),settings=alloc(16,U.UNIFORM|U.COPY_DST),out=alloc(bytes,U.STORAGE|U.COPY_SRC),read=alloc(bytes,U.MAP_READ|U.COPY_DST);
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[s,m,settings,out].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    async function dispatch(f){
+     device.queue.writeBuffer(s,0,f.spheres);device.queue.writeBuffer(m,0,f.motion);device.queue.writeBuffer(settings,0,new Float32Array([f.dt,0,0,0]));
+     const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
+     encoder.copyBufferToBuffer(out,0,read,0,bytes);device.queue.submit([encoder.finish()]);
+     await read.mapAsync(M.READ);try{return new Float32Array(read.getMappedRange()).slice();}finally{read.unmap();}
+    }
+    await dispatch(makeArmorCrowdFixture(count)); // warmup excluded
+    const cpu=[],gpuTimes=[];let parity=true,maxError=0,bounded=true,contacts=0;
+    for(let r=0;r<rounds;r++){
+     const fixture=makeArmorCrowdFixture(count,r+1);
+     let start=now();const expected=armorCrowdReference(fixture);cpu.push(now()-start);
+     start=now();const actual=await dispatch(fixture);gpuTimes.push(now()-start);
+     const comparison=compareGPUResult(actual,expected,2e-4);parity&&=comparison.pass;maxError=comparison.maxError===null?Infinity:Math.max(maxError,comparison.maxError);
+     for(let k=0;k<actual.length;k+=4){bounded&&=Math.hypot(actual[k],actual[k+1],actual[k+2])<=1.50001;contacts+=actual[k+3];}
+    }
+    report.rows.push({pass:parity&&bounded&&contacts>0,characters:count,proxies:count*16,bufferBytes:bytes*4+16,contacts,maxError:Number.isFinite(maxError)?maxError:null,cpu:physicsLatencySummary(cpu),gpuRoundTrip:physicsLatencySummary(gpuTimes)});
+   }finally{for(const b of buffers)b.destroy();}
+  }
+  return {...report,status:report.rows.every(r=>r.pass)?'verified':'parity-failed',reservedBytes:manager.stats().peakAllocatedBufferBytes};
+ }catch(e){return {...report,status:'failed',error:String(e?.message??e)};}
+ finally{lease?.release();}
+}

@@ -793,3 +793,17 @@ test('armor impulse reference excludes same limb and clamps velocity changes',as
  motion=packArmorMotion([[1,1,0,1],[-1,0,0,1]],4,.1);out=armorImpulseReference(table,motion.data,motion.settings[0]);assert.ok(out.every(x=>x===0));
  assert.equal((await probeArmorImpulseGPU({gpu:null})).status,'unavailable');
 });
+
+
+test('armor crowd reference scales independently through 200 characters',async()=>{
+ const {makeArmorCrowdFixture,armorCrowdReference,probeArmorCrowdGPU}=await import('../assets/physics-webgpu.mjs');
+ const single=armorCrowdReference(makeArmorCrowdFixture(1,2));
+ for(const n of [10,50,100,200]){
+  const f=makeArmorCrowdFixture(n,2),out=armorCrowdReference(f);
+  assert.equal(out.length,n*64);assert.deepEqual(out.slice(0,64),single);
+  assert.ok(out.every(Number.isFinite));
+  for(let i=0;i<out.length;i+=4)assert.ok(Math.hypot(...out.subarray(i,i+3))<=1.50001);
+  assert.ok(out.some((x,i)=>i%4===3&&x>0));
+ }
+ assert.throws(()=>makeArmorCrowdFixture(201));assert.equal((await probeArmorCrowdGPU({gpu:null})).status,'unavailable');
+});

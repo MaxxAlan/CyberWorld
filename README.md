@@ -530,3 +530,16 @@ and CPU candidates. The CPU still computes its own candidate and audit;
 this is guarded visual application, not a GPU-only solver. Ordinary
 play may produce zero accepted GPU offsets. Browser acceptance remains
 pending and actual acceleration is not claimed.
+
+### Batched multi-character armor physics benchmark (V0.96)
+
+The independent synthetic avatar-local workload scales from 10 to 200
+characters with 16 sphere proxies each. A fused WebGPU kernel performs
+sphere contact and bounded impulse gather without dense contact tables.
+One dispatch and one final readback per batch are compared with the CPU
+reference after a warmup. Three measured snapshots per size report mean,
+p50, p95 and maximum elapsed times, parity, contact count and resident
+buffer bytes (204,816 bytes at 200 characters). This is an isolated
+physics benchmark, not 200 rendered NPCs or inter-character collisions.
+Software WebGPU timings are not hardware GPU performance; no production
+runtime promotion or FPS claim is made. Results are recorded in WebGPU QA.
