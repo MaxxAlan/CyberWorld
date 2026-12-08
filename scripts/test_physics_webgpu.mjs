@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU,clothSelfReference,clothTetherReference,clothHashSeparation,makeGPURagdoll,ragdollGPUReference,ragdollGPUMetrics,probeRagdollGPU,gpuClosestSegments,gpuCapsuleProject,RAGDOLL_CAPSULE_WGSL,gpuPropDepth,gpuPropProject,RAGDOLL_PROP_WGSL,makeGPUSoftBody,signedTetVolume,projectTetVolume,softBodyGPUReference,softBodyGPUMetrics,probeSoftBodyGPU,projectSoftSphere,SOFTBODY_IMPACT_WGSL,makeBreakableFixture,bondDamage,destructionReference,destructionMetrics,DESTRUCTION_MATERIALS,probeDestructionGPU,fragmentComponents,fragmentRigidState,fragmentActiveGraph,fragmentCollisionReference,fragmentContactMetrics} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -519,4 +519,22 @@ test('fragment summary returns mean particle velocity and conservative radius',(
  const f=makeBreakableFixture(1),r={state:f.state.slice(),damage:f.damage};
  for(let i=0;i<8;i++)r.state[i*8+4]-=1/120;
  const c=fragmentComponents(f,r);assert.ok(Math.abs(c.fragments[4]-1)<1e-5);assert.equal(c.fragments[3],8);assert.ok(c.fragments[7]>.5);
+});
+
+test('fragment rigid conversion preserves count mass and excludes empty slots',()=>{
+ const f=new Float32Array([0,2,0,4,1,0,0,.5,0,0,0,0,0,0,0,0,.8,2,0,2,-1,0,0,.5]);
+ const b=fragmentRigidState(f),g=fragmentActiveGraph(b);
+ assert.equal(b[7],.25);assert.equal(b[39],.5);assert.equal(g.pairs,1);assert.equal(g.offsets[1],g.offsets[2]);
+});
+test('fragment contacts transfer momentum and generate friction spin',()=>{
+ const f=new Float32Array([0,2,0,4,2,1,0,.5,.8,2,0,2,-2,0,0,.5]);
+ const before=fragmentContactMetrics(fragmentRigidState(f)),b=fragmentCollisionReference(f),after=fragmentContactMetrics(b);
+ assert.equal(before.contacts,1);assert.ok(after.maxDepth<1e-6&&after.maxSpin>0&&after.energy<=before.energy+1e-5);
+ assert.ok(after.momentum.every((v,i)=>Math.abs(v-before.momentum[i])<1e-5));
+ assert.ok(b[14]!==0||b[30]!==0);
+});
+test('post fracture sphere proxy solver accepts sparse identified fragments',async()=>{
+ const f=makeBreakableFixture(48,.45),d=destructionReference(f,120),c=fragmentComponents(f,d),out=fragmentCollisionReference(c.fragments),a=fragmentContactMetrics(out);
+ assert.ok(a.finite&&a.active===c.fragments.filter((v,i)=>i%8===3&&v>0).length);
+ assert.equal((await probeDestructionGPU({gpu:null,collision:true})).backend,'cpu');
 });

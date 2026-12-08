@@ -2231,8 +2231,8 @@ fn advance(@builtin(global_invocation_id) id:vec3<u32>){
  }
 }
 `;
-export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2}={}){
- const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:'breakable bonds, strain damage and independent particle fragments; no runtime mesh cutting or inter-fragment contact',rows:[]};
+export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=>performance.now(),signal,counts=[1,48,256],steps=120,samples=2,collision=false}={}){
+ const report={backend:'cpu',status:'unavailable',capability:gpuCapability(gpu),scope:collision?'breakable bonds and post-fracture rigid sphere contacts; no particle feedback or mesh cutting':'breakable bonds, strain damage and independent particle fragments; no runtime mesh cutting or inter-fragment contact',rows:[]};
  if(!report.capability.available)return report;
  if(signal?.aborted)return {...report,status:'cancelled'};
  let device=null;
@@ -2244,24 +2244,39 @@ export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=
   const module=device.createShaderModule({code:FRAGMENT_COMPONENT_WGSL});
   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.filter(m=>m.type==='error').map(m=>m.message).join('; '));}
   const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'advance'}}),identify=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'identify'}});
-  for(const count of counts)for(const load of [.01,.65]){
+  const compile=async(code,entryPoint='main')=>{
+   const module=device.createShaderModule({code});
+   if(module.getCompilationInfo){const info=await module.getCompilationInfo();if(info.messages.some(m=>m.type==='error'))throw Error('fragment WGSL compilation failed: '+entryPoint);}
+   return device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+  };
+  const convert=collision?await compile(FRAGMENT_CONVERT_WGSL):null,graph=collision?await compile(FRAGMENT_GRAPH_WGSL):null,solve=collision?await compile(DYNAMIC_SOLVER_WGSL):null,orient=collision?await compile(PIPELINE_INTEGRATE_WGSL,'orient'):null;
+  for(const count of counts)for(const load of (collision?[.01,.45,.65]:[.01,.65])){
    if(signal?.aborted)return {...report,status:'cancelled'};
-   const f=makeBreakableFixture(count,load),expected=destructionReference(f,steps),size=f.state.byteLength,ds=f.damage.byteLength,ls=count*8*4,fs=count*8*32,buffers=[];
-   if(Math.max(size,ds,ls,fs)>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
+   const f=makeBreakableFixture(count,load),expected=destructionReference(f,steps),size=f.state.byteLength,ds=f.damage.byteLength,ls=count*8*4,fs=count*8*32,slots=count*8,bs=collision?slots*64:0,gs=collision?slots*Math.ceil(slots/32)*4:0,buffers=[];
+   if(collision&&slots>2048)throw Error('fragment contact capacity exceeded');
+   if(Math.max(size,ds,ls,fs,bs,gs)>device.limits.maxStorageBufferBindingSize||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('device limits exceeded');
    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b;};
    try{
-    const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),damage=alloc(ds,U.STORAGE|U.COPY_DST|U.COPY_SRC),labels=alloc(ls,U.STORAGE|U.COPY_SRC),fragments=alloc(fs,U.STORAGE|U.COPY_SRC),read=alloc(size+ds+ls+fs,U.COPY_DST|U.MAP_READ),data=new ArrayBuffer(f.bonds.length*16),v=new DataView(data);
+    const state=alloc(size,U.STORAGE|U.COPY_DST|U.COPY_SRC),damage=alloc(ds,U.STORAGE|U.COPY_DST|U.COPY_SRC),labels=alloc(ls,U.STORAGE|U.COPY_SRC),fragments=alloc(fs,U.STORAGE|U.COPY_SRC),read=alloc(size+ds+ls+fs+bs,U.COPY_DST|U.MAP_READ),data=new ArrayBuffer(f.bonds.length*16),v=new DataView(data);
     f.bonds.forEach((e,i)=>{const o=i*16;v.setUint32(o,e.a,true);v.setUint32(o+4,e.b,true);v.setFloat32(o+8,e.len,true);v.setUint32(o+12,Number(e.across),true);});
     const bonds=alloc(data.byteLength,U.STORAGE|U.COPY_DST),material=alloc(16,U.UNIFORM|U.COPY_DST);
     device.queue.writeBuffer(bonds,0,data);device.queue.writeBuffer(material,0,new Float32Array([f.profile.yield,f.profile.fracture,f.profile.rate,f.profile.stiff]));
     const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[state,bonds,damage,material].map((buffer,binding)=>({binding,resource:{buffer}}))});
     const componentBind=device.createBindGroup({layout:identify.getBindGroupLayout(0),entries:[[0,state],[1,bonds],[2,damage],[4,labels],[5,fragments]].map(([binding,buffer])=>({binding,resource:{buffer}}))});
+    const bindRigid=(p,bs)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bs.map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const a=collision?alloc(bs,U.STORAGE|U.COPY_SRC):null,b=collision?alloc(bs,U.STORAGE|U.COPY_SRC):null,masks=collision?alloc(gs,U.STORAGE):null,degrees=collision?alloc(slots*4,U.STORAGE):null;
+    const cv=collision?bindRigid(convert,[fragments,a]):null,gb=collision?[bindRigid(graph,[a,masks,degrees]),bindRigid(graph,[b,masks,degrees])]:null,sb=collision?[bindRigid(solve,[a,masks,degrees,b]),bindRigid(solve,[b,masks,degrees,a])]:null,qb=collision?bindRigid(orient,[a]):null;
     const dispatch=async()=>{
      device.queue.writeBuffer(state,0,f.state);device.queue.writeBuffer(damage,0,f.damage);const encoder=device.createCommandEncoder();
      for(let i=0;i<steps;i++){const p=encoder.beginComputePass();p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(Math.ceil(count/64));p.end();}
      const c=encoder.beginComputePass();c.setPipeline(identify);c.setBindGroup(0,componentBind);c.dispatchWorkgroups(Math.ceil(count/64));c.end();
+     if(collision){
+      const pass=(p,b)=>{const c=encoder.beginComputePass();c.setPipeline(p);c.setBindGroup(0,b);c.dispatchWorkgroups(Math.ceil(slots/64));c.end();};
+      pass(convert,cv);for(let i=0;i<4;i++){pass(graph,gb[i%2]);pass(solve,sb[i%2]);}pass(orient,qb);
+      encoder.copyBufferToBuffer(a,0,read,size+ds+ls+fs,bs);
+     }
      encoder.copyBufferToBuffer(state,0,read,0,size);encoder.copyBufferToBuffer(damage,0,read,size,ds);encoder.copyBufferToBuffer(labels,0,read,size+ds,ls);encoder.copyBufferToBuffer(fragments,0,read,size+ds+ls,fs);device.queue.submit([encoder.finish()]);
-     await read.mapAsync(M.READ);try{const raw=read.getMappedRange(),a=new Float32Array(raw);return {state:a.slice(0,size/4),damage:a.slice(size/4,(size+ds)/4),labels:new Uint32Array(raw,size+ds,ls/4).slice(),fragments:a.slice((size+ds+ls)/4)};}finally{read.unmap();}
+     await read.mapAsync(M.READ);try{const raw=read.getMappedRange(),a=new Float32Array(raw);return {state:a.slice(0,size/4),damage:a.slice(size/4,(size+ds)/4),labels:new Uint32Array(raw,size+ds,ls/4).slice(),fragments:a.slice((size+ds+ls)/4,(size+ds+ls+fs)/4),rigid:collision?a.slice((size+ds+ls+fs)/4):null};}finally{read.unmap();}
     };
     let cpu=0,gpuTime=0,metrics=null,parity={pass:true,maxError:0,damageError:0};
     const n=Math.max(1,Math.min(5,Math.floor(samples)||1));
@@ -2274,9 +2289,10 @@ export async function probeDestructionGPU({gpu=globalThis.navigator?.gpu,now=()=
      metrics=destructionMetrics(f,actual);
      const components=fragmentComponents(f,actual),fc=compareGPUResult(actual.fragments,components.fragments,.001),labelParity=actual.labels.every((v,i)=>v===components.labels[i]);
      metrics.fragments=actual.fragments.filter((v,i)=>i%8===3&&v>0).length;
+     if(collision){const expectedRigid=fragmentCollisionReference(actual.fragments),rc=compareGPUResult(actual.rigid,expectedRigid,.002);metrics.rigidBefore=fragmentContactMetrics(fragmentRigidState(actual.fragments));metrics.rigidAfter=fragmentContactMetrics(actual.rigid);parity.pass=parity.pass&&rc.pass&&metrics.rigidAfter.finite;}
      parity={pass:parity.pass&&cmp.pass&&dc.pass&&fc.pass&&labelParity&&metrics.finite&&metrics.broken===em.broken&&metrics.splitBodies===em.splitBodies&&metrics.maxGroundPenetration<1e-5,maxError:Math.max(parity.maxError,cmp.maxError),damageError:Math.max(parity.damageError,dc.maxError),fragmentError:Math.max(parity.fragmentError??0,fc.maxError),labelParity:(parity.labelParity??true)&&labelParity};
     }
-    report.rows.push({count,load,bonds:count*f.bonds.length,steps,fragmentSlots:count*8,dispatches:steps+1,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
+    report.rows.push({count,load,bonds:count*f.bonds.length,steps,fragmentSlots:count*8,dispatches:steps+1+(collision?10:0),collision,cpuMs:cpu/n,gpuRoundTripMs:gpuTime/n,metrics,...parity});
    }finally{for(const b of buffers)b.destroy();}
   }
   report.status=report.rows.length&&report.rows.every(r=>r.pass)?'verified':'parity-failed';return report;
@@ -2340,3 +2356,77 @@ fn identify(@builtin(global_invocation_id) id:vec3<u32>){
  }
 }
 `;
+
+// Convert fixed fragment slots into spherical rigid proxies. Equal particle
+// mass is assumed; inactive slots are excluded from contact graph creation.
+// This is a post-fracture diagnostic, not a feedback step into the particles.
+export function fragmentRigidState(fragments,friction=.45){
+ if(!(fragments instanceof Float32Array)||fragments.length%8||fragments.length<8||fragments.length>2048*8||!fragments.every(Number.isFinite)||!Number.isFinite(friction)||friction<0||friction>1)throw Error('invalid fragment proxies');
+ const out=new Float32Array(fragments.length*2);
+ for(let i=0;i<fragments.length/8;i++){
+  const a=i*8,b=i*16,n=fragments[a+3],r=fragments[a+7];
+  if(n<0||r<0||n>0&&r<=0)throw Error('invalid fragment properties');
+  if(n>0){out.set(fragments.subarray(a,a+3),b);out[b+3]=r;out.set(fragments.subarray(a+4,a+7),b+4);out[b+7]=1/n;out[b+11]=friction;}
+  else out[b+3]=.001;
+  out[b+15]=1;
+ }
+ return out;
+}
+export function fragmentActiveGraph(bodies){
+ const n=bodies.length/16,lists=Array.from({length:n},()=>[]),f=Math.fround;
+ for(let i=0;i<n;i++){
+  const a=i*16;if(bodies[a+7]<=0)continue;
+  for(let j=i+1;j<n;j++){
+   const b=j*16;if(bodies[b+7]<=0)continue;
+   const r=f(bodies[a+3]+bodies[b+3]);
+   if([0,1,2].some(k=>Math.abs(f(bodies[a+k]-bodies[b+k]))>r))continue;
+   lists[i].push(j);lists[j].push(i);
+  }
+ }
+ const offsets=new Uint32Array(n+1);
+ for(let i=0;i<n;i++)offsets[i+1]=offsets[i]+lists[i].length;
+ const neighbors=new Uint32Array(offsets[n]);for(let i=0;i<n;i++)neighbors.set(lists[i],offsets[i]);
+ return {offsets,neighbors,pairs:neighbors.length/2};
+}
+export function fragmentContactMetrics(bodies){
+ const graph=fragmentActiveGraph(bodies),momentum=[0,0,0];let maxDepth=0,contacts=0,maxSpin=0,active=0,energy=0;
+ for(let i=0;i<bodies.length/16;i++){
+  const a=i*16,w=bodies[a+7];if(w<=0)continue;active++;
+  const v=bodies.subarray(a+4,a+7),spin=Math.hypot(...bodies.subarray(a+8,a+11));
+  for(let k=0;k<3;k++)momentum[k]+=v[k]/w;
+  energy+=(.5*dot3(v,v)+.2*bodies[a+3]**2*spin**2)/w;maxSpin=Math.max(maxSpin,spin);
+  for(let k=graph.offsets[i];k<graph.offsets[i+1];k++){
+   const j=graph.neighbors[k];if(j<=i)continue;const b=j*16;
+   const depth=bodies[a+3]+bodies[b+3]-Math.hypot(...[0,1,2].map(l=>bodies[a+l]-bodies[b+l]));
+   if(depth>1e-6){contacts++;maxDepth=Math.max(maxDepth,depth);}
+  }
+ }
+ return {active,contacts,maxDepth,maxSpin,momentum,energy,finite:bodies.every(Number.isFinite)};
+}
+export function fragmentCollisionReference(fragments,iterations=4){
+ if(!Number.isInteger(iterations)||iterations<1||iterations>16)throw Error('invalid fragment iterations');
+ const out=fragmentRigidState(fragments),angular=new Float32Array(out.length/16*12);
+ for(let i=0;i<iterations;i++){
+  const graph=fragmentActiveGraph(out);
+  for(let j=0;j<out.length;j+=16)angular.set(out.subarray(j,j+12),j/16*12);
+  const next=angularJacobiReference(angular,graph,1);
+  for(let j=0;j<out.length;j+=16)out.set(next.subarray(j/16*12,j/16*12+12),j);
+ }
+ for(let j=0;j<out.length;j+=16)if(out[j+7]>0)out.set(integrateQuaternion(Array.from(out.subarray(j+12,j+16)),Array.from(out.subarray(j+8,j+11))),j+12);
+ return out;
+}
+export const FRAGMENT_CONVERT_WGSL=`
+struct Fragment { center:vec4<f32>, velocity:vec4<f32> }
+struct Body { p:vec4<f32>,v:vec4<f32>,w:vec4<f32>,q:vec4<f32> }
+@group(0) @binding(0) var<storage,read> fragments:array<Fragment>;
+@group(0) @binding(1) var<storage,read_write> bodies:array<Body>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=arrayLength(&fragments)){return;}
+ let f=fragments[i];
+ var a=Body(vec4<f32>(0.0,0.0,0.0,0.001),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0,0.0,0.0,1.0));
+ if(f.center.w>0.0){a.p=vec4<f32>(f.center.xyz,f.velocity.w);a.v=vec4<f32>(f.velocity.xyz,1.0/f.center.w);a.w.w=0.45;}
+ bodies[i]=a;
+}
+`;
+export const FRAGMENT_GRAPH_WGSL=DYNAMIC_GRAPH_WGSL.replace('if(j!=i && j<n){','if(j!=i && j<n && bodies[i].v.w>0.0 && bodies[j].v.w>0.0){');
