@@ -1367,3 +1367,14 @@ test('entry world snapshot restores memories, claimed rewards and active errands
  invalid.quests[0].reward=1;invalid.memories[0].events[0].subject='missing';assert.equal(restoreEntryWorld(JSON.stringify(invalid),actors,fresh,ledger),null);assert.equal(encodeEntryWorld(fresh,ledger,483),raw);
  assert.equal(restoreEntryWorld('broken',actors,fresh,ledger),null);
 });
+
+
+test('global NPC address space is reversible, shard bounded and lazily routed',async()=>{
+ const {worldNPCAddress,parseWorldNPCAddress,worldShardManifest,createWorldGraphRouter,createEntryKnowledgeGraph,mountEntryWorldGraph}=await import('../assets/rules.mjs');
+ for(const ordinal of [0,199,200,12345678,23999999]){const a=worldNPCAddress(ordinal);assert.deepEqual(parseWorldNPCAddress(a.id),a);assert.equal(a.shard*200+a.slot,ordinal);}
+ assert.equal(worldShardManifest(119999).last,'cw:npc:24000000');assert.throws(()=>worldNPCAddress(24000000));assert.equal(parseWorldNPCAddress('cw:npc:00000000'),null);
+ const actors=[{id:'entry-npc-001',role:'guard',x:6,z:24}],graph=createEntryKnowledgeGraph(actors),router=createWorldGraphRouter({maxLoaded:1});
+ mountEntryWorldGraph(actors,graph,router);assert.equal(router.stats().capacity,24000000);assert.equal(router.resolve('cw:npc:00000001',480).context.profile.id,actors[0].id);assert.equal(router.resolve('cw:npc:00000002',480).status,'unassigned');assert.equal(router.resolve('cw:npc:24000000',480).status,'unloaded');
+ router.mount(1,[{id:'cw:npc:00000201',alias:actors[0].id}],graph);assert.equal(router.stats().evictions,1);assert.equal(router.resolve('cw:npc:00000001',480).status,'unloaded');
+ assert.throws(()=>router.mount(1,[{id:'cw:npc:00000001',alias:actors[0].id}],graph));
+});

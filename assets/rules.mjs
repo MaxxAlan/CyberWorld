@@ -417,3 +417,63 @@ export function restoreEntryWorld(raw,actors,graph,quests){
   return data.minute;
  }catch{return null;}
 }
+
+// Reserved global NPC address space. Allocation is not content generation.
+export const WORLD_NPC_CAPACITY=24_000_000;
+export const WORLD_SHARD_SIZE=200;
+export const WORLD_SHARD_COUNT=WORLD_NPC_CAPACITY/WORLD_SHARD_SIZE;
+export function worldNPCAddress(ordinal){
+ if(!Number.isSafeInteger(ordinal)||ordinal<0||ordinal>=WORLD_NPC_CAPACITY)throw RangeError('NPC ordinal out of range');
+ return {id:'cw:npc:'+String(ordinal+1).padStart(8,'0'),ordinal,shard:Math.floor(ordinal/WORLD_SHARD_SIZE),slot:ordinal%WORLD_SHARD_SIZE};
+}
+export function parseWorldNPCAddress(id){
+ if(typeof id!=='string'||!/^cw:npc:[0-9]{8}$/.test(id))return null;
+ const ordinal=Number(id.slice(7))-1;
+ if(ordinal<0||ordinal>=WORLD_NPC_CAPACITY)return null;
+ return worldNPCAddress(ordinal);
+}
+export function worldShardManifest(shard){
+ if(!Number.isSafeInteger(shard)||shard<0||shard>=WORLD_SHARD_COUNT)throw RangeError('invalid shard');
+ const first=shard*WORLD_SHARD_SIZE;
+ return {shard,count:WORLD_SHARD_SIZE,first:worldNPCAddress(first).id,last:worldNPCAddress(first+WORLD_SHARD_SIZE-1).id};
+}
+// Loaded graph routing by stable alias, with a bounded cache of explicitly
+// supplied shards. Missing shards remain unloaded, never silently fabricated.
+export function createWorldGraphRouter({maxLoaded=8}={}){
+ if(!Number.isSafeInteger(maxLoaded)||maxLoaded<1||maxLoaded>64)throw Error('invalid shard cache size');
+ const loaded=new Map();
+ let evictions=0;
+ function mount(shard,entries,graph){
+  worldShardManifest(shard);
+  if(!Array.isArray(entries)||entries.length>WORLD_SHARD_SIZE||typeof graph?.context!=='function')throw Error('invalid graph shard');
+  const aliases=new Map(),seen=new Set();
+  for(const e of entries){
+   const address=parseWorldNPCAddress(e.id);
+   if(!address||address.shard!==shard||aliases.has(e.id)||seen.has(e.alias)||!graph.context(e.alias,480))throw Error('invalid shard entry');
+   aliases.set(e.id,e.alias);seen.add(e.alias);
+  }
+  if(loaded.has(shard))loaded.delete(shard);
+  loaded.set(shard,{aliases,graph});
+  while(loaded.size>maxLoaded){loaded.delete(loaded.keys().next().value);evictions++;}
+ }
+ function resolve(id,minute){
+  const address=parseWorldNPCAddress(id);if(!address)return {status:'invalid'};
+  const shard=loaded.get(address.shard);
+  if(!shard)return {status:'unloaded',address};
+  loaded.delete(address.shard);loaded.set(address.shard,shard);
+  const alias=shard.aliases.get(id),context=alias?shard.graph.context(alias,minute):null;
+  if(!context)return {status:'unassigned',address};
+  return {status:'loaded',address,context};
+ }
+ function stats(){return {capacity:WORLD_NPC_CAPACITY,shardSize:WORLD_SHARD_SIZE,shards:WORLD_SHARD_COUNT,loadedShards:loaded.size,loadedNPCs:Array.from(loaded.values()).reduce((n,s)=>n+s.aliases.size,0),maxLoaded,evictions};}
+ return {mount,resolve,stats};
+}
+export function mountEntryWorldGraph(actors,graph,router=createWorldGraphRouter()){
+ const entries=actors.map(a=>{
+  const match=/^entry-npc-([0-9]{3})$/.exec(a.id);
+  if(!match||Number(match[1])<1||Number(match[1])>200)throw Error('invalid entry NPC alias');
+  return {id:worldNPCAddress(Number(match[1])-1).id,alias:a.id};
+ });
+ router.mount(0,entries,graph);
+ return {router,entries};
+}

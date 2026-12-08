@@ -658,3 +658,17 @@ Profiles are regenerated deterministically; NPC positions are not saved.
 This is client-local, not tamper-resistant or multi-tab transactional,
 not a server database. Storage failure retains the in-memory session.
 Integrated browser QA checks initialization, not a real reload traversal.
+
+### Global graph addressing and shard routing (V1.06)
+
+Reserve exactly 24,000,000 NPC addresses, `cw:npc:00000001` through
+`cw:npc:24000000`, grouped into 120,000 logical shards of 200 identities.
+The runtime mounts the existing entry graph as shard zero via stable
+legacy aliases; unknown and unloaded identities are distinct states.
+The bounded LRU router only loads supplied graphs; it does not fabricate
+profiles or persist evicted state. A PostgreSQL reference migration at
+`server/schema/world-graph.sql` defines shared NPC/player/monster/place/
+faction entities, relation indexes, revision fields, event IDs and unique
+quest claims. It is not deployed or executed, and needs server-side
+transactions, authorization, shard loading, and performance tests.
+The reserved address range is not 24 million created characters.

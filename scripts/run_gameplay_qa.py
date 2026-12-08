@@ -354,6 +354,8 @@ def main():
                                 check("runtime_npc_quest_engine", quests is not None and quests["reputation"] == quests["claimed"] and quests["issued"] <= 200 and page.locator(".cwNpcQuest").count() == 1)
                                 persistence = crowd["persistence"]
                                 check("runtime_npc_world_persistence", persistence is not None and persistence["status"] in ["empty", "saved", "restored", "invalid", "unavailable"] and persistence["writes"] >= 0)
+                                world_graph = crowd["globalGraph"]
+                                check("runtime_global_graph_routing", world_graph is not None and world_graph["capacity"] == 24000000 and world_graph["shards"] == 120000 and world_graph["loadedShards"] == 1 and world_graph["loadedNPCs"] == 200)
                                 sampling = first["strikeSampling"]
                                 check("integrated_strike_sampling", sampling["frames"] > 0 and sampling["frames"] <= sampling["samples"] <= 6 * sampling["frames"] and 1 <= sampling["maxPerFrame"] <= 6)
                                 check("facial_rig_animated", first["headMesh"]["rigFrames"] > 0 and 0 < first["headMesh"]["maxJawOpen"] <= 1)
