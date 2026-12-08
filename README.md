@@ -232,3 +232,17 @@ IK layers are restored and reapplied for each sample. Collision consumes the
 same swing ID across all samples; mission time and damage are not multiplied.
 The default remains unchanged pending browser acceptance. This improves active
 strike sampling but does not reconstruct movement or poses for dropped time.
+
+### Combat acceptance baseline (V0.70)
+
+Verified baseline: `3f4c540bf88044190d3dbbf0ffec63ed7041619e` (V0.68).
+Public site, WebGPU execution and packaged browser workflows all passed.
+Browser evidence: https://github.com/MaxxAlan/CyberWorld/actions/runs/48105288922
+Seven cases passed, including two actual sword strikes against the straw target
+(2 → 1 → 0 HP), emitted debris and checkpoint restoration. This proves the
+review package, not a public deployment or AAA hardware performance.
+
+The subsequent sampling acceptance adds per-strike frame and sample counters,
+requires actual sampled strikes in the destruction case and checks the six-pose
+budget in the integrated case. It does not require a particular frame rate.
+The latest revision must independently pass all workflows before promotion.

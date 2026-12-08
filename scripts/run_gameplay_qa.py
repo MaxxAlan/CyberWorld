@@ -71,6 +71,8 @@ def main():
                                 page.keyboard.up(key)
                         try:
                             case_url = url if name != "desktop-destruction" else url.replace("gpuFragments=1", "gpuFragments=0&voronoiPhysics=1")
+                            if name == "desktop-destruction":
+                                case_url += "&strikeSampling=1"
                             if name == "desktop-boss":
                                 case_url += "&hitStopReview=1&combatFX=1"
                             elif name == "desktop-training":
@@ -274,6 +276,10 @@ def main():
                                         "last": after["weaponContact"]["last"],
                                         "contacts": after["weaponContact"]["recent"],
                                         "blade_samples": after["bladeSamples"]})
+                                    sampling = after["strikeSampling"]
+                                    case["swings"][-1]["sampling"] = sampling
+                                    check("active_strike_sampled", sampling["frames"] > 0 and sampling["samples"] >= sampling["frames"])
+                                    check("bounded_strike_sampling", 1 <= sampling["maxPerFrame"] <= 6)
                                     check("one_damage_per_swing", 0 <= health(before) - health(after) <= 1)
                                     return after
                                 initial_hp = health(start)
@@ -321,6 +327,8 @@ def main():
                                 page.wait_for_function("window.__cwQA.attackStarts > 0", timeout=30000)
                                 page.wait_for_function("window.__cwQA.attack === 0", timeout=30000)
                                 first = state()
+                                sampling = first["strikeSampling"]
+                                check("integrated_strike_sampling", sampling["frames"] > 0 and sampling["frames"] <= sampling["samples"] <= 6 * sampling["frames"] and 1 <= sampling["maxPerFrame"] <= 6)
                                 check("integrated_sword_ik_applied", first["fullBodyCombat"]["frames"] > 0)
                                 check("integrated_sword_ik_recovered", not first["fullBodyCombat"]["active"])
                                 page.keyboard.press("k")

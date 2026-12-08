@@ -38,7 +38,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   // Read-only QA geometry; gameplay controls and mission state remain authoritative.
   const qaTargets=qa?contactEntries.filter(e=>/^(Drill dummy \| torso|Practice target \| (straw effigy|body))$/.test(e.o.name)).map(e=>({id:e.id,name:e.o.name,position:e.o.position.toArray()})):null;
   let qaAttackStarts=0; // Monotonic strike ID shared by animation and contact.
-  let qaBladeSamples=[];
+  let qaBladeSamples=[],qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};
   const combatFX=params.get('combatFX')==='1',impactCamera=createImpactCamera(combatFX&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
   const strikeCue=()=>combatFX&&comboReview&&combo.index>1?'strike'+combo.index:'strike';
   const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -141,7 +141,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   }
  }
  function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run))sound.sfx(run.open&&!wasOpen?'gate':'interact');}
- function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){qaAttackStarts++;qaBladeSamples=[];sound.sfx(strikeCue());}}
+ function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());}}
  function recoverHere(){destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};resetCombo(combo);hitStop.reset();impactCamera.reset();weaponTrail?.reset();weaponContact?.reset();};
  function start(){
@@ -182,7 +182,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   move(run,velocity.x,velocity.z,dt);tick(run,dt);update();
   const impact=run.impact!==previousImpact?run.impact:null;
   if(impact?.lethal){hitStop.reset();impactCamera.reset();destruction?.reset();softBody?.reset();if(ragdoll)ragdoll.spawn(avatar.ragdollPose(RAGDOLL_JOINTS),[-Math.sin(orient)*2.2,.5,-Math.cos(orient)*2.2]);velocity={x:0,z:0};snap=true;walkDistance=0;resetCombo(combo);avatar.resetCloth?.();}
-  else if(comboReview&&comboTick(run,combo,dt)){qaAttackStarts++;qaBladeSamples=[];sound.sfx(strikeCue());update();}
+  else if(comboReview&&comboTick(run,combo,dt)){qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());update();}
   const traveledX=impact?.lethal?0:run.x-oldX,traveledZ=impact?.lethal?0:run.z-oldZ,dist=Math.hypot(traveledX,traveledZ);
   if(motionReview&&dt>0){
    // Eliminate accumulated velocity on a blocked axis; do not coast through gates.
@@ -214,6 +214,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   weaponTrail?.step(time/1000,blade,swordActive,combatFX&&comboReview?combo.index:0);
   if(weaponContact){
    const samples=swordActive?avatar.strikeSamples?.()??[]:[];
+   if(qa&&samples.length){qaStrikeSampling.frames++;qaStrikeSampling.samples+=samples.length;qaStrikeSampling.maxPerFrame=Math.max(qaStrikeSampling.maxPerFrame,samples.length);}
    const hits=samples.length?samples.flatMap(s=>weaponContact.step(s.points,s.attack,walkHeight,qaAttackStarts)):weaponContact.step(blade,swordActive?run.attack:0,walkHeight,qaAttackStarts);
    const broken=destruction?.hit(hits)??[];softBody?.hit(hits);
    if(broken.length)hitStop.trigger('break');else if(hits.some(h=>h.kind==='prop'))hitStop.trigger('prop');
@@ -258,7 +259,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,strikeSampleCount:avatar.strikeSamples?.().length??0,bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
