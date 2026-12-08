@@ -195,3 +195,12 @@ The default public play behavior is unchanged pending acceptance. The packaged
 browser suite adds a seventh case for combined module initialization, sword IK,
 guard, dodge and checkpoint recovery. This is not a claim of completed AAA
 assets or hardware performance.
+
+### Walkable platform support
+
+Player height, foot IK, shadow and blade/ground contact now use the authored
+practice-court and arena top surfaces, not just the rolling terrain beneath
+those meshes. Debris and ragdoll solvers still use their original shared
+terrain function; platform-aware CPU/GPU debris support is a separate task.
+This corrects a visual/collision height mismatch observed in the V0.62
+browser evidence. Live target destruction still requires a passing QA case.

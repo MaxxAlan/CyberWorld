@@ -202,3 +202,17 @@ export function resolveCombatParams(search=''){
  if(params.get('combatProfile')==='1')for(const flag of COMBAT_PROFILE_FLAGS)if(!params.has(flag))params.set(flag,'1');
  return params;
 }
+
+// Walkable authored platform tops, in world metres (play.html).
+// The terrain solver remains the underlying surface outside the platforms.
+export const WALKABLE_PLATFORMS=Object.freeze([
+ Object.freeze({x:0,z:33,radius:9,top:.27}),
+ Object.freeze({x:0,z:88,radius:13,top:.16})
+]);
+export function missionWalkHeight(x,z,terrain){
+ let height=terrain(x,z);
+ for(const p of WALKABLE_PLATFORMS){
+  if((x-p.x)**2+(z-p.z)**2<=p.radius**2)height=Math.max(height,p.top);
+ }
+ return height;
+}

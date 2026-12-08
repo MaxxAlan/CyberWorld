@@ -993,3 +993,14 @@ test('explicit sword swing identity survives missing frames and equal timers',as
  assert.equal(c.step(p,.1,()=>0,2).length,0);
  assert.equal(c.stats().total,2);
 });
+
+
+test('walk height follows authored practice and arena platform tops, without lowering terrain',()=>{
+ const terrain=()=>-.08;
+ assert.equal(rules.missionWalkHeight(0,37,terrain),.27);
+ assert.equal(rules.missionWalkHeight(0,88,terrain),.16);
+ assert.equal(rules.missionWalkHeight(0,54,terrain),-.08);
+ assert.equal(rules.missionWalkHeight(0,37,()=>.35),.35);
+ assert.equal(rules.missionWalkHeight(10,33,terrain),-.08);
+ assert.equal(rules.missionWalkHeight(0,42,terrain),.27);
+});

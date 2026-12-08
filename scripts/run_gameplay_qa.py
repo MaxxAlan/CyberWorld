@@ -265,7 +265,7 @@ def main():
                                     page.wait_for_function("window.__cwQA.attack === 0", timeout=30000)
                                     after = state()
                                     case.setdefault("swings", []).append({
-                                        "x": before["x"], "z": before["z"], "facing": before["facing"],
+                                        "x": before["x"], "z": before["z"], "facing": before["facing"], "ground": before["ground"],
                                         "blade": after["blade"], "hp_before": health(before),
                                         "hp_after": health(after), "weapon_contacts": after["weaponContact"]["total"],
                                         "last": after["weaponContact"]["last"],
@@ -275,6 +275,8 @@ def main():
                                     return after
                                 initial_hp = health(start)
                                 check("authored_straw_durability", initial_hp == 2)
+                                move_axis("z", tz + 2.8)
+                                check("practice_platform_ground", state()["ground"] >= .27 and state()["ground"] >= state()["baseTerrain"])
                                 # Approach from either side of the target; keep actual
                                 # input and damage checks, never inject a successful hit.
                                 for side in (1, -1):
