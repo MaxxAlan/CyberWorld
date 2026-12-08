@@ -54,7 +54,9 @@ try{
   if(healthcare&&!environment)throw new Error('Healthcare requires environment');
   const education=process.env.WORLD_NPC_EDUCATION==='1';
   if(education&&!healthcare)throw new Error('Education requires healthcare');
-  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen,infrastructure,environment,healthcare,education})):socialSimulation;
+  const research=process.env.WORLD_NPC_RESEARCH==='1';
+  if(research&&!education)throw new Error('Research requires education');
+  const economicSimulation=economy?withNPCEconomy(socialSimulation,createNPCEconomy(pool,{dynamic,survival,life,multigen,infrastructure,environment,healthcare,education,research})):socialSimulation;
   const familySimulation=family?withNPCFamily(economicSimulation,createNPCFamily(pool,{generateShard:generateNPCShard,multigen})):economicSimulation;
   const community=process.env.WORLD_NPC_COMMUNITY==='1';
   if(community&&!multigen)throw new Error('Community requires multigeneration family');
