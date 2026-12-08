@@ -767,3 +767,21 @@ remove old links. Shard zero remains reserved. Six new contract tests are
 wired into CI. No distributed scheduler lease, active-shard discovery,
 full-world simulation, dynamic social decisions, or database acceptance is
 claimed. The public game remains unchanged.
+
+### Persistent NPC social intelligence (V1.12)
+
+Apply `server/schema/world-social.sql` after the clock migration.
+The trusted simulation-only `createWorldSocial(pool).record(event)` records
+help, trade, insult and attack events with stable UUIDs. It stores direct
+and heard memories separately, keeps the latest 64 memories per NPC, and
+shares a direct event with at most four existing acquaintance neighbors
+in one hop. Only direct experiences change the per-NPC, per-subject
+reputation score (bounded -100 to 100); disposition labels distinguish
+hostile, wary, neutral, friendly and trusted. Entity row locks serialize
+writes, duplicate UUIDs do not repeat effects and conflicting replays
+are rejected. The raw event ledger is retained separately and has no
+retention policy yet. Five mock-client contract tests are included in CI.
+
+The module is not wired to real combat, trade or quest events yet; there
+is no client endpoint, recursive gossip, NPC decision integration,
+distributed queue, reputation decay or production database acceptance.
