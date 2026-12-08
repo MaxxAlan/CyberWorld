@@ -127,6 +127,7 @@ export function createRagdoll(positions,impulse=[0,0,0],options={}){
    for(const [i,j,min] of pairs)if(separateSpheres(points[i],points[j],min)>1e-6)selfTouching.add(i*16+j);
    for(let i=0;i<points.length;i++){
     for(let j=0;j<activeBoxes.length;j++){
+     if(options.isBoxActive&&!options.isBoxActive(activeBoxes[j].id))continue;
      const hit=resolveProxyBox(points[i],radius[i],activeBoxes[j]);
      if(hit)propTouching.set(i*activeBoxes.length+j,{i,axis:hit.axis,sign:hit.sign});
     }

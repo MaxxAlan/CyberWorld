@@ -542,3 +542,22 @@ test('capsule-enabled ragdoll remains bounded during a fall',async()=>{
  assert.ok(r.stats().maxLengthError<.07);
  assert.ok(r.points.every(p=>p.every(Number.isFinite)));
 });
+
+test('destructible durability ignores repeated group hits and resets after breaking',async()=>{
+ const {createDurability}=await import('../assets/destruction.mjs');
+ const h=createDurability(['a','b']);
+ assert.deepEqual(h.hit(['a','a','missing']),[]);assert.equal(h.stats().health.a,2);
+ h.hit(['a']);assert.deepEqual(h.hit(['a']),['a']);assert.equal(h.alive('a'),false);
+ assert.deepEqual(h.hit(['a']),[]);assert.equal(h.stats().destroyed,1);
+ h.reset();assert.equal(h.alive('a'),true);assert.equal(h.stats().health.a,3);
+});
+test('weapon contact deduplicates target pieces and excludes destroyed proxies',async()=>{
+ const {createWeaponContact}=await import('../assets/feedback.mjs');
+ const boxes=['head','torso'].map(id=>({id,min:[-.1,0,.4],max:[.1,1,.6]}));
+ let alive=true;const c=createWeaponContact(boxes,()=>alive,()=> 'dummy');
+ const p={base:[0,.5,0],tip:[0,.5,1]};
+ assert.equal(c.step(p,.27,()=>0).length,1);
+ assert.equal(c.step(p,.20,()=>0).length,0);
+ alive=false;assert.equal(c.step(p,.27,()=>0).length,0);
+ alive=true;assert.equal(c.step(p,.28,()=>0).length,1);
+});

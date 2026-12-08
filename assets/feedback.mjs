@@ -171,14 +171,14 @@ export function bladeSweep(previous,current,boxes,terrain){
  }
  return [...hits.values()];
 }
-export function createWeaponContact(boxes){
+export function createWeaponContact(boxes,isActive=()=>true,groupKey=id=>id){
  let previous=null,lastAttack=0,seen=new Set(),total=0,last=null;
  function reset(){previous=null;lastAttack=0;seen.clear();last=null;}
  function step(points,attack,terrain){
   if(!(attack>0)||!points){reset();return [];}
   if(attack>lastAttack+1e-6){previous=null;seen.clear();}
-  const hits=bladeSweep(previous,points,boxes,terrain).filter(h=>!seen.has(h.id));
-  for(const h of hits){seen.add(h.id);total++;last=h;}
+  const hits=[];
+  for(const h of bladeSweep(previous,points,boxes.filter(b=>isActive(b.id)),terrain)){const key=groupKey(h.id);if(seen.has(key))continue;seen.add(key);hits.push(h);total++;last=h;}
   previous=points;lastAttack=attack;return hits;
  }
  return {step,reset,stats:()=>({total,last,targets:boxes.length})};

@@ -2,6 +2,7 @@ import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover
 import {createSound,createEffects,createWeaponTrail,createWeaponContact} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
+import {createDestruction} from './destruction.mjs';
 export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,locale,title,story}){
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
  const UI={
@@ -28,8 +29,9 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  const cutProps=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest|Chest rivet)/.test(o.name)).map(o=>({o,bounds:new THREE.Box3().setFromObject(o).expandByScalar(.19)}));
  const shadowDisc=new THREE.Mesh(new THREE.CircleGeometry(.34,28),new THREE.MeshBasicMaterial({color:0x101710,transparent:true,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
  shadowDisc.rotation.x=-Math.PI/2; scene.add(avatar.root,shadowDisc);
- const contactBoxes=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest)/.test(o.name)).map((o,i)=>{const b=new THREE.Box3().setFromObject(o);return {id:o.name+'#'+i,min:b.min.toArray(),max:b.max.toArray()};});
- const params=new URLSearchParams(location.search),qa=params.has('qa'),motionReview=params.get('motionReview')==='1',comboReview=params.get('comboReview')==='1',combo=makeCombo(),trailReview=params.get('trailReview')==='1',weaponTrail=trailReview?createWeaponTrail(THREE,scene):null,weaponContact=params.get('weaponContact')==='1'?createWeaponContact(contactBoxes):null,skinRagdoll=params.get('skinRagdoll')==='1',capsuleReview=params.get('capsuleReview')==='1',ragdollCollision=params.get('ragdollCollision')==='1'||capsuleReview,ragdoll=params.get('ragdollReview')==='1'||skinRagdoll||ragdollCollision?createRagdollReview(THREE,scene,ragdollCollision?{selfCollision:true,capsuleCollision:capsuleReview,boxes:contactBoxes}:{}):null;let orient=0,snap=true,velocity={x:0,z:0};
+ const contactEntries=scene.children.filter(o=>o.isMesh&&/^(Drill dummy|Practice target|Armour chest)/.test(o.name)).map((o,i)=>{const b=new THREE.Box3().setFromObject(o);return {o,id:o.name+'#'+i,min:b.min.toArray(),max:b.max.toArray()};});
+ const contactBoxes=contactEntries.map(({id,min,max})=>({id,min,max}));
+ const params=new URLSearchParams(location.search),qa=params.has('qa'),motionReview=params.get('motionReview')==='1',comboReview=params.get('comboReview')==='1',combo=makeCombo(),trailReview=params.get('trailReview')==='1',weaponTrail=trailReview?createWeaponTrail(THREE,scene):null,destruction=params.get('destructionReview')==='1'?createDestruction(THREE,scene,contactEntries):null,weaponContact=params.get('weaponContact')==='1'||destruction?createWeaponContact(contactBoxes,id=>!destruction||destruction.alive(id),id=>destruction?.groupKey(id)??id):null,skinRagdoll=params.get('skinRagdoll')==='1',capsuleReview=params.get('capsuleReview')==='1',ragdollCollision=params.get('ragdollCollision')==='1'||capsuleReview,ragdoll=params.get('ragdollReview')==='1'||skinRagdoll||ragdollCollision?createRagdollReview(THREE,scene,ragdollCollision?{selfCollision:true,capsuleCollision:capsuleReview,boxes:contactBoxes,isBoxActive:id=>!destruction||destruction.alive(id)}:{}):null;let orient=0,snap=true,velocity={x:0,z:0};
  const saved=localSave();
  let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
@@ -79,7 +81,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(options.dataset.mode!==mode){
    options.dataset.mode=mode;options.replaceChildren();
    const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['replay','replay'],['leave','exit']]:[];
-   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();ragdoll?.reset();resetCombo(combo);view=orient=0;snap=true;}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
+   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();destruction?.reset();ragdoll?.reset();resetCombo(combo);view=orient=0;snap=true;}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
    if(choices.length)options.firstElementChild?.focus({preventScroll:true});
   }
   if(wall)wall.visible=!run.open;
@@ -102,7 +104,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
  }
  function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run))sound.sfx(run.open&&!wasOpen?'gate':'interact');}
  function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge)sound.sfx('dodge');if(kind==='attack'&&run.attack>attack)sound.sfx('strike');}
- function recoverHere(){ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
+ function recoverHere(){destruction?.reset();ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};resetCombo(combo);weaponTrail?.reset();weaponContact?.reset();};
  function start(){
   if(started)return;started=true;hud.hidden=false;
@@ -139,7 +141,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   const previousImpact=run.impact;
   move(run,velocity.x,velocity.z,dt);tick(run,dt);update();
   const impact=run.impact!==previousImpact?run.impact:null;
-  if(impact?.lethal){if(ragdoll)ragdoll.spawn(avatar.ragdollPose(RAGDOLL_JOINTS),[-Math.sin(orient)*2.2,.5,-Math.cos(orient)*2.2]);velocity={x:0,z:0};snap=true;walkDistance=0;resetCombo(combo);avatar.resetCloth?.();}
+  if(impact?.lethal){destruction?.reset();if(ragdoll)ragdoll.spawn(avatar.ragdollPose(RAGDOLL_JOINTS),[-Math.sin(orient)*2.2,.5,-Math.cos(orient)*2.2]);velocity={x:0,z:0};snap=true;walkDistance=0;resetCombo(combo);avatar.resetCloth?.();}
   else if(comboReview&&comboTick(run,combo,dt)){sound.sfx('strike');update();}
   const traveledX=impact?.lethal?0:run.x-oldX,traveledZ=impact?.lethal?0:run.z-oldZ,dist=Math.hypot(traveledX,traveledZ);
   if(motionReview&&dt>0){
@@ -168,7 +170,9 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   weaponTrail?.step(time/1000,blade,swordActive);
   if(weaponContact){
    const hits=weaponContact.step(blade,swordActive?run.attack:0,terrainHeight);
-   if(hits.length){const h=hits[0];effects.burst(...h.point,h.kind==='terrain'?0xd2bb93:0xffd890);}
+   const broken=destruction?.hit(hits)??[];
+   if(broken.length)effects.burst(...broken[0].point,0xe8bc82);
+   else if(hits.length){const h=hits[0];effects.burst(...h.point,h.kind==='terrain'?0xd2bb93:0xffd890);}
   }
   walkDistance+=dist;
   if(walkDistance>.96){if(moving)sound.sfx('foot');walkDistance=0;}
@@ -180,7 +184,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   }
   if(run.open&&!prior.open)effects.burst(0,2.5,145,0xffe6af);
   prior={step:run.step,hp:run.hp,phase,boss:boss??null,open:run.open};
-  effects.step(dt);ragdoll?.step(dt,terrainHeight);
+  effects.step(dt);ragdoll?.step(dt,terrainHeight);destruction?.step(dt,terrainHeight);
   const skinRagdollStats=skinRagdoll?avatar.applyRagdoll(RAGDOLL_JOINTS,ragdoll?.pose()):null;
   shadowDisc.position.set(run.x,ground+.004,run.z);
   // Keep the follow camera on the same side of the active threshold as the player.
@@ -194,6 +198,7 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   cameraRay.set(camera.position,cutDirection.normalize());
   let concealed=0;
   for(const p of cutProps){
+   if(destruction){const entry=contactEntries.find(e=>e.o===p.o);if(entry&&!destruction.alive(entry.id)){p.o.visible=false;continue;}}
    const hit=cameraRay.intersectBox(p.bounds,cutHit);
    p.o.visible=!(p.bounds.containsPoint(camera.position)||hit&&hit.distanceTo(camera.position)<cutRange-.2);
    if(!p.o.visible)concealed++;
@@ -201,10 +206,10 @@ export function enterMission({avatar,THREE,scene,stage,render,exit,setBeat,local
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
  }
- return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();avatar.restoreRagdoll?.();}};
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();ragdoll?.dispose();destruction?.dispose();avatar.restoreRagdoll?.();}};
 }
