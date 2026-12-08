@@ -721,3 +721,33 @@ test('sleep scheduler skips integration and resting pairs without moving settled
  assert.equal(s.sleeping,48);assert.equal(s.integrated,0);assert.equal(s.sleepSkipped,s.baseline);
  assert.deepEqual(bodies.map(b=>b.p),positions);
 });
+
+test('glancing fragment contact transfers spin while conserving linear momentum and dissipating energy',async()=>{
+ const {fragmentContact,fragmentAngularState}=await import('../assets/fracture.mjs');
+ const a=fragment([0,0,0],[2,1,0],.25,1),b=fragment([.45,0,0],[-1,-.5,0],.25,.5);
+ for(const p of [a,b])p.angular=fragmentAngularState();
+ const energy=p=>.5/p.invMass*(p.v.reduce((s,x)=>s+x*x,0)+.4*p.radius*p.radius*p.angular.omega.reduce((s,x)=>s+x*x,0));
+ const before=energy(a)+energy(b),momentum=a.v.map((x,k)=>x+2*b.v[k]);
+ assert.equal(fragmentContact(a,b,true),true);
+ assert.ok(Math.abs(a.angular.omega[2])>0&&Math.abs(b.angular.omega[2])>0);
+ assert.ok(a.v.every((x,k)=>Math.abs(x+2*b.v[k]-momentum[k])<1e-9));
+ assert.ok(energy(a)+energy(b)<=before+1e-9);
+});
+test('fragment quaternion integration remains normalized and rotates around the expected axis',async()=>{
+ const {fragmentAngularState,integrateFragmentRotation}=await import('../assets/fracture.mjs');
+ const s=fragmentAngularState([0,0,Math.PI]);
+ for(let i=0;i<120;i++)integrateFragmentRotation(s,1/120);
+ assert.ok(Math.abs(Math.hypot(...s.q)-1)<1e-9);
+ assert.ok(Math.abs(s.q[2]-1)<1e-9&&Math.abs(s.q[3])<1e-9);
+});
+test('ground friction generates spin and settled angular fragments sleep',async()=>{
+ const {advanceFragments,fragmentAngularState}=await import('../assets/fracture.mjs');
+ const a=fragment([0,.2,0],[1,-1,0]);a.angular=fragmentAngularState();
+ advanceFragments([a],1/60,()=>0,{angular:true,sleep:true});
+ assert.ok(Math.abs(a.angular.omega[2])>0);
+ assert.ok(a.v[0]<1);
+ for(let i=0;i<300;i++)advanceFragments([a],1/60,()=>0,{angular:true,sleep:true});
+ assert.equal(a.sleepState.sleeping,true);
+ assert.deepEqual(a.angular.omega,[0,0,0]);
+ assert.ok(Math.abs(Math.hypot(...a.angular.q)-1)<1e-9);
+});

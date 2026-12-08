@@ -74,7 +74,36 @@ export function splitConvex(vertices,indices,axis=0,fraction=.47){
 }
 // Approximate rigid fragment collision using bounding spheres, with inverse
 // mass weighting and restitution. Angular impulse is deliberately omitted.
-export function fragmentContact(a,b){
+// Isotropic sphere inertia approximation; friction at the contact point
+// couples translational and angular velocity. Not a mesh inertia tensor.
+const inner=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+const scaled=(a,s)=>a.map(v=>v*s);
+const add=(a,b)=>a.map((v,i)=>v+b[i]);
+const inverseInertia=a=>2.5*a.invMass/Math.max(1e-6,a.radius*a.radius);
+export function fragmentAngularState(omega=[0,0,0]){return {omega:[...omega],q:[0,0,0,1]};}
+export function integrateFragmentRotation(state,dt){
+ const w=state.omega,speed=Math.hypot(...w);
+ if(speed<1e-9||dt<=0)return;
+ const h=speed*dt*.5,axis=scaled(w,Math.sin(h)/speed),c=Math.cos(h);
+ const q=state.q,v=q.slice(0,3),out=add(add(scaled(v,c),scaled(axis,q[3])),cross(axis,v));
+ const result=[...out,c*q[3]-inner(axis,v)],len=Math.hypot(...result);
+ for(let i=0;i<4;i++)q[i]=result[i]/len;
+}
+function applyFriction(a,b,n,normalImpulse){
+ const ra=scaled(n,a.radius),rb=scaled(n,-b.radius);
+ const va=add(a.v,cross(a.angular.omega,ra)),vb=add(b.v,cross(b.angular.omega,rb));
+ const rel=diff(vb,va),tan=diff(rel,scaled(n,inner(rel,n))),speed=Math.hypot(...tan);
+ if(speed<1e-9)return;
+ const ia=inverseInertia(a),ib=inverseInertia(b);
+ const den=a.invMass+b.invMass+ia*a.radius*a.radius+ib*b.radius*b.radius;
+ const mu=Math.min(1-a.drag,1-b.drag),j=Math.min(speed/den,Math.max(0,mu)*normalImpulse);
+ const impulse=scaled(tan,-j/speed),ta=cross(ra,scaled(impulse,-1)),tb=cross(rb,impulse);
+ for(let k=0;k<3;k++){
+  a.v[k]-=impulse[k]*a.invMass;b.v[k]+=impulse[k]*b.invMass;
+  a.angular.omega[k]+=ta[k]*ia;b.angular.omega[k]+=tb[k]*ib;
+ }
+}
+export function fragmentContact(a,b,angular=false){
  const r=a.radius+b.radius,delta=b.p.map((x,i)=>x-a.p[i]),len=Math.hypot(...delta);
  if(len>=r)return false;
  const n=len>1e-8?delta.map(v=>v/len):[1,0,0];
@@ -86,14 +115,25 @@ export function fragmentContact(a,b){
  if(speed<0){
   const e=Math.max(0,Math.min(1,a.bounce,b.bounce)),j=-(1+e)*speed/sum;
   for(let k=0;k<3;k++){a.v[k]-=j*n[k]*wa;b.v[k]+=j*n[k]*wb;}
+  if(angular&&a.angular&&b.angular)applyFriction(a,b,n,j);
  }
  return true;
 }
-export function fragmentGround(a,terrain){
+export function fragmentGround(a,terrain,angular=false){
  const floor=terrain(a.p[0],a.p[2])+a.radius;
  if(!Number.isFinite(floor)||a.p[1]>floor)return false;
  a.p[1]=floor;
- if(a.v[1]<0){a.v[1]=Math.abs(a.v[1])<.3?0:-a.v[1]*a.bounce;a.v[0]*=a.drag;a.v[2]*=a.drag;}
+ if(a.v[1]<0){
+  const before=a.v[1];a.v[1]=Math.abs(before)<.3?0:-before*a.bounce;
+  if(angular&&a.angular&&a.invMass>0){
+   const r=[0,-a.radius,0],rel=add(a.v,cross(a.angular.omega,r));rel[1]=0;
+   const speed=Math.hypot(...rel),ii=inverseInertia(a),den=a.invMass+ii*a.radius*a.radius;
+   const j=Math.min(speed/den,Math.max(0,1-a.drag)*(a.v[1]-before)/a.invMass);
+   if(speed>1e-9){const impulse=scaled(rel,-j/speed),torque=cross(r,impulse);
+    for(let k=0;k<3;k++){a.v[k]+=impulse[k]*a.invMass;a.angular.omega[k]+=torque[k]*ii;}
+   }
+  }else{a.v[0]*=a.drag;a.v[2]*=a.drag;}
+ }
  return true;
 }
 // Center-cell spatial hash. Cell width is at least the largest diameter,
@@ -120,13 +160,14 @@ export function fragmentSleepState(){return {sleeping:false,quiet:0};}
 export function updateFragmentSleep(a,h,grounded){
  const s=a.sleepState;
  if(!s||s.sleeping)return false;
- if(grounded&&Math.hypot(...a.v)<.075)s.quiet+=h;
+ if(grounded&&Math.hypot(...a.v)<.075&&(!a.angular||Math.hypot(...a.angular.omega)<.2))s.quiet+=h;
  else s.quiet=0;
  if(s.quiet<.25)return false;
- s.sleeping=true;a.v.fill(0);return true;
+ s.sleeping=true;a.v.fill(0);a.angular?.omega.fill(0);return true;
 }
 export function advanceFragments(bodies,dt,terrain,options={}){
- const sleep=options.sleep===true;
+ const sleep=options.sleep===true,angular=options.angular===true;
+ if(angular)for(const a of bodies)a.angular??=fragmentAngularState();
  if(sleep)for(const a of bodies)a.sleepState??=fragmentSleepState();
  const resting=a=>sleep&&a.sleepState.sleeping;
  const wake=a=>{if(!sleep)return false;const was=a.sleepState.sleeping;a.sleepState.sleeping=false;a.sleepState.quiet=0;return was;};
@@ -158,18 +199,23 @@ export function advanceFragments(bodies,dt,terrain,options={}){
     if(resting(a)&&resting(b)){sleepSkipped++;return;}
     // Cheap axis rejection before calculating square roots.
     if(a.p.some((x,k)=>Math.abs(x-b.p[k])>=r))return;
-    pairs++;if(fragmentContact(a,b)){contacts++;if(sleep){if(wake(a))woken++;if(wake(b))woken++;}}
+    pairs++;if(fragmentContact(a,b,angular)){contacts++;if(sleep){if(wake(a))woken++;if(wake(b))woken++;}}
    }
    if(optimized){for(const [i,j] of spatialPairs(bodies))check(i,j);}
    else{for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++)check(i,j);}
    grounded.clear();
-   for(const a of bodies)if(!resting(a)&&fragmentGround(a,terrain)){ground++;grounded.add(a);}
+   for(const a of bodies)if(!resting(a)&&fragmentGround(a,terrain,angular)){ground++;grounded.add(a);}
+  }
+  if(angular)for(const a of bodies)if(!resting(a)){
+   // Explicit rolling resistance approximates energy loss on rough ground.
+   if(grounded.has(a)){const damp=Math.exp(-3*h);for(let k=0;k<3;k++){a.angular.omega[k]*=damp;if(k!==1)a.v[k]*=damp;}}
+   integrateFragmentRotation(a.angular,h);
   }
   if(sleep)for(const a of bodies)updateFragmentSleep(a,h,grounded.has(a));
  }
- return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken};
+ return {pairs,contacts,ground,candidates,baseline,lodSkipped,sleeping:bodies.filter(resting).length,integrated,sleepSkipped,woken,maxSpin:angular?Math.max(0,...bodies.map(b=>Math.hypot(...b.angular.omega))):0};
 }
-export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false){
+export function createFractureReview(T,scene,capacity=48,volumetric=false,collision=false,optimized=false,sleep=false,angular=false){
  const fragments=[];let emitted=0,triangles=0,closedSplits=0,fallbacks=0,lastCollision={pairs:0,contacts:0,ground:0};
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  function remove(i){const f=fragments[i];scene.remove(f.mesh);f.mesh.geometry.dispose();fragments.splice(i,1);}
@@ -209,7 +255,7 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    // Radius is measured about the fragment pivot, not geometry.boundingSphere.center.
    let radius=.02;for(let i=0;i<pos.length;i+=3)radius=Math.max(radius,Math.hypot(pos[i],pos[i+1],pos[i+2]));
    const density=profile.density??1,invMass=1/Math.max(.001,density*radius**3);
-   const body={p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag,sleepState:fragmentSleepState()};
+   const body={p:mesh.position.toArray(),v:v.toArray(),radius,invMass,bounce:profile.bounce,drag:profile.drag,sleepState:fragmentSleepState(),...(angular?{angular:fragmentAngularState([dir.x*2+1,0,.8])}:{})};
    fragments.push({mesh,v,body,age:0,profile,spin:dir.x*2+1});emitted++;triangles+=part.triangles.length;
   }
   return parts.length;
@@ -220,8 +266,8 @@ export function createFractureReview(T,scene,capacity=48,volumetric=false,collis
    for(let i=fragments.length-1;i>=0;i--){const f=fragments[i];f.age+=dt;if(f.age>=f.profile.life)remove(i);}
    // Shrinking render meshes use matching shrinking proxies.
    const bodies=fragments.map(f=>({...f.body,radius:f.body.radius*Math.min(1,(f.profile.life-f.age)*3)}));
-   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer,sleep});
-   for(const f of fragments){f.mesh.position.fromArray(f.body.p);if(!sleep||!f.body.sleepState.sleeping){f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;}f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
+   lastCollision=advanceFragments(bodies,dt,terrain,{optimized,observer,sleep,angular});
+   for(const f of fragments){f.mesh.position.fromArray(f.body.p);if(angular)f.mesh.quaternion.fromArray(f.body.angular.q);else if(!sleep||!f.body.sleepState.sleeping){f.mesh.rotation.x+=dt*f.spin;f.mesh.rotation.z+=dt*.8;}f.mesh.scale.setScalar(Math.min(1,(f.profile.life-f.age)*3));}
    return;
   }
   for(let i=fragments.length-1;i>=0;i--){
