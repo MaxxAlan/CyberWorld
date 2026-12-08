@@ -1,3 +1,16 @@
+// Deterministic verge placement. Keep vegetation outside the largest playable
+// corridor, the vocation courtyard and the White Gate crossing.
+export function vergeLayout(count=720){
+ let seed=73491;const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const patches=[];
+ for(let i=0;i<count;i++){
+  const z=25+rand()*117,side=i%2?1:-1;
+  const inner=z<108?4.8:6.9;
+  const x=side*(inner+rand()*3.1);
+  patches.push({x,z,size:.35+rand()*.75,yaw:rand()*Math.PI*2,tint:rand(),flower:rand()<.13});
+ }
+ return patches;
+}
 // Original, reusable meshes for the public prototype. No private Unreal assets.
 export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
  const seed=(()=>{let s=92821;return()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);})();
@@ -317,7 +330,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
   const x=seed()*136-9,y=seed()*64;
   water.fillStyle=i%4?'rgba(150,211,178,.10)':'rgba(228,207,152,.24)';water.fillRect(x,y,6+seed()*47,1);
  }
- const ripples=new T.CanvasTexture(pond);ripples.colorSpace=T.SRGBColorSpace;const still=new T.MeshBasicMaterial({map:ripples,color:0xa6c6b7});
+ const ripples=new T.CanvasTexture(pond);ripples.colorSpace=T.SRGBColorSpace; ripples.wrapS=ripples.wrapT=T.RepeatWrapping; const still=new T.MeshBasicMaterial({map:ripples,color:0xa6c6b7});
  const pools=[[-8.8,.20,106,3.65,4.6],[9.6,.20,111,4.4,5.3],[-8.55,.21,117,3.7,4.1],[10,.20,130,4.05,5.7],[-11,.19,36,3.9,5.4]];
  const banks=[];
  for(const [x,y,z,w,d] of pools)for(let i=0;i<31;i++){
@@ -368,7 +381,35 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow}){
  batch('Arena and White Gate | monumental piers',new T.CylinderGeometry(.50,.69,1,8),arcadeMat,columnsBig);
  batch('Arena and White Gate | gilded cornices',new T.BoxGeometry(1,1,1),copper,capstones);
  batch('White Gate | pearl finials',new T.OctahedronGeometry(1),jadeGlow,runeLights);
+ // Small vegetation silhouettes give ground-level depth. Three instanced draws
+ // cover the whole route without individual scene objects or shadow passes.
+ const bladePositions=[],bladeColors=[];
+ for(let i=0;i<7;i++){
+  const angle=i*2.399963,dx=Math.cos(angle),dz=Math.sin(angle),r=.035+(i%3)*.026;
+  const height=.24+(i%4)*.076,w=.021+(i%2)*.008;
+  const x=dx*r,z=dz*r,tx=-dz*w,tz=dx*w;
+  bladePositions.push(x-tx,0,z-tz,x+tx,0,z+tz,x+dx*.105,height,z+dz*.105);
+  bladeColors.push(.42,.52,.31,.52,.65,.37,.91,.95,.69);
+ }
+ const blades=new T.BufferGeometry();
+ blades.setAttribute('position',new T.Float32BufferAttribute(bladePositions,3));
+ blades.setAttribute('color',new T.Float32BufferAttribute(bladeColors,3));
+ blades.computeVertexNormals();
+ const grassMat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.95,color:0x9db17c});
+ const grasses=[],stems=[],blooms=[];
+ for(const p of vergeLayout()){
+  const {x,z,size,yaw,tint,flower}=p,y=terrainH(x,z);
+  grasses.push([x,y,z,size,size,size,0,yaw,0,tint>.5?0xd2e4a5:0x8baf84]);
+  if(flower){
+   stems.push([x,y+.18*size,z,.013*size,.36*size,.013*size]);
+   blooms.push([x,y+.36*size,z,.08*size,.04*size,.08*size,0,yaw,0,tint>.5?0xead7a5:0xb8c9c3]);
+  }
+ }
+ batch('Pilgrim road | grass tufts',blades,grassMat,grasses);
+ batch('Pilgrim road | wildflower stems',new T.CylinderGeometry(.65,1,1,5),mossFloor,stems);
+ batch('Pilgrim road | wildflower heads',new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({color:0xffffff,roughness:.8}),blooms);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);}};
 
 }

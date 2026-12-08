@@ -917,7 +917,7 @@ try{
   const g=new THREE.ExtrudeGeometry(shape,{depth:.12,bevelEnabled:true,bevelSegments:1,steps:1,bevelSize:.025,bevelThickness:.025});
   const o=addMesh("Broken gate approach flagstone",g,sand,[x,.16,z]);o.rotation.x=-Math.PI/2;
  }
- dressWorld({THREE,scene,stone2,stone,basalt,gold,jadeGlow});
+ const worldArt=dressWorld({THREE,scene,stone2,stone,basalt,gold,jadeGlow});
  {const door=box("Entry to first region | shadowed inner depth",0,2.43,145.7,5.9,4.86,.18,darkStone);door.material=darkStone;}
  for(const [i,c] of [0xddd5be,0xb94e3c,0xc99f4f,0x8d68ad,0x4c9387,0x171c1a].entries()){
   const material=mat(c,.65,.12),x=-25+i*10;
@@ -1058,7 +1058,7 @@ try{
   else{controls.update();renderer.render(scene,camera);}
  }
  const avatar=await avatarPromise;
- const mission=enterMission({avatar,THREE,scene,stage,render:cam=>renderer.render(scene,cam),exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
+ const mission=enterMission({avatar,THREE,scene,stage,render:cam=>{worldArt.update(performance.now()/1000);renderer.render(scene,cam);},exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);
  const fit=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(Math.min(devicePixelRatio,matchMedia('(pointer:coarse)').matches?1.25:1.5));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};

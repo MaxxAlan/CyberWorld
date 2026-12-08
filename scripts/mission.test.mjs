@@ -121,3 +121,15 @@ test('boss cannot be hit from outside the radial melee range',()=>{
  r.x=3.8;r.z=77;assert.equal(action(r,'attack'),false);assert.equal(r.fight.hp,100);
  tick(r,.3);r.x=0;r.z=82;assert.equal(action(r,'attack'),true);assert.equal(r.fight.hp,75);
 });
+
+test('verge vegetation is deterministic and stays off the playable corridor',async()=>{
+ const {vergeLayout}=await import('../assets/art.mjs');
+ const a=vergeLayout(),b=vergeLayout();
+ assert.equal(a.length,720);assert.deepEqual(a,b);
+ assert.ok(a.some(p=>p.flower));
+ for(const p of a){
+  assert.ok(p.z>=25&&p.z<142);
+  assert.ok(Math.abs(p.x)>=(p.z<108?4.8:6.9));
+  assert.ok(p.size>=.35&&p.size<=1.1);
+ }
+});
