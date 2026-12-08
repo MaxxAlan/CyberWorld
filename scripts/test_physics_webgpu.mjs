@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph} from '../assets/physics-webgpu.mjs';
+import {makeGPUFixture,integrateGPUReference,compareGPUResult,gpuCapability,probePhysicsGPU,makeBroadphaseFixture,broadphaseReference,compareBroadphase,probeBroadphaseGPU,compactBroadphase,narrowphaseReference,compareContacts,probeNarrowphaseGPU,buildContactGraph,makeSolverFixture,jacobiReference,solverMetrics,probeSolverGPU,auditSolverScene,angularJacobiReference,makeAngularSolverFixture,angularSolverMetrics,probeAngularSolverGPU,integrateQuaternion,makeResidentFixture,residentPipelineReference,residentMetrics,probeResidentGPU,dynamicGraphReference,dynamicPipelineReference,DYNAMIC_SOLVER_WGSL,gpuTerrainHeight,makeRestState,terrainPipelineReference,terrainMetrics,sweptTOIReference,ccdReference,makeCCDFixture,probeCCD_GPU,spatialGraphReference,compareSpatialGraph,probeSpatialGPU,spatialSolverGraph,makeGPUCloth,clothReference,clothMetrics,probeClothGPU} from '../assets/physics-webgpu.mjs';
 test('GPU fixture and CPU reference preserve layout and apply semi-implicit gravity',()=>{
  const data=makeGPUFixture(48),out=integrateGPUReference(data);
  assert.equal(data.byteLength,1536);
@@ -286,4 +286,21 @@ test('spatial terrain pipeline preserves sleep state and collision response',asy
  const rest=makeRestState(b),a=terrainPipelineReference(b,4,4,rest),h=terrainPipelineReference(b,4,4,rest,spatialSolverGraph);
  assert.deepEqual(h.bodies,a.bodies);assert.deepEqual(h.rest,a.rest);
  assert.equal((await probeResidentGPU({gpu:null,terrain:true,spatial:true})).backend,'cpu');
+});
+
+test('cape graph colors have disjoint endpoints and match production topology',()=>{
+ const f=makeGPUCloth();assert.equal(f.state.length/8,357);assert.equal(f.edges.length,1954);
+ let total=0;for(const color of f.colors){const used=new Set();for(const e of color){assert.ok(!used.has(e.a)&&!used.has(e.b));used.add(e.a);used.add(e.b);total++;}}
+ assert.equal(total,f.edges.length);
+});
+test('colored cloth preserves shoulder anchors and back clearance under wind',()=>{
+ for(const [cols,rows] of [[17,21],[33,41]]){
+  const f=makeGPUCloth(cols,rows),out=clothReference(f,12,5,.6,[4,0,-3]),m=clothMetrics(f,out);
+  assert.ok(m.finite&&m.anchorError===0&&m.maxBackPenetration<1e-6&&m.maxDisplacement>0&&m.maxStretch<1.5);
+ }
+});
+test('cloth runs 120 steps without divergence and missing GPU retains CPU',async()=>{
+ const f=makeGPUCloth(),out=clothReference(f,120,5,1),m=clothMetrics(f,out);
+ assert.ok(m.finite&&m.anchorError===0&&m.maxStretch<2&&m.maxBackPenetration<1e-6);
+ assert.throws(()=>makeGPUCloth(1,1));assert.equal((await probeClothGPU({gpu:null})).backend,'cpu');
 });
