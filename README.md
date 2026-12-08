@@ -979,3 +979,32 @@ Eight new family contracts and 50 related regression contracts passed
 in the JavaScript assertion harness with mock SQL. Native Node CI,
 PostgreSQL trigger/migration/concurrency acceptance and public game
 integration are unverified. Shard zero is unchanged.
+
+### Generation-aware population slots (V1.21)
+
+Apply `server/schema/world-population.sql` after the corrected family
+migration, in a development database with writers stopped. Legacy NPC
+IDs remain unchanged. A slot is one of 24,000,000 positions, rather than
+a permanent NPC identity. Later generations use IDs such as
+`cw:npc:g1-00000201`. A partial unique index allows at most one living
+NPC per slot, while historical identities remain permanently distinct.
+The original Entry Mission slots cannot be reused. PostgreSQL triggers
+guard generation sequence and retirement; a historical NPC cannot be
+deleted or revived through normal row writes.
+
+Enable reuse explicitly with `node server/seed-family.mjs 1 reuse` and
+inspect the bounded per-shard counters with `node server/seed-family.mjs
+1 status`. The family scheduler can then fill unused or retired slots
+without recycling historical IDs. Existing populated shards can opt in
+without deleting founders. Birth and parent-funded assets remain in the
+same transaction, with existing daily limits. Server-side social,
+economy, life, family and quest validation recognize new IDs; the shard
+API projects living NPCs only. Historical references retain their IDs.
+
+Six population tests and 63 regression contracts passed in a JavaScript
+assertion harness with mock SQL. Native Node CI, HTTP integration,
+PostgreSQL migrations/triggers/concurrency, and browser rendering of
+generation IDs are not verified. This is a capacity and allocation
+foundation, not proof of 24 million live NPCs or sustainable population:
+the current one-child founder-only union model remains, descendants
+cannot yet reproduce, and no global aggregate reconciliation has run.
