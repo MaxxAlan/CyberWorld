@@ -806,3 +806,12 @@ test('Voronoi is deterministic on an offset convex octahedron',async()=>{
  assert.ok(Math.abs(s.originalVolume-4/3)<1e-8);
  assert.deepEqual(s,voronoiConvex(v,idx,sites));
 });
+
+test('all fragment physics options run together without non-finite state',async()=>{
+ const {advanceFragments,fragmentAngularState}=await import('../assets/fracture.mjs');
+ const bodies=Array.from({length:48},(_,i)=>({...fragment([(i%8)*.27,1+Math.floor(i/8)*.29,Math.sin(i)*.15],[Math.sin(i)*2,0,Math.cos(i)],.15+(i%3)*.02),angular:fragmentAngularState()}));
+ for(let i=0;i<120;i++)advanceFragments(bodies,1/60,()=>0,{optimized:true,sleep:true,angular:true,ccd:true});
+ assert.ok(bodies.every(b=>[...b.p,...b.v,...b.angular.q,...b.angular.omega].every(Number.isFinite)));
+ assert.ok(bodies.every(b=>b.p[1]>=b.radius-1e-8));
+ assert.ok(bodies.every(b=>Math.abs(Math.hypot(...b.angular.q)-1)<1e-8));
+});

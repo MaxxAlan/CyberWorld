@@ -1,5 +1,6 @@
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import shutil
 
@@ -64,7 +65,21 @@ assert 'id="playLink"' in landing and 'href="./play.html"' in landing
 assert 'id="cwHud"' in source and 'mission.start()' in source
 allow = ("index.html", "atlas.html", "play.html", "assets/landing.css", "assets/landing.mjs",
          "assets/play.css", "assets/rules.mjs", "assets/mission.mjs", "assets/art.mjs", "assets/feedback.mjs", "assets/signs.mjs", "assets/avatar.mjs", "assets/warrior-preview.glb", "assets/jade-warrior-wardrobe.glb",
-         "assets/hero.webp", "assets/hero-mobile.webp")
+         "assets/hero.webp", "assets/hero-mobile.webp", "assets/ragdoll.mjs",
+         "assets/destruction.mjs", "assets/softbody.mjs", "assets/fracture.mjs")
+# Audit static and literal dynamic relative JavaScript imports, including
+# transitive module dependencies. Fail before publishing a broken site.
+allowed = set(allow)
+imports = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"]([^'"]+)['"]""")
+for name in allow:
+    if not name.endswith((".mjs", ".js", ".html")):
+        continue
+    data = (ROOT / name).read_text(encoding="utf-8")
+    for specifier in imports.findall(data):
+        if not specifier.startswith(("./", "../")):
+            continue
+        dependency = posixpath.normpath(str(PurePosixPath(name).parent / specifier))
+        assert dependency in allowed, f"Missing deployment dependency: {name} -> {dependency}"
 for name in allow:
     out = OUTPUT / name
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -87,7 +87,7 @@ def package(output, commit, raw):
     assets = three_assets(raw)
     subprocess.run([sys.executable, str(ROOT / "scripts/validate_public.py")], check=True, cwd=ROOT)
     files = [p for p in SITE.rglob("*") if p.is_file()]
-    if len(files) != 17:
+    if len(files) != 21:
         raise ValueError("Unexpected Pages file count; review the allowlist before packaging")
     for p in files:
         data = p.read_bytes()
