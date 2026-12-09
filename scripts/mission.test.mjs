@@ -2326,3 +2326,17 @@ test('world interest respects budgets, distance hysteresis and identity conserva
  for(let i=0;i<10;i++)sim.step(.1,{x:1000,z:1000},'low');
  assert.equal(sim.stats().streaming.hidden,24);assert.equal(sim.stats().plans,0);assert.equal(sim.stats().streaming.motionUpdates,0);
 });
+
+test('village chunk ownership and cache preserve collision data and release inactive assets',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {villageChunks,selectVillageChunks,createChunkCache,WORLD_CHUNK_CAPS}=await import('../assets/world-chunks.mjs');
+ const layout=generateWorldLayout('village-01'),chunks=villageChunks(layout);
+ assert.equal(chunks.length,16);assert.equal(new Set(chunks.flatMap(c=>c.plots.map(p=>p.id))).size,24);assert.equal(chunks.flatMap(c=>c.plots).length,24);
+ assert.equal(selectVillageChunks(chunks).length,16);
+ for(const profile of Object.keys(WORLD_CHUNK_CAPS)){const ids=selectVillageChunks(chunks,{x:-40,z:-40},profile);assert.equal(ids.length,WORLD_CHUNK_CAPS[profile]);assert.ok(ids.includes('0:0'));}
+ const loaded=[],released=[],cache=createChunkCache(chunks,c=>{loaded.push(c.id);return c.id;},id=>released.push(id));
+ const first=selectVillageChunks(chunks,{x:-40,z:-40},'low');cache.update(first);assert.equal(cache.stats().resident,9);cache.update(first);assert.equal(loaded.length,9);
+ const next=selectVillageChunks(chunks,{x:40,z:40},'low',cache.ids());cache.update(next);assert.equal(cache.stats().resident,9);assert.ok(cache.stats().releases>0);assert.equal(cache.update(['invalid']),false);assert.equal(cache.stats().resident,9);
+ cache.dispose();assert.equal(cache.stats().resident,0);assert.equal(released.length,loaded.length);assert.equal(cache.update(first),false);
+ assert.equal(layout.terrain.heights.length,1089);
+});
