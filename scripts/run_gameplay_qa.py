@@ -98,6 +98,22 @@ def main():
                                 page.keyboard.press("r")
                                 page.wait_for_function("window.__cwQA.step === 0 && Math.abs(window.__cwQA.z-16) < 0.15", timeout=30000)
                                 check("checkpoint_R", True)
+                                # Losing focus releases motion; OS auto-repeat must not re-arm it.
+                                page.locator("#mapStage").focus()
+                                z = state()["z"]
+                                page.keyboard.down("w")
+                                try:
+                                    page.wait_for_function(f"window.__cwQA.z > {z + 0.2}", timeout=30000)
+                                    page.evaluate("window.dispatchEvent(new Event('blur'))")
+                                    page.wait_for_function("window.__cwQA.locomotion.speed < 0.001", timeout=30000)
+                                    stopped = state()["z"]
+                                    page.keyboard.down("w")  # Playwright marks a repeated down as repeat=true.
+                                    page.wait_for_timeout(500)
+                                    check("blur_repeat_does_not_restart_motion", abs(state()["z"] - stopped) < 0.05)
+                                finally:
+                                    page.keyboard.up("w")
+                                held("w", f"window.__cwQA.z > {stopped + 0.2}")
+                                check("fresh_key_restarts_motion", state()["z"] > stopped + 0.2)
                             elif name == "mobile-water":
                                 check("checkpoint_resume", start["step"] == 5 and start["weapon"])
                                 # Real touch input through Chromium, not an injected mission-state change.
