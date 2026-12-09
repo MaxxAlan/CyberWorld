@@ -1916,3 +1916,38 @@ test('escort ambush requires an actual defeat and directional strikes do not aff
  for(let i=0;i<150;i++)abandoned.step([pose],[],player,660+i*.2,.1);
  assert.equal(abandoned.stats().integrity,0);assert.equal(abandoned.stats().lastResult,'cargo-unprotected');
 });
+
+test('escort guard supports combat without replacing player finishing strike',()=>{
+ const shipment={npc:'guarded-merchant',from:'awakening',to:'training',remaining:30,quantity:2,good:'food'};
+ const pose={...rules.entryCargoPose(shipment,660),id:rules.entryCargoKey(shipment),remaining:30};
+ const escort=rules.createEntryEscort({ambush:true,guards:true});
+ const player={x:pose.x,z:pose.z};
+ assert.equal(escort.accept(pose,player,660),true);
+ for(let i=0;i<60;i++)escort.step([pose],[],player,660+i*.1,.1);
+ const before=escort.stats();assert.ok(before.guard);assert.ok(before.enemy);assert.ok(before.enemy.hp>=20);assert.ok(before.guard.assists>0);
+ for(let i=0;i<3&&escort.stats().enemy;i++){const e=escort.stats().enemy;escort.strike({x:e.x,z:e.z-1},0);}
+ assert.equal(escort.stats().enemy,null);
+ const mid={...rules.entryCargoPose(shipment,678),id:pose.id,remaining:30};
+ escort.step([mid],[],{x:mid.x,z:mid.z},678,.1);
+ escort.step([],[{...shipment,remaining:0}],{x:0,z:50},690,.1);
+ assert.equal(escort.stats().completed,1);
+ assert.equal(escort.takeCompletion().id,pose.id);assert.equal(escort.takeCompletion(),null);
+});
+test('escort reward debits destination treasury exactly once per live arrival',()=>{
+ const actors=Array.from({length:16},(_,i)=>({id:'reward-'+i,role:'resident',x:8,z:i<8?25:45}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630);
+ const state=eco.snapshot();state.districts.awakening.food=40;state.districts.training.food=1;
+ assert.equal(eco.restore(state,630),true);
+ eco.step(660);
+ const cargo=eco.cargo().find(s=>s.to==='training');assert.ok(cargo);
+ assert.equal(eco.rewardEscort(rules.entryCargoKey(cargo),100,660),0);
+ const arrivalMinute=660+cargo.remaining;
+ for(let minute=690;minute<=arrivalMinute;minute+=30)eco.step(minute);
+ const arrived=eco.arrivals().find(s=>rules.entryCargoKey(s)===rules.entryCargoKey(cargo));assert.ok(arrived);
+ const before=eco.stats(),reward=eco.rewardEscort(rules.entryCargoKey(cargo),100,arrivalMinute);assert.ok(reward>0&&reward<=8);
+ assert.equal(eco.rewardEscort(rules.entryCargoKey(cargo),100,arrivalMinute),0);
+ const after=eco.stats();assert.equal(after.player.coins,before.player.coins+reward);assert.equal(after.money.total,before.money.total);
+ const fresh=rules.createEntryEconomy(actors,graph,arrivalMinute);assert.equal(fresh.restore(eco.snapshot(),arrivalMinute),true);
+ assert.equal(fresh.rewardEscort(rules.entryCargoKey(cargo),100,arrivalMinute),0);
+ assert.deepEqual(fresh.stats(),after);
+});

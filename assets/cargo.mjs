@@ -87,3 +87,27 @@ export function createCargoThreatReview(T,scene,terrainHeight){
  }
  return {step,dispose(){scene.remove(root);bodyGeometry.dispose();legGeometry.dispose();ring.geometry.dispose();ring.material.dispose();dark.dispose();eyes.dispose();}};
 }
+
+// Reusable guard proxy: armour, shield, sword and two independently posed legs.
+export function createCargoGuardReview(T,scene,terrainHeight){
+ const root=new T.Group();root.name='Caravan guard | escort proxy';root.visible=false;scene.add(root);
+ const armor=new T.MeshStandardMaterial({color:0x355f56,roughness:.62,metalness:.25}),steel=new T.MeshStandardMaterial({color:0xa9b3ac,roughness:.45,metalness:.55}),skin=new T.MeshStandardMaterial({color:0xc39b7a,roughness:.9}),cloth=new T.MeshStandardMaterial({color:0x46392f,roughness:.95});
+ const box=new T.BoxGeometry(1,1,1),sphere=new T.SphereGeometry(1,10,8);
+ function part(geometry,material,x,y,z,sx,sy,sz){const o=new T.Mesh(geometry,material);o.position.set(x,y,z);o.scale.set(sx,sy,sz);root.add(o);return o;}
+ part(box,armor,0,1.05,0,.48,.65,.31);part(sphere,skin,0,1.52,0,.17,.20,.17);part(sphere,steel,0,1.66,-.015,.19,.13,.19);
+ const shield=part(box,armor,-.36,1.05,.24,.35,.52,.12),sword=part(box,steel,.37,.92,.25,.08,.71,.045);
+ part(box,armor,-.33,1.2,0,.18,.3,.18);part(box,armor,.33,1.2,0,.18,.3,.18);
+ const legs=[part(box,cloth,-.13,.36,0,.18,.66,.21),part(box,cloth,.13,.36,0,.18,.66,.21)];
+ let previous=null,walk=0;
+ function step(guard,dt){
+  root.visible=!!guard;if(!guard){previous=null;return;}
+  if(previous)walk+=Math.min(.6,Math.hypot(guard.x-previous.x,guard.z-previous.z))*5;
+  const moving=previous&&Math.hypot(guard.x-previous.x,guard.z-previous.z)>.001;
+  previous={x:guard.x,z:guard.z};
+  root.position.set(guard.x,terrainHeight(guard.x,guard.z),guard.z);root.rotation.y=guard.yaw;
+  legs.forEach((leg,i)=>{leg.rotation.x=moving?Math.sin(walk+i*Math.PI)*.28:0;});
+  shield.position.z=guard.phase==='block'?.43:.24;
+  sword.rotation.x=guard.phase==='assist'?1.2:-.15;
+ }
+ return {step,dispose(){scene.remove(root);box.dispose();sphere.dispose();for(const material of [armor,steel,skin,cloth])material.dispose();}};
+}
