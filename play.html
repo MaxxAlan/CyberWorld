@@ -566,7 +566,7 @@ try{
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
  const stage=$('mapStage');
- const {createWorldQuality,entryQualityBudget}=await import('./assets/world-streaming.mjs');
+ const {createWorldQuality,entryQualityBudget,createStaticGeometryPool}=await import('./assets/world-streaming.mjs');
  const quality=createWorldQuality(matchMedia('(pointer:coarse)').matches?'low':'medium');
  const qualitySelect=$('cwQuality');if(currentLocale==='vi'){qualitySelect.setAttribute('aria-label','Chất lượng đồ họa');for(const option of qualitySelect.options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];}
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
@@ -592,23 +592,23 @@ try{
  const warmGlow=new THREE.MeshStandardMaterial({color:0xffbd70,emissive:0xd46c22,emissiveIntensity:2.2});
  const redGlow=new THREE.MeshStandardMaterial({color:0xc64b3d,emissive:0xa32117,emissiveIntensity:1.2});
  const v=(x,y,z)=>new THREE.Vector3(x,y,z);
+ const primitives=createStaticGeometryPool({box:(...a)=>new THREE.BoxGeometry(...a),sphere:(...a)=>new THREE.SphereGeometry(...a),cylinder:(...a)=>new THREE.CylinderGeometry(...a),torus:(...a)=>new THREE.TorusGeometry(...a)});
  function addMesh(name,geo,material,pos=[0,0,0],cast=true,receive=true){
   const o=new THREE.Mesh(geo,material);o.name=name;o.position.set(...pos);o.castShadow=cast;o.receiveShadow=receive;scene.add(o);return o;
  }
  function box(name,x,y,z,sx,sy,sz,m,bevel=.04){
-  const o=addMesh(name,new THREE.BoxGeometry(sx,sy,sz),m,[x,y,z]);
-  if(bevel){const b=new THREE.EdgesGeometry(new THREE.BoxGeometry(sx,sy,sz));}
-  return o;
+  // The old bevel branch created unused geometry without adding an edge mesh.
+  return addMesh(name,primitives.get('box',sx,sy,sz),m,[x,y,z]);
  }
  function ellipsoid(name,x,y,z,sx,sy,sz,m,seg=22,rings=14){
-  const o=addMesh(name,new THREE.SphereGeometry(1,seg,rings),m,[x,y,z]);o.scale.set(sx,sy,sz);return o;
+  const o=addMesh(name,primitives.get('sphere',1,seg,rings),m,[x,y,z]);o.scale.set(sx,sy,sz);return o;
  }
  function cyl(name,x,y,z,r1,r2,h,m,segments=16){
-  const o=addMesh(name,new THREE.CylinderGeometry(r1,r2,h,segments,1),m,[x,y,z]);
+  const o=addMesh(name,primitives.get('cylinder',r1,r2,h,segments,1),m,[x,y,z]);
   return o;
  }
  function torus(name,x,y,z,r,t,m,rotX=0,rotY=0){
-  const o=addMesh(name,new THREE.TorusGeometry(r,t,9,40),m,[x,y,z]);o.rotation.set(rotX,rotY,0);return o;
+  const o=addMesh(name,primitives.get('torus',r,t,9,40),m,[x,y,z]);o.rotation.set(rotX,rotY,0);return o;
  }
  function between(name,a,b,r1,r2,m,segments=12){
   const A=v(...a),B=v(...b),d=B.clone().sub(A),o=addMesh(name,new THREE.CylinderGeometry(r2,r1,d.length(),segments),m,A.clone().add(B).multiplyScalar(.5).toArray());
@@ -1069,7 +1069,7 @@ try{
  let warriorReflection=null;
  try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
  catch(error){console.warn('Warrior reflection unavailable',error);}
- addEventListener('pagehide',event=>{if(!event.persisted)warriorReflection?.dispose();});
+ addEventListener('pagehide',event=>{if(!event.persisted){warriorReflection?.dispose();primitives.dispose();worldArt.disposeSharedPrimitives();}});
  const reducedStorm=matchMedia('(prefers-reduced-motion: reduce)').matches;
  let shadowState=null,environmentSeconds=0;
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
@@ -1100,7 +1100,7 @@ try{
   worldArt.setEnvironment(environment);
   worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
   worldArt.setVergeQuality(z,quality.level());
-  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats()};}
+  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats()};}
   if(graphics.shadows)shadowState=shadowFrame(shadowState,x,z,dt,graphics.coarseShadows);
   if(graphics.shadows&&shadowState?.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);

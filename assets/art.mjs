@@ -324,6 +324,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  const terraceMat=new T.MeshStandardMaterial({color:0x8c9a83,map:stoneTex,roughness:.87,bumpMap:stoneTex,bumpScale:.029});
  const copper=new T.MeshStandardMaterial({color:0xa45e37,roughness:.62,metalness:.43,map:stoneTex});
  const mossFloor=new T.MeshStandardMaterial({color:0x52744f,map:stoneTex,roughness:.93});
+ const sharedUnitBox=new T.BoxGeometry(1,1,1);
  function batch(name,geometry,material,list,shadow=false){
   const draw=new T.InstancedMesh(geometry,material,list.length);draw.name=name;
   for(let i=0;i<list.length;i++){
@@ -353,11 +354,11 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    sills.push([x,.29,z,1.60,.58,1.48],[x,.65,z,1.22,.22,1.17]);
   }
  }
- batch('Ravine terraces | weathered retaining walls',new T.BoxGeometry(1,1,1),terraceMat,railStone);
- batch('Ravine terraces | bronze weathercaps',new T.BoxGeometry(1,1,1),carved,topCaps);
+ batch('Ravine terraces | weathered retaining walls',sharedUnitBox,terraceMat,railStone);
+ batch('Ravine terraces | bronze weathercaps',sharedUnitBox,carved,topCaps);
  batch('Pilgrim way | stone lamp housings',new T.CylinderGeometry(.45,.59,1,6),copper,lanternBodies);
  batch('Pilgrim way | lamp crystals',new T.OctahedronGeometry(1),jadeGlow,lanternGlass);
- batch('Landmark foundations',new T.BoxGeometry(1,1,1),carved,sills);
+ batch('Landmark foundations',sharedUnitBox,carved,sills);
  // The older arches gain a tiered temple silhouette with an unbroken view
  // through the Warrior portal. Roof bottoms sit above the 3.3m arch crowns.
  const roofRows=[],roofRidges=[],brackets=[],lintels=[],fascias=[];
@@ -381,11 +382,11 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  for(const [x,y,w] of [[0,6.24,5.1],[-11.1,5.63,4.8],[11.1,5.63,4.8]]){
   lintels.push([x,y,22.77,w,1.20,2.1]);fascias.push([x,y+.27,21.67,w,.08,.28]);
  }
- batch('Temple wall | upper stone beams and piers',new T.BoxGeometry(1,1,1),carved,lintels);
- batch('Temple wall | warm bronze bands',new T.BoxGeometry(1,1,1),copper,fascias);
+ batch('Temple wall | upper stone beams and piers',sharedUnitBox,carved,lintels);
+ batch('Temple wall | warm bronze bands',sharedUnitBox,copper,fascias);
  batch('Vocation terrace | six tiled eaves',roofGeo,roofMaterial,roofRows);
  batch('Vocation terrace | finished ridge rails',new T.CylinderGeometry(.09,.08,1,10),copper,roofRidges);
- batch('Vocation terrace | dougong bracket ends',new T.BoxGeometry(1,1,1),timber,brackets);
+ batch('Vocation terrace | dougong bracket ends',sharedUnitBox,timber,brackets);
  // Inset stone patterns distinguish the three play spaces, without replacing
  // their bright rings or making surfaces visually read as a hazard.
  const laneSlabs=[],terrainH=(x,z)=>.10*Math.sin(z*.17+x*.11)+.09*Math.cos(x*.4+z*.08);
@@ -403,7 +404,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    laneSlabs.push([x,terrainH(x,z)+.052,z,1.12,.09,1.02+seed()*.10,0,(seed()-.5)*.07,0,i===0?0xe7ddbd:0xc0bba2]);
   }
  }
- batch('Training road and White Gate | staggered hand-cut stone',new T.BoxGeometry(1,1,1),terraceMat,laneSlabs);
+ batch('Training road and White Gate | staggered hand-cut stone',sharedUnitBox,terraceMat,laneSlabs);
  const tilesInRing=[];
  for(const [z,r,amount] of [[33,5.65,18],[88,11.63,30]]){
   for(let i=0;i<amount;i++){
@@ -411,7 +412,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    tilesInRing.push([Math.cos(a)*r,.265,z+Math.sin(a)*r,.57,.024,.64,0,-a+Math.PI*.25,0,i%2?0xc1a78f:0xd1c7a0]);
   }
  }
- batch('Practice court and arena | inset stone compass marks',new T.BoxGeometry(1,1,1),terraceMat,tilesInRing);
+ batch('Practice court and arena | inset stone compass marks',sharedUnitBox,terraceMat,tilesInRing);
  const pavilionPosts=[];
  for(const [x,z,y] of [[5.7,120.8,4.6],[-6.9,125.2,3.27]])
   for(const dx of [-2.3,2.3])for(const dz of [-1.45,1.45])pavilionPosts.push([x+dx,y*.5,z+dz,.22,y,.22]);
@@ -505,9 +506,9 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   steps.push([x,.21,z,1.62,.43,1.55]);columnsBig.push([x,h*.50,z,.75,h,.75]);
   capstones.push([x,h+.16,z,1.06,.38,1.06]);runeLights.push([x,h+.49,z,.14,.41,.14]);
  }
- batch('Arena and White Gate | reinforced plinths',new T.BoxGeometry(1,1,1),terraceMat,steps);
+ batch('Arena and White Gate | reinforced plinths',sharedUnitBox,terraceMat,steps);
  batch('Arena and White Gate | monumental piers',new T.CylinderGeometry(.50,.69,1,8),arcadeMat,columnsBig);
- batch('Arena and White Gate | gilded cornices',new T.BoxGeometry(1,1,1),copper,capstones);
+ batch('Arena and White Gate | gilded cornices',sharedUnitBox,copper,capstones);
  batch('White Gate | pearl finials',new T.OctahedronGeometry(1),jadeGlow,runeLights);
  // Small vegetation silhouettes give ground-level depth. Spatial instanced
  // batches allow frustum culling without individual plant objects.
@@ -671,11 +672,11 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   for(const dx of [-1.5,1.5])for(const dz of [-1.4,1.4])bayPosts.push([x+dx,terrainH(x+dx,z+dz)+1.15,z+dz,.10,2.3,.10]);
   bayRoofs.push([x,y+2.42,z,3.45,.17,3.25]);
  }
- batch('Rain bays | raised stone pads',new T.BoxGeometry(1,1,1),terraceMat,bayBases);
- batch('Rain bays | posts',new T.BoxGeometry(1,1,1),timber,bayPosts,true);
- batch('Rain bays | covered roofs',new T.BoxGeometry(1,1,1),roofMaterial,bayRoofs,true);
+ batch('Rain bays | raised stone pads',sharedUnitBox,terraceMat,bayBases);
+ batch('Rain bays | posts',sharedUnitBox,timber,bayPosts,true);
+ batch('Rain bays | covered roofs',sharedUnitBox,roofMaterial,bayRoofs,true);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,setVergeQuality,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),disposeSharedPrimitives(){sharedUnitBox.dispose();},setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,setVergeQuality,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

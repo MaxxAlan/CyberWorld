@@ -2452,3 +2452,14 @@ test('vegetation quality bounds instance counts with nested distance tiers',asyn
  assert.equal(vergeQualityCount(10,'grass',NaN),0);
  assert.equal(vergeQualityCount(-1,'grass',0),0);
 });
+
+test('static primitive pool shares exact geometry keys and owns disposal once',async()=>{
+ const {createStaticGeometryPool}=await import('../assets/world-streaming.mjs');
+ let made=0,disposed=0;const make=(...args)=>({args,id:++made,dispose(){disposed++;}});
+ const pool=createStaticGeometryPool({box:make,sphere:make});
+ const a=pool.get('box',1,2,3);for(let i=0;i<100;i++)assert.equal(pool.get('box',1,2,3),a);
+ assert.notEqual(pool.get('box',1,3,2),a);assert.notEqual(pool.get('sphere',1,2,3),a);
+ assert.deepEqual(pool.stats(),{unique:3,hits:100,misses:3,disposed:false});
+ assert.throws(()=>pool.get('box',NaN));assert.throws(()=>pool.get('toString',1));
+ pool.dispose();pool.dispose();assert.equal(disposed,3);assert.equal(pool.stats().unique,0);assert.throws(()=>pool.get('box',1,2,3));
+});

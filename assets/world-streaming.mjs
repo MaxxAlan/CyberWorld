@@ -55,3 +55,16 @@ export function vergeQualityCount(capacity,kind,distance,level='high'){
  const scale=distance<=near?density:distance<=far?density*.5:0;
  return Math.min(capacity,Math.ceil(capacity*scale));
 }
+
+// Shared immutable primitives, owned by one scene. Mutable or deformed geometry
+// must be constructed separately. Exact dimensions preserve local coordinates.
+export function createStaticGeometryPool(factories){
+ const entries=new Map();let hits=0,misses=0,disposed=false;
+ function get(kind,...args){
+  if(disposed)throw Error('Geometry pool disposed');
+  if(!Object.hasOwn(factories,kind)||!args.every(Number.isFinite))throw Error('Invalid static geometry');
+  const key=JSON.stringify([kind,...args]);if(entries.has(key)){hits++;return entries.get(key);}
+  const geometry=factories[kind](...args);entries.set(key,geometry);misses++;return geometry;
+ }
+ return {get,stats:()=>({unique:entries.size,hits,misses,disposed}),dispose(){if(disposed)return;disposed=true;for(const g of entries.values())g.dispose();entries.clear();}};
+}
