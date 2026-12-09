@@ -450,6 +450,13 @@ export function entryNPCDialogue(context,topic='greet',locale='en',decision=null
 
 // Small local economy, separate from the authoritative server economy.
 export const ENTRY_GOODS=Object.freeze(['grain','food','herbs','medicine','wood','tools','cloth','records']);
+const ENTRY_BASE_PRICES=Object.freeze({grain:3,food:5,herbs:4,medicine:9,wood:3,tools:8,cloth:6,records:7});
+export function entryGoodsPrice(good,quantity){
+ if(!Object.hasOwn(ENTRY_BASE_PRICES,good)||!Number.isFinite(quantity)||quantity<0)return null;
+ const target=good==='food'?20:good==='grain'?12:8;
+ const factor=Math.max(.5,Math.min(3,1.5-quantity/(2*target)));
+ return Math.max(1,Math.round(ENTRY_BASE_PRICES[good]*factor));
+}
 const ENTRY_RECIPES=Object.freeze({
  farmer:{out:'grain',amount:3},herbalist:{out:'herbs',amount:2},
  carpenter:{out:'wood',amount:2},weaver:{out:'cloth',amount:2},
@@ -457,15 +464,21 @@ const ENTRY_RECIPES=Object.freeze({
  scribe:{input:'cloth',out:'records',amount:1}
 });
 export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
- const interval=30,cap=1000,stock=new Map(),profiles=[];
+ const interval=30,cap=1000,stock=new Map(),profiles=[],wallets=new Map(),treasuries=new Map(),ledger=[];
  for(const actor of actors){
   const p=graph.context(actor.id,minute)?.profile;
   if(!p||actor.navActive===false)continue;
-  profiles.push(p);
-  if(!stock.has(p.district))stock.set(p.district,Object.fromEntries(ENTRY_GOODS.map(g=>[g,g==='food'?20:g==='grain'?12:4])));
+  profiles.push(p);wallets.set(p.id,20);
+  if(!stock.has(p.district)){
+   stock.set(p.district,Object.fromEntries(ENTRY_GOODS.map(g=>[g,g==='food'?20:g==='grain'?12:4])));
+   treasuries.set(p.district,500);
+  }
  }
  profiles.sort((a,b)=>a.id.localeCompare(b.id));
- let last=Math.floor(minute/interval),ticks=0,produced=0,used=0,unmet=0,traded=0;
+ let last=Math.floor(minute/interval),ticks=0,produced=0,used=0,unmet=0,traded=0,wages=0,tradeValue=0,unaffordable=0;
+ const moneyTotal=()=>[...wallets.values(),...treasuries.values()].reduce((a,b)=>a+b,0),initialMoney=moneyTotal();
+ function record(event){ledger.push(event);if(ledger.length>128)ledger.shift();}
+ function pay(p,amount,at,kind){const cash=Math.min(amount,treasuries.get(p.district));if(cash<=0)return 0;treasuries.set(p.district,treasuries.get(p.district)-cash);wallets.set(p.id,wallets.get(p.id)+cash);wages+=cash;record({kind,minute:at,npc:p.id,district:p.district,amount:cash});return cash;}
  function step(now,weather=null){
   if(!Number.isFinite(now))return 0;
   const next=Math.floor(now/interval);
@@ -475,12 +488,18 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   const at=next*interval;
   for(const p of profiles){
    const s=stock.get(p.district),schedule=graph.schedule(p.id,at);
-   if(schedule==='meal'||at%1440===420||at%1440===1140){if(s.food>0){s.food--;used++;}else unmet++;}
+   if(at%1440===420||at%1440===720||at%1440===1140){
+    const price=entryGoodsPrice('food',s.food),cash=wallets.get(p.id);
+    if(s.food>0&&cash>=price){s.food--;used++;wallets.set(p.id,cash-price);treasuries.set(p.district,treasuries.get(p.district)+price);record({kind:'meal',minute:at,npc:p.id,district:p.district,amount:price});}
+    else{unmet++;if(s.food>0)unaffordable++;}
+   }
+   if(p.occupation==='guard'&&(schedule==='patrol'||schedule==='watch'))pay(p,2,at,'guard-wage');
    if(schedule!=='work'||weather?.retreat)continue;
    const recipe=ENTRY_RECIPES[p.occupation];
    if(!recipe||s[recipe.out]+recipe.amount>cap||recipe.input&&s[recipe.input]<1)continue;
    if(recipe.input){s[recipe.input]--;used++;}
    s[recipe.out]+=recipe.amount;produced+=recipe.amount;
+   pay(p,Math.max(1,entryGoodsPrice(recipe.out,s[recipe.out])*recipe.amount),at,'production-wage');
   }
   // Each working merchant can transfer at most two food units from a
   // surplus district to a deficit district. No goods are minted by trade.
@@ -490,12 +509,22 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
    if(target.food>=12)continue;
    const donor=[...stock.entries()].filter(([id,s])=>id!==p.district&&s.food>20).sort((a,b)=>b[1].food-a[1].food||a[0].localeCompare(b[0]))[0];
    if(!donor)continue;
-   const amount=Math.min(2,donor[1].food-20,12-target.food);
-   donor[1].food-=amount;target.food+=amount;traded+=amount;
+   const price=entryGoodsPrice('food',donor[1].food),fee=1;
+   const amount=Math.min(2,donor[1].food-20,12-target.food,Math.floor(treasuries.get(p.district)/(price+fee)));
+   if(amount<=0)continue;
+   const value=amount*price,commission=amount*fee;
+   treasuries.set(p.district,treasuries.get(p.district)-value-commission);
+   treasuries.set(donor[0],treasuries.get(donor[0])+value);
+   wallets.set(p.id,wallets.get(p.id)+commission);
+   donor[1].food-=amount;target.food+=amount;traded+=amount;tradeValue+=value;
+   record({kind:'trade',minute:at,npc:p.id,from:donor[0],to:p.district,good:'food',quantity:amount,value,commission});
   }
   return 1;
  }
- function stats(){return {ticks,produced,used,unmet,traded,districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
+ function stats(){return {ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable,
+  money:{initial:initialMoney,total:moneyTotal(),wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries)},
+  prices:Object.fromEntries([...stock].map(([id,s])=>[id,Object.fromEntries(ENTRY_GOODS.map(g=>[g,entryGoodsPrice(g,s[g])]))])),
+  recentTransactions:ledger.map(e=>({...e})),districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
  return {step,stats};
 }
 

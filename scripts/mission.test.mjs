@@ -1662,3 +1662,21 @@ test('local economy advances once per half hour and suspends production in rain'
  for(const s of Object.values(eco.stats().districts))for(const v of Object.values(s))assert.ok(Number.isInteger(v)&&v>=0&&v<=1000);
  assert.equal(eco.step(100000),1);assert.equal(eco.step(99999),0);
 });
+
+test('local currency remains conserved across wages, meals and merchant transfers',()=>{
+ const actors=Array.from({length:48},(_,i)=>({id:'money-'+i,role:i%5===0?'guard':'resident',x:8,z:25+Math.floor(i/8)*20}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630);
+ const initial=eco.stats().money.total;
+ for(let minute=660;minute<=630+1440*5;minute+=30){
+  eco.step(minute,{retreat:minute%180===0});
+  const s=eco.stats();
+  assert.equal(s.money.total,initial);assert.equal(s.money.initial,initial);
+  for(const cash of [...Object.values(s.money.wallets),...Object.values(s.money.treasuries)])assert.ok(Number.isSafeInteger(cash)&&cash>=0);
+  assert.ok(s.recentTransactions.length<=128);
+ }
+ assert.ok(eco.stats().wages>0);
+ assert.ok(rules.entryGoodsPrice('food',0)>rules.entryGoodsPrice('food',1000));
+ assert.equal(rules.entryGoodsPrice('unknown',2),null);
+ assert.equal(rules.entryGoodsPrice('food',-1),null);
+ assert.equal(rules.entryGoodsPrice('food',NaN),null);
+});
