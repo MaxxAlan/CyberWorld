@@ -81,3 +81,13 @@
 .cwQuickConfig label{display:grid;grid-template-columns:4rem minmax(0,1fr);align-items:center;gap:.5rem}
 .cwQuickConfig select{min-height:44px;max-width:100%;padding:.35rem;background:#0d1d1d;color:#eee5d1;border:1px solid #b49d73;border-radius:.3rem;font:inherit;touch-action:manipulation}
 .cwQuickConfig button{justify-self:start}.cwInventory button:focus-visible,.cwQuickConfig select:focus-visible{outline:2px solid #e8c988;outline-offset:2px}
+
+/* V1.78 local schematic map; isolated from the cinematic world renderer. */
+.cwMiniMap{position:absolute;top:24%;right:clamp(8px,2vw,28px);width:clamp(100px,13vw,166px);display:grid;gap:3px;pointer-events:auto;z-index:10}
+.cwMiniMap canvas{width:100%!important;height:auto!important;aspect-ratio:1;border:1px solid #859d85;border-radius:.4rem;background:#102522}
+.cwMiniMap button{font-size:.72rem;padding:.25rem;min-height:36px}
+.cwWorldMap{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(26rem,calc(100% - 16px));max-height:88dvh;overflow:auto;touch-action:pan-y;pointer-events:auto;z-index:15;background:#0e2421;border:1px solid #b49d73;border-radius:.65rem;box-sizing:border-box;padding:.7rem}
+.cwWorldMap header{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.cwWorldMap canvas{display:block!important;width:100%!important;height:auto!important;max-height:62vh;object-fit:contain;margin:.45rem 0;border:1px solid #789b83;border-radius:.35rem}
+.cwMapLegend{display:flex;flex-wrap:wrap;gap:.35rem .7rem;font-size:.72rem}.cwMapLegend span{display:flex;align-items:center;gap:.25rem}.cwMapLegend i{width:.55rem;height:.55rem;border-radius:50%}
+@media(pointer:coarse),(max-width:760px){.cwMiniMap{top:25%;right:8px;width:100px}.cwMiniMap button{min-height:44px}.cwWorldMap{max-height:90dvh}}

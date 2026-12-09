@@ -4,6 +4,26 @@ export const route=[
  {x:0,z:57,limit:60.2}, {x:0,z:82,limit:85}, {x:2,z:116.8,limit:119},
  {x:2,z:116.8,limit:119}, {x:0,z:129,limit:132.2}, {x:0,z:141,limit:143}
 ];
+// Schematic route projection, in metres; never grants travel or unlocks.
+export function entryMapProjection(point,bounds,width,height,padding=12){
+ if(!point||![point.x,point.z,bounds?.minX,bounds?.maxX,bounds?.minZ,bounds?.maxZ,width,height,padding].every(Number.isFinite)||bounds.maxX<=bounds.minX||bounds.maxZ<=bounds.minZ||padding<0||width<=2*padding||height<=2*padding)return null;
+ const scale=Math.min((width-2*padding)/(bounds.maxX-bounds.minX),(height-2*padding)/(bounds.maxZ-bounds.minZ));
+ return {x:width/2+(point.x-(bounds.minX+bounds.maxX)/2)*scale,y:height/2-(point.z-(bounds.minZ+bounds.maxZ)/2)*scale,scale,inside:point.x>=bounds.minX&&point.x<=bounds.maxX&&point.z>=bounds.minZ&&point.z<=bounds.maxZ};
+}
+export function entryMapMarkers(run,{npcs=[],caravans=[],quest=null,habitats=false,loot=[]}={}){
+ const limit=run.open?153:route[run.step]?.limit??0,markers=[];
+ const add=(id,kind,x,z,extra={})=>{if(Number.isFinite(x)&&Number.isFinite(z)&&z>=4&&z<=limit)markers.push({id,kind,x,z,...extra});};
+ for(const district of ENTRY_TERRITORIES)add(district.id,'district',0,district.z);
+ for(let i=0;i<route.length;i++)if(i<=run.step)add('story-'+i,i===run.step?'objective':'checkpoint',route[i].x,route[i].z,{step:i});
+ for(const npc of npcs.slice(0,200))add(npc.id,npc.occupation==='merchant'?'merchant':'npc',npc.x,npc.z);
+ for(const cargo of caravans.slice(0,12))add(cargo.id,'caravan',cargo.x,cargo.z);
+ if(habitats&&run.blade)for(const home of ENTRY_HABITATS)add(home.id,'habitat',home.x,home.z,{radius:home.radius});
+ for(const drop of loot.slice(0,3))if(run.blade)add(drop.id,'loot',drop.x,drop.z);
+ if(quest?.status==='active'&&Array.isArray(quest.target))add(quest.id,'quest',quest.target[0],quest.target[1]);
+ if(quest?.status==='ready'){const npc=npcs.find(n=>n.id===quest.issuer);if(npc)add(quest.id,'quest',npc.x,npc.z);}
+ add('player','player',run.x,run.z);
+ return {limit,markers};
+}
 export const makeRun=()=>({x:0,z:6,step:0,hp:100,vocation:null,blade:false,seal:false,offer:null,reward:null,open:false,complete:false,choice:null,fight:null,lesson:null,notes:null,dodge:0,attack:0,guard:0,impact:null});
 export const near=r=>Math.hypot(r.x-route[r.step].x,r.z-route[r.step].z)<(r.step===4?3.2:4);
 function advance(r){r.step=Math.min(8,r.step+1);r.fight=null;r.lesson=null;r.choice=null;r.notes=null;}

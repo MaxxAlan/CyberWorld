@@ -1,0 +1,44 @@
+import {entryMapProjection} from './rules.mjs';
+const districtNames={awakening:['Khởi nguyên','Awakening'],training:['Luyện võ','Training'],ravine:['Khe núi','Ravine'],instructor:['Giáo quan','Instructor'],garden:['Vườn sương','Mist garden'],gate:['Cổng Trắng','White Gate']};
+const colors={district:'#a9b6a2',checkpoint:'#8dafa3',objective:'#ffd37c',npc:'#a5b9b0',merchant:'#e8b16c',caravan:'#e4a765',habitat:'#d97979',quest:'#a9e28b',loot:'#b8a0f0',player:'#e8f7ff'};
+export function createEntryMapReview(hud,locale){
+ const vi=locale==='vi',wrap=document.createElement('section');wrap.className='cwMiniMap';
+ const mini=document.createElement('canvas');mini.width=176;mini.height=176;mini.setAttribute('aria-label',vi?'Bản đồ nhỏ khu vực':'Local minimap');mini.setAttribute('role','img');
+ const toggle=document.createElement('button');toggle.type='button';toggle.textContent=vi?'M · Bản đồ':'M · Map';toggle.setAttribute('aria-expanded','false');wrap.append(mini,toggle);hud.append(wrap);
+ const panel=document.createElement('aside');panel.className='cwWorldMap';panel.hidden=true;panel.setAttribute('role','region');panel.setAttribute('aria-label',vi?'Bản đồ khu vực':'Area map');hud.append(panel);
+ const head=document.createElement('header'),title=document.createElement('strong'),close=document.createElement('button');title.textContent=vi?'Hành trình Cổng Trắng':'White Gate route';close.type='button';close.textContent=vi?'Đóng · M':'Close · M';head.append(title,close);panel.append(head);
+ const full=document.createElement('canvas');full.width=360;full.height=520;full.setAttribute('role','img');full.setAttribute('aria-label',vi?'Sơ đồ tuyến đường đã mở':'Unlocked route schematic');panel.append(full);
+ const legend=document.createElement('div');legend.className='cwMapLegend';
+ for(const [kind,label] of Object.entries(vi?{player:'Người chơi',objective:'Mục tiêu chính',quest:'Nhiệm vụ NPC',merchant:'Thương nhân / xe',habitat:'Lãnh địa quái',loot:'Vật phẩm'}:{player:'Player',objective:'Story objective',quest:'NPC quest',merchant:'Merchant / caravan',habitat:'Monster habitat',loot:'Loot'})){
+  const row=document.createElement('span'),dot=document.createElement('i');dot.style.background=colors[kind];row.append(dot,document.createTextNode(label));legend.append(row);
+ }panel.append(legend);
+ let open=false,elapsed=1,callback=null,report={open:false,markers:0,updates:0,limit:0};
+ toggle.onclick=close.onclick=()=>callback?.();
+ function draw(canvas,bounds,data,yaw,detailed){
+  const ctx=canvas.getContext('2d');if(!ctx)return;
+  const w=canvas.width,h=canvas.height,project=p=>entryMapProjection(p,bounds,w,h,10);
+  ctx.clearRect(0,0,w,h);ctx.fillStyle='#102522';ctx.fillRect(0,0,w,h);
+  const top=project({x:0,z:bounds.maxZ}),bottom=project({x:0,z:bounds.minZ});
+  ctx.strokeStyle='#4e6658';ctx.lineWidth=10*top.scale;ctx.beginPath();ctx.moveTo(top.x,top.y);ctx.lineTo(bottom.x,bottom.y);ctx.stroke();
+  ctx.strokeStyle='#718a75';ctx.lineWidth=1;ctx.setLineDash([4,5]);ctx.beginPath();ctx.moveTo(top.x,top.y);ctx.lineTo(bottom.x,bottom.y);ctx.stroke();ctx.setLineDash([]);
+  if(data.limit<bounds.maxZ){const locked=project({x:0,z:Math.max(bounds.minZ,data.limit)});ctx.fillStyle='#081413bd';ctx.fillRect(0,0,w,Math.max(0,locked.y));}
+  for(const item of data.markers){
+   const p=project(item);if(!p.inside)continue;ctx.fillStyle=colors[item.kind]??'#fff';ctx.strokeStyle=ctx.fillStyle;
+   if(item.kind==='habitat'){ctx.globalAlpha=.22;ctx.beginPath();ctx.arc(p.x,p.y,item.radius*p.scale,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;ctx.lineWidth=1;ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.stroke();continue;}
+   if(item.kind==='district'){if(detailed){ctx.font='11px system-ui';ctx.textAlign='left';ctx.fillText(districtNames[item.id]?.[vi?0:1]??item.id,p.x+12,p.y+4);}continue;}
+   if(item.kind==='player'){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(yaw);ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(5,6);ctx.lineTo(0,3);ctx.lineTo(-5,6);ctx.closePath();ctx.fill();ctx.restore();continue;}
+   const size=item.kind==='npc'?1.7:item.kind==='checkpoint'?3:item.kind==='caravan'?4:5;
+   if(['objective','quest','loot'].includes(item.kind)){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.PI/4);ctx.fillRect(-size/2,-size/2,size,size);ctx.restore();}
+   else{ctx.beginPath();ctx.arc(p.x,p.y,size,0,Math.PI*2);ctx.fill();}
+  }
+  ctx.fillStyle='#d3dfd5';ctx.font='10px system-ui';ctx.textAlign='left';ctx.fillText('N ↑',8,13);
+ }
+ function step(dt,read,run,yaw){
+  elapsed+=Math.max(0,Math.min(.1,dt));if(elapsed<.15)return;elapsed=0;
+  const data=read(),z=run.z,x=run.x;
+  draw(mini,{minX:x-13,maxX:x+13,minZ:z-13,maxZ:z+13},data,yaw,false);
+  if(open)draw(full,{minX:-21,maxX:21,minZ:4,maxZ:153},data,yaw,true);
+  report={open,markers:data.markers.length,updates:report.updates+1,limit:data.limit};
+ }
+ return {step,setOpen(value){open=value;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));elapsed=1;report.open=open;},setAllowed(value){toggle.disabled=!value;},onToggle(fn){callback=fn;},focus(){close.focus({preventScroll:true});},stats:()=>({...report}),dispose(){wrap.remove();panel.remove();callback=null;}};
+}

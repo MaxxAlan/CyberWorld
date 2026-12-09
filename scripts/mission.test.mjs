@@ -2175,3 +2175,15 @@ test('quickbar configuration swaps duplicates, supports empty slots and round-tr
  assert.deepEqual(view.quickSlots,[{key:'1',id:'herbs',quantity:1},{key:'2',id:null,quantity:0},{key:'3',id:'medicine',quantity:2}]);
  fresh.reset();assert.deepEqual(fresh.slots(),rules.ENTRY_QUICK_SLOTS);
 });
+
+test('entry map projects north-up with equal metre scale and hides locked route markers',()=>{
+ const p=rules.entryMapProjection({x:0,z:50},{minX:-10,maxX:10,minZ:0,maxZ:100},100,200,10);
+ assert.equal(p.x,50);assert.equal(p.y,100);assert.equal(p.scale,1.8);assert.equal(p.inside,true);
+ assert.ok(rules.entryMapProjection({x:0,z:70},{minX:-10,maxX:10,minZ:0,maxZ:100},100,200,10).y<p.y);
+ assert.equal(rules.entryMapProjection({x:0,z:0},{minX:1,maxX:1,minZ:0,maxZ:100},100,200),null);
+ const run=rules.makeRun();run.step=4;run.blade=true;run.x=0;run.z=65;
+ const data=rules.entryMapMarkers(run,{habitats:true,npcs:[{id:'m',x:8,z:70,occupation:'merchant'},{id:'locked',x:8,z:110}],caravans:[{id:'c',x:3,z:80}],quest:{id:'q',target:[0,75],status:'active'}});
+ assert.equal(data.limit,85);assert.ok(data.markers.some(x=>x.kind==='merchant'));assert.ok(data.markers.some(x=>x.kind==='objective'));assert.ok(data.markers.some(x=>x.kind==='quest'));
+ assert.equal(data.markers.some(x=>x.id==='locked'),false);assert.equal(data.markers.filter(x=>x.kind==='habitat').length,1);
+ assert.equal(data.markers.filter(x=>x.kind==='player').length,1);
+});
