@@ -1072,7 +1072,7 @@ try{
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
  const dayFog=new THREE.Color(0x2c4440),nightFog=new THREE.Color(0x182a40),mistFog=new THREE.Color(0x627877);
  const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
-  const {x,z,dt}=frame;
+  const {x,z,ground,dt}=frame;
   environmentSeconds+=Math.max(0,Math.min(.1,dt));
   const environment=environmentFrame(environmentSeconds,z);
   key.intensity=environment.keyIntensity;ambient.intensity=environment.ambientIntensity;fill.intensity=environment.fillIntensity;
@@ -1080,7 +1080,8 @@ try{
   scene.fog.color.copy(nightFog).lerp(dayFog,environment.daylight).lerp(mistFog,environment.mist*.35);
   scene.fog.density=environment.fogDensity;
   worldArt.setEnvironment(environment);
-  if(window.__cwQA)window.__cwQA.environment={...environment};
+  worldArt.setWeather(environment,x,z,environmentSeconds,ground);
+  if(window.__cwQA)window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};
   shadowState=shadowFrame(shadowState,x,z,dt,coarseLighting);
   if(shadowState.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);
@@ -1089,7 +1090,7 @@ try{
    renderer.shadowMap.needsUpdate=true;
   }
   worldArt.update(environmentSeconds);
-  renderer.render(scene,cam);
+  renderer.render(scene,cam);return environment;
  },exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);

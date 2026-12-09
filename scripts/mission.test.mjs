@@ -1559,3 +1559,20 @@ test('mist fronts vary fog and wind smoothly without changing the route clock',a
   assert.ok(Math.abs(a.fogDensity-b.fogDensity)<.0001);
  }
 });
+
+test('rain intensity and surface wetness stay bounded and dry out after a weather front',async()=>{
+ const {environmentFrame,rainSeeds}=await import('../assets/art.mjs');
+ const clear=environmentFrame(0,60),rain=environmentFrame(90,60),after=environmentFrame(125,60);
+ assert.equal(clear.rain,0);assert.equal(clear.wetness,0);
+ assert.equal(rain.rain,1);assert.ok(rain.wetness>.8);
+ assert.ok(after.rain<rain.rain&&after.wetness>after.rain);
+ for(let s=0;s<720;s++){const frame=environmentFrame(s,60);assert.ok(frame.rain>=0&&frame.rain<=1&&frame.wetness>=0&&frame.wetness<=1);}
+ const seeds=rainSeeds(384);assert.equal(seeds.length,384);assert.deepEqual(seeds,rainSeeds(384));
+ for(const [x,y,z] of seeds)assert.ok(x>=-12&&x<12&&y>=0&&y<12&&z>=-12&&z<12);
+ assert.equal(rainSeeds(10000).length,768);assert.deepEqual(rainSeeds(NaN),[]);
+});
+test('weather audio tracks a bounded level even before browser audio unlock',async()=>{
+ const {createSound}=await import('../assets/feedback.mjs');
+ const s=createSound();s.setWeather(2);assert.equal(s.stats().rainLevel,1);
+ s.setWeather(NaN);assert.equal(s.stats().rainLevel,0);s.dispose();
+});

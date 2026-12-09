@@ -43,13 +43,22 @@ export function environmentFrame(seconds,z){
  const twilight=(1-smooth(.04,.42,Math.abs(elevation)))*daylight;
  // A repeating mist front, gradual and independent of combat events.
  const mist=smooth(.15,.85,.5-.5*Math.cos(elapsed*Math.PI*2/180));
- return {hour,daylight,twilight,mist,
+ const rain=smooth(.58,.95,mist);
+ const wetness=smooth(.18,.83,.5-.5*Math.cos((elapsed-15)*Math.PI*2/180));
+ return {hour,daylight,twilight,mist,rain,wetness,
   keyIntensity:(.38+2.02*daylight)*(1-.28*mist),
   ambientIntensity:(.72+.93*daylight)*(1-.12*mist),
   fillIntensity:.62+.53*daylight,
   fogDensity:routeHaze(z)*(1+.65*mist+.18*(1-daylight)),
   lightHeight:26+17*Math.max(0,elevation),
   wind:.75+.65*mist};
+}
+// Deterministic local rain seeds. Each line has two vertices sharing the
+// same wrapped drop position; its endpoint is applied after wrapping.
+export function rainSeeds(count=384){
+ const n=Math.max(0,Math.min(768,Math.floor(Number.isFinite(count)?count:0)));
+ let seed=63127;const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ return Array.from({length:n},()=>[(rand()-.5)*24,rand()*12,(rand()-.5)*24]);
 }
 // Spatial batches let the renderer cull an entire off-screen verge sector.
 export function vergeSectors(patches,length=24){
@@ -532,6 +541,43 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    vergeDraws.push(draw);
   }
  }
+ // A bounded camera-near rain volume uses one draw and analytic GPU motion.
+ const reducedRain=Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+ const rainCount=globalThis.matchMedia?.('(pointer:coarse)')?.matches?192:384;
+ const rainPositions=[],rainEnds=[];
+ for(const drop of rainSeeds(rainCount)){rainPositions.push(...drop,...drop);rainEnds.push(0,1);}
+ const rainGeometry=new T.BufferGeometry();
+ rainGeometry.setAttribute('position',new T.Float32BufferAttribute(rainPositions,3));
+ rainGeometry.setAttribute('aEnd',new T.Float32BufferAttribute(rainEnds,1));
+ const rainUniforms={uTime:{value:0},uRain:{value:0},uWind:{value:1}};
+ const rainMaterial=new T.ShaderMaterial({uniforms:rainUniforms,transparent:true,depthWrite:false,
+  vertexShader:`attribute float aEnd;uniform float uTime;uniform float uWind;
+   varying float vFade;void main(){
+    float y=mod(position.y-uTime*8.0,12.0);
+    vec3 p=vec3(mod(position.x+uTime*uWind*.7+12.,24.)-12.,y,position.z);
+    p+=vec3(-.055*uWind,.32,0.)*aEnd;
+    vFade=smoothstep(0.,1.,y)*(1.-smoothstep(10.,12.,y))*(1.-smoothstep(8.,12.,length(p.xz)));
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+   }`,
+  fragmentShader:`uniform float uRain;varying float vFade;
+   void main(){gl_FragColor=vec4(.70,.83,.91,.32*uRain*vFade);}`
+ });
+ const rainMesh=new T.LineSegments(rainGeometry,rainMaterial);rainMesh.name='Local weather | rain';rainMesh.frustumCulled=false;rainMesh.visible=false;scene.add(rainMesh);
+ const wetMaterials=[...new Set([stone,stone2,basalt,terraceMat,mossFloor])].filter(mat=>Number.isFinite(mat.roughness)).map(mat=>({mat,roughness:mat.roughness,color:mat.color.clone()}));
+ function setWeather(frame,x,z,seconds,ground){
+  const rain=frame.rain,wet=frame.wetness;
+  rainMesh.position.set(x,ground,z);
+  rainUniforms.uTime.value=seconds%720;
+  rainUniforms.uRain.value=rain;rainUniforms.uWind.value=frame.wind;
+  rainMesh.visible=!reducedRain&&rain>.01;
+  for(const {mat,roughness,color} of wetMaterials){
+   mat.roughness=roughness*(1-.40*wet);mat.color.copy(color).multiplyScalar(1-.19*wet);
+  }
+ }
+ function disposeWeather(){
+  scene.remove(rainMesh);rainGeometry.dispose();rainMaterial.dispose();
+  for(const {mat,roughness,color} of wetMaterials){mat.roughness=roughness;mat.color.copy(color);}
+ }
  function setEnvironment(frame){
   atmosphere.daylight.value=frame.daylight;atmosphere.twilight.value=frame.twilight;atmosphere.mist.value=frame.mist;
   atmosphere.sun.value.set(-26,frame.lightHeight,-22).normalize();
@@ -542,6 +588,6 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  function disposeVerge(){for(const draw of vergeDraws){scene.remove(draw);draw.dispose?.();}blades.dispose();stemGeometry.dispose();bloomGeometry.dispose();grassMat.dispose();bloomMaterial.dispose();}
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},setEnvironment,stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},setEnvironment,setWeather,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

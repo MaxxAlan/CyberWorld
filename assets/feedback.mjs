@@ -1,11 +1,12 @@
 // Original procedural Web Audio. No network, recorded voices, or third-party samples.
 export function createSound(){
- let ctx,master,ambience,analyser,buf,readback;
+ let ctx,master,ambience,analyser,buf,readback,rainSource,rainGain;
+ let rainLevel=0,appliedRain=-1,disposed=false;
  const events=[];let enabled=true;
  try{enabled=localStorage.getItem('cyberworld.audio')!=='off';}catch{}
  const Audio=globalThis.AudioContext??globalThis.webkitAudioContext;
  function unlock(){
-  if(!Audio||!enabled)return;
+  if(!Audio||!enabled||disposed)return;
   try{
    if(!ctx){
     ctx=new Audio();master=ctx.createGain();master.gain.value=.33;
@@ -18,9 +19,24 @@ export function createSound(){
     const filter=ctx.createBiquadFilter(), gain=ctx.createGain();
     filter.type='lowpass';filter.frequency.value=280;gain.gain.value=.10;
     ambience.connect(filter);filter.connect(gain);gain.connect(master);ambience.start();
+    rainSource=ctx.createBufferSource();rainSource.buffer=buf;rainSource.loop=true;
+    const rainFilter=ctx.createBiquadFilter();rainFilter.type='highpass';rainFilter.frequency.value=480;
+    rainGain=ctx.createGain();rainGain.gain.value=0;
+    rainSource.connect(rainFilter);rainFilter.connect(rainGain);rainGain.connect(master);rainSource.start();
+    appliedRain=-1;setWeather(rainLevel);
    }
    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
   }catch{}
+ }
+ function setWeather(rain){
+  rainLevel=Math.max(0,Math.min(1,Number.isFinite(rain)?rain:0));
+  if(rainGain&&(Math.abs(rainLevel-appliedRain)>.025||rainLevel===0&&appliedRain!==0)){
+   rainGain.gain.setTargetAtTime(.16*rainLevel,ctx.currentTime,.25);appliedRain=rainLevel;
+  }
+ }
+ function dispose(){
+  if(disposed)return;disposed=true;
+  try{rainSource?.stop();ambience?.stop();ctx?.close().catch(()=>{});}catch{}
  }
  function toggle(){
   enabled=!enabled;
@@ -64,8 +80,8 @@ export function createSound(){
   events.push(key);if(events.length>45)events.shift();
   cues[key]();
  }
- function stats(){let peak=0;if(analyser){analyser.getFloatTimeDomainData(readback);for(const x of readback)peak=Math.max(peak,Math.abs(x));}return {enabled,state:ctx?.state??'not-started',peak,events:[...events]};}
- return {unlock,toggle,sfx,stats,get enabled(){return enabled;}};
+ function stats(){let peak=0;if(analyser){analyser.getFloatTimeDomainData(readback);for(const x of readback)peak=Math.max(peak,Math.abs(x));}return {enabled,state:ctx?.state??'not-started',peak,rainLevel,events:[...events]};}
+ return {unlock,toggle,sfx,stats,setWeather,dispose,get enabled(){return enabled;}};
 }
 
 // Reuse idle slots first; when saturated replace the effect closest to expiry.
