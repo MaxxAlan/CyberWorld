@@ -2145,3 +2145,17 @@ test('consuming an owned economic item persists inventory reduction and rejects 
  assert.equal(fresh.restore(saved,630),true);assert.equal(fresh.inventory().medicine,0);
  const bad=JSON.parse(JSON.stringify(saved));bad.ledger.at(-1).quantity=2;assert.equal(fresh.restore(bad,630),false);
 });
+
+test('inventory view combines source-owned quantities without mutating either store',()=>{
+ const character=rules.createEntryCharacter(),run=rules.makeRun();run.blade=true;run.step=4;run.x=2.6;run.z=68;
+ character.defeat('ravine-stalker',2.6,68);character.collect(run);character.craft('fang-blade');
+ const source=character.stats(),player={coins:17,capacity:40,inventory:{food:2,medicine:1,herbs:0,wood:5}};
+ const all=rules.entryInventoryView(source,player);assert.equal(all.used,8);assert.equal(all.capacity,40);assert.equal(all.coins,17);
+ assert.deepEqual(all.quickSlots,[{key:'1',id:'food',quantity:2},{key:'2',id:'medicine',quantity:1},{key:'3',id:'herbs',quantity:0}]);
+ assert.equal(all.rows.find(row=>row.id==='fang-blade').equipped,true);
+ assert.equal(all.rows.some(row=>row.id==='fang'),false);
+ assert.deepEqual(rules.entryInventoryView(source,player,'consumables').rows.map(row=>row.id),['food','medicine']);
+ assert.deepEqual(rules.entryInventoryView(source,player,'equipment').rows.map(row=>row.id),['fang-blade']);
+ all.rows[0].quantity=999;assert.equal(player.inventory.food,2);assert.deepEqual(character.stats(),source);
+ assert.equal(rules.entryInventoryView(source,null).capacity,null);
+});

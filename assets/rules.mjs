@@ -723,7 +723,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
   return true;
  }
- return {step,stats,shop,transact,donate,consume,inventory:()=>({...inventory}),rewardEscort,snapshot,restore,events,cargo,arrivals:()=>arrivals.map(s=>({...s})),needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
+ return {step,stats,shop,transact,donate,consume,inventory:()=>({...inventory}),playerState:()=>({coins:playerCoins,inventory:{...inventory},capacity:inventoryCap}),rewardEscort,snapshot,restore,events,cargo,arrivals:()=>arrivals.map(s=>({...s})),needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
@@ -933,6 +933,26 @@ export function createEntryCharacter(){
   }catch{return false;}
  }
  return {defeat,nearby,collect,canCraft,craft,equip,unequip,canLearn,learn,stats,snapshot,restore};
+}
+// Read-only inventory projection. The economy and character stores remain
+// authoritative; UI filtering cannot create, destroy or copy items.
+export const ENTRY_QUICK_SLOTS=Object.freeze(['food','medicine','herbs']);
+export function entryInventoryView(character=null,player=null,filter='all'){
+ const rows=[],quantity=n=>Number.isSafeInteger(n)&&n>0?n:0;
+ if(player)for(const id of ENTRY_GOODS){
+  const count=quantity(player.inventory?.[id]);if(!count)continue;
+  rows.push({id,source:'economy',category:ENTRY_QUICK_SLOTS.includes(id)?'consumables':'materials',quantity:count,rarity:'common',equipped:false});
+ }
+ if(character){
+  for(const id of ['fang','hide','beast-core']){
+   const count=quantity(character.inventory?.[id]);if(count)rows.push({id,source:'hunt',category:'materials',quantity:count,rarity:id==='beast-core'?'rare':'uncommon',equipped:false});
+  }
+  for(const id of Object.keys(ENTRY_EQUIPMENT)){
+   const recipe=ENTRY_EQUIPMENT[id];if(character.crafted?.includes(id))rows.push({id,source:'gear',category:'equipment',quantity:1,rarity:recipe.rarity,equipped:character.equipped?.[recipe.slot]===id});
+  }
+ }
+ const used=player?ENTRY_GOODS.reduce((sum,id)=>sum+quantity(player.inventory?.[id]),0):0;
+ return {coins:player?quantity(player.coins):null,used,capacity:player?.capacity??null,total:rows.length,rows:rows.filter(row=>filter==='all'||row.category===filter),quickSlots:ENTRY_QUICK_SLOTS.map((id,i)=>({key:String(i+1),id,quantity:quantity(player?.inventory?.[id])}))};
 }
 export const ENTRY_RESOURCE_COSTS=Object.freeze({attack:8,dodge:18,guard:10,crescent:25});
 export function createEntryCombatResources(){
