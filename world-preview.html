@@ -12,7 +12,7 @@ import {createWorldQuality,createWorldContextGate} from './assets/world-streamin
 import {createWorldScene,stageWorldReview,createVillageCargoReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
-import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText} from './assets/world-knowledge.mjs';
+import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage} from './assets/world-knowledge.mjs';
 import {readEntryAdventureProfile} from './assets/rules.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
@@ -33,8 +33,9 @@ try{
  const camera=new T.PerspectiveCamera(48,1,.1,400);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.maxDistance=180;controls.minDistance=12;controls.maxPolarAngle=Math.PI*.47;
  let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false,residents=null,talking=null,chunkElapsed=1;
  let residentSave='none',residentSession=null,saveElapsed=0,residentSaveStats=null;
- const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
+ const rawStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
  economyWriter=await acquireVillageEconomyWriter(navigator.locks);
+ const storage=createAdventureWorldStorage(rawStorage,economyWriter.canWrite);
  const economySession=createVillageEconomySession(storage,()=>Date.now(),economyWriter.canWrite);
  const writerNotice=()=>economyWriter.canWrite()?'':economyWriter.reason==='busy'?(vi?' · Chỉ xem: tab khác đang giữ quyền ghi kinh tế':' · Read only: another tab holds the economy lock'):(vi?' · Chỉ xem: chưa có quyền ghi an toàn':' · Read only: safe write lock unavailable');
  el('profileTitle').textContent=vi?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';

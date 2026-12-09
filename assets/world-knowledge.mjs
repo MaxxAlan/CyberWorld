@@ -1,4 +1,4 @@
-import {loadRedundantSave,writeRedundantSave,createRegionalClearingReview,createEntryEconomy,createEntryKnowledgeGraph} from './rules.mjs';
+import {loadRedundantSave,writeRedundantSave,createRegionalClearingReview,createEntryEconomy,createEntryKnowledgeGraph,ENTRY_WORLD_SAVE_KEY} from './rules.mjs';
 import {createVillageEconomy} from './world-map.mjs';
 // Bounded local knowledge graph for one generated village. Preview IDs are
 // not persistent NPC population addresses. Only bounded local greeting history is saved.
@@ -173,4 +173,45 @@ export const acquireAdventureWriter=acquireVillageEconomyWriter;
 export function guardedAdventureStorage(storage,canWrite){
  const guard=()=>{if(!canWrite())throw Error('Adventure save is read-only');};
  return {getItem:key=>storage.getItem(key),setItem(key,value){guard();storage.setItem(key,value);},removeItem(key){guard();storage.removeItem(key);}};
+}
+
+// Canonical storage for the two native economy/world records. Existing
+// per-region schemas and validators remain responsible for game semantics.
+export const ADVENTURE_WORLD_STORE_KEY='cyberworld-adventure-world-store-v1';
+const unifiedKeys=[ENTRY_WORLD_SAVE_KEY,VILLAGE_ECONOMY_SAVE_KEY].flatMap(k=>[k,k+'.backup']);
+const unifiedLimit=2400000;
+export function createAdventureWorldStorage(storage,canWrite=()=>false){
+ function load(){
+  const raw=storage.getItem(ADVENTURE_WORLD_STORE_KEY);
+  if(raw===null)return null;
+  if(typeof raw!=='string'||raw.length>unifiedLimit)throw Error('Invalid adventure world store');
+  const s=JSON.parse(raw);
+  if(s?.version!==1||!Number.isSafeInteger(s.revision)||s.revision<0||!s.records||Object.keys(s.records).length!==unifiedKeys.length||!unifiedKeys.every(k=>Object.hasOwn(s.records,k)&&(s.records[k]===null||typeof s.records[k]==='string')))throw Error('Invalid adventure world store');
+  return s;
+ }
+ function commit(s){
+  if(!canWrite())throw Error('Adventure world store is read-only');
+  const raw=JSON.stringify(s);if(raw.length>unifiedLimit)throw Error('Adventure world store exceeds capacity');
+  try{storage.setItem(ADVENTURE_WORLD_STORE_KEY,raw);}catch{}
+  if(storage.getItem(ADVENTURE_WORLD_STORE_KEY)!==raw)throw Error('Adventure world store commit unconfirmed');
+ }
+ function migrate(){
+  if(!canWrite())throw Error('Adventure world store is read-only');
+  const existing=load();if(existing)return existing;
+  const records=Object.fromEntries(unifiedKeys.map(k=>[k,storage.getItem(k)]));
+  const s={version:1,revision:0,records};
+  commit(s);return s;
+ }
+ function getItem(key){
+  if(!unifiedKeys.includes(key))return storage.getItem(key);
+  const s=load();return s?s.records[key]:storage.getItem(key);
+ }
+ function writeRedundant(key,raw,backup){
+  if(![ENTRY_WORLD_SAVE_KEY,VILLAGE_ECONOMY_SAVE_KEY].includes(key))return false;
+  if(!canWrite())throw Error('Adventure world store is read-only');
+  const s=migrate();if(s.revision===Number.MAX_SAFE_INTEGER)throw Error('Adventure world revision exhausted');
+  commit({version:1,revision:s.revision+1,records:{...s.records,[key]:raw,[key+'.backup']:backup}});
+  return true;
+ }
+ return {getItem,writeRedundant,migrate,stats(){try{const s=load();return {status:s?'canonical':'legacy',revision:s?.revision??null};}catch{return {status:'unavailable',revision:null};}},setItem(key,value){if(unifiedKeys.includes(key))throw Error('Use atomic redundant write');if(!canWrite())throw Error('Adventure world store is read-only');storage.setItem(key,value);},removeItem(key){if(unifiedKeys.includes(key))throw Error('Unified world deletion not supported');if(!canWrite())throw Error('Adventure world store is read-only');storage.removeItem(key);}};
 }

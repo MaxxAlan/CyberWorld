@@ -8,9 +8,9 @@ import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,pr
 import {createSoftBodyReview} from './softbody.mjs';
 import {createCargoReview,createCargoThreatReview,createCargoGuardReview} from './cargo.mjs';
 import {createEntryMapReview} from './map-review.mjs';
-import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage} from './world-knowledge.mjs';
+import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage,createAdventureWorldStorage} from './world-knowledge.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
-function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[],canWrite=()=>true){
+function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[],canWrite=()=>true,worldStorage=localStorage){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
  const boxes=[];
  if(pathfinding){scene.updateMatrixWorld(true);scene.traverse(o=>{
@@ -32,7 +32,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
  const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null,escort=cargoReview?createEntryEscort({ambush:true,guards:true,packSize:2}):null,threatReview=escort?createCargoThreatReview(T,scene,missionTerrainHeight,2):null,guardReview=escort?createCargoGuardReview(T,scene,missionTerrainHeight):null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
- if(persistence){try{const loaded=loadRedundantSave(localStorage,ENTRY_WORLD_SAVE_KEY,raw=>restoreEntryWorld(raw,actors,graph,quests,economy),512000);persistence.source=loaded.source;
+ if(persistence){try{const loaded=loadRedundantSave(worldStorage,ENTRY_WORLD_SAVE_KEY,raw=>restoreEntryWorld(raw,actors,graph,quests,economy),512000);persistence.source=loaded.source;
  if(loaded.result!==null){worldMinute=loaded.result;persistence.status='restored';persistence.restored=true;}else persistence.status=loaded.source;
  }catch{persistence.status='unavailable';}}
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
@@ -40,9 +40,9 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,globalGraph:globalGraph?{...globalGraph.router.stats(),nearest:null}:null,persistence,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:worldMinute,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
  function saveWorld(){
-  if(!persistence||persistence.status==='invalid')return;
+  if(!persistence||['invalid','unavailable'].includes(persistence.source))return;
   if(!canWrite()){persistence.status='read-only';return;}
-  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return;writeRedundantSave(localStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
+  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return;writeRedundantSave(worldStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
  }
  function step(dt,player,environment){
   if(disposed)return;
@@ -125,7 +125,8 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  return {step,nearby,talk,mapState:()=>({npcs:actors.filter(a=>a.navActive!==false).map(a=>({id:a.id,x:a.x,z:a.z,occupation:mapOccupations.get(a.id)})),caravans:cargoReview?.stats().poses??[],quest:quests?.stats().active??null}),escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStrike:(player,yaw)=>escort?.strike(player,yaw),escortStats:()=>escort?.stats()??null,inventory:()=>economy?.inventory()??null,playerState:()=>economy?.playerState()??null,consume:good=>{const ok=economy?.consume(good,Math.floor(worldMinute))??false;if(ok)saveWorld();return ok;},save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();threatReview?.dispose();guardReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story,canWrite=()=>true}){
- const saveStorage=guardedAdventureStorage({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)},canWrite);
+ const rawStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)};
+ const saveStorage=guardedAdventureStorage(rawStorage,canWrite),worldStorage=createAdventureWorldStorage(rawStorage,canWrite);
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
  const UI={
@@ -170,7 +171,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const strikeCue=()=>combatFX&&comboReview&&combo.index>1?'strike'+combo.index:'strike';
   const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
  const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
- const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdQuests')==='1',params.get('crowdPersist')==='1',worldArt?.shelterSlots??[],canWrite):null;
+ const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdQuests')==='1',params.get('crowdPersist')==='1',worldArt?.shelterSlots??[],canWrite,worldStorage):null;
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
@@ -285,7 +286,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const bagSummary=document.createElement('p'),bagTabs=document.createElement('nav'),bagRows=document.createElement('div');bagTabs.setAttribute('aria-label',locale==='vi'?'Loại vật phẩm':'Item categories');bagRows.className='cwInventoryRows';bag.append(bagSummary,bagTabs,bagRows);
  const profileDetails=document.createElement('details'),profileSummary=document.createElement('summary'),profileText=document.createElement('p');profileSummary.textContent=locale==='vi'?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';profileText.style.whiteSpace='pre-wrap';profileDetails.append(profileSummary,profileText);bag.append(profileDetails);
  function refreshCrossProfile(){
-  const storage={getItem:key=>localStorage.getItem(key)},entry=readEntryAdventureProfile(storage);
+  const storage=worldStorage,entry=readEntryAdventureProfile(storage);
   entry.checkpoint=saveData(run);if(character)entry.character=character.stats();entry.entryWallet=crowd?.playerState()??entry.entryWallet;
   profileText.textContent=adventureProfileText(entry,readVillageAdventureProfile(storage),locale);
  }

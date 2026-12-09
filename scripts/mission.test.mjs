@@ -2741,3 +2741,15 @@ test('shared adventure lock guards Entry and resident persistence and hands off 
  value=2;assert.equal(s.flush(),false);assert.equal(s.stats().status,'read-only');assert.equal(m.size,1);
  a.release();await queue;assert.throws(()=>sa.setItem('x','3'));const c=await acquireAdventureWriter(locks);assert.equal(c.canWrite(),true);c.release();await queue;
 });
+
+test('unified adventure world storage migrates legacy records without partial writes or stale fallback',async()=>{
+ const r=await import('../assets/rules.mjs'),k=await import('../assets/world-knowledge.mjs');
+ const m=new Map();let fail=false,write=true;const storage={getItem:key=>m.get(key)??null,setItem:(key,v)=>{if(fail)throw Error('quota');m.set(key,v);}};
+ r.writeRedundantSave(storage,r.ENTRY_WORLD_SAVE_KEY,'{"legacy":1}',512000);
+ const u=k.createAdventureWorldStorage(storage,()=>write);assert.equal(u.stats().status,'legacy');
+ r.writeRedundantSave(u,k.VILLAGE_ECONOMY_SAVE_KEY,'{"village":1}',65536);assert.equal(u.stats().revision,1);assert.equal(u.getItem(r.ENTRY_WORLD_SAVE_KEY),'{"legacy":1}');
+ const before=m.get(k.ADVENTURE_WORLD_STORE_KEY);fail=true;assert.throws(()=>r.writeRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,'{"new":2}',512000));assert.equal(m.get(k.ADVENTURE_WORLD_STORE_KEY),before);
+ fail=false;r.writeRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,'{"new":2}',512000);assert.equal(u.getItem(k.VILLAGE_ECONOMY_SAVE_KEY),'{"village":1}');assert.equal(storage.getItem(r.ENTRY_WORLD_SAVE_KEY),'{"legacy":1}');
+ write=false;assert.throws(()=>r.writeRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,'{"new":3}',512000));write=true;
+ m.set(k.ADVENTURE_WORLD_STORE_KEY,'broken');assert.equal(r.loadRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,JSON.parse,512000).source,'unavailable');assert.throws(()=>u.migrate());
+});
