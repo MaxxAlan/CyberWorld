@@ -1629,3 +1629,24 @@ test('covered bay assignments reserve unique slots and keep guard duty',()=>{
  const result=rules.updateEntryDecisions(graph,actors,null,480,{retreat:true,shelters:assigned});
  assert.equal(result.counts['rain-shelter'],4);assert.equal(result.counts['rain-retreat'],1);
 });
+
+test('shared local clock aligns sky and NPC schedules across midnight and saved minutes',async()=>{
+ const {environmentFrame}=await import('../assets/art.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:25},{id:'b',role:'resident',x:8,z:25}];
+ const graph=rules.createEntryKnowledgeGraph(actors);
+ let minute=rules.ENTRY_START_MINUTE;
+ assert.equal(minute,630);
+ assert.equal(environmentFrame(0,60,minute).hour,10.5);
+ assert.equal(graph.schedule('b',Math.floor(minute)),'work');
+ for(let i=0;i<300;i++)minute=rules.entryClock(minute,.1);
+ assert.ok(Math.abs(minute-690)<1e-7);
+ assert.equal(rules.entryClock(1320,0),1320);
+ assert.equal(environmentFrame(0,60,1320).hour,22);
+ assert.equal(graph.schedule('b',1320),'rest');
+ assert.equal(graph.schedule('a',1320),'rest');
+ assert.equal(environmentFrame(0,60,1440).hour,0);
+ assert.equal(graph.schedule('b',1440),'rest');
+ assert.equal(rules.entryClock(480,0),480);
+ assert.equal(rules.entryClock(630,NaN),630);
+ assert.ok(Math.abs(rules.entryClock(630,100)-630.2)<1e-9);
+});

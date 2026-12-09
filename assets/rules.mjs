@@ -340,6 +340,19 @@ export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
 }
 
 // A small hysteresis band prevents repeated behavior changes during a front.
+// One monotonic local world clock. Existing version-1 saves already store
+// absolute game minutes, so restoring them requires no schema migration.
+export const ENTRY_START_MINUTE=630;
+export const ENTRY_MINUTES_PER_SECOND=2;
+export function entryClock(previous,dt){
+ const start=Number.isFinite(previous)&&previous>=480?previous:ENTRY_START_MINUTE;
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ return Math.min(1e9,start+step*ENTRY_MINUTES_PER_SECOND);
+}
+export function entryClockHour(minute){
+ const value=Number.isFinite(minute)?minute:ENTRY_START_MINUTE;
+ return ((value%1440+1440)%1440)/60;
+}
 export function entryWeatherPolicy(previous,rain){
  const intensity=Math.max(0,Math.min(1,Number.isFinite(rain)?rain:0));
  return {rain:intensity,retreat:previous?.retreat?intensity>.35:intensity>=.65};

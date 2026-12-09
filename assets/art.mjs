@@ -1,5 +1,5 @@
 import {makeFluidGrid,createHybridFluid,createPhysicsLOD} from './physics-webgpu.mjs';
-import {ENTRY_SHELTERS,entryShelterSlots} from './rules.mjs';
+import {ENTRY_SHELTERS,entryShelterSlots,entryClockHour,ENTRY_START_MINUTE,ENTRY_MINUTES_PER_SECOND} from './rules.mjs';
 // Deterministic verge placement. Keep vegetation outside the largest playable
 // corridor, the vocation courtyard and the White Gate crossing.
 export function vergeLayout(count=720){
@@ -35,9 +35,9 @@ export function routeHaze(z){
 }
 // Local presentation clock: twelve real simulation minutes per game day.
 export const ENVIRONMENT_DAY_SECONDS=720;
-export function environmentFrame(seconds,z){
+export function environmentFrame(seconds,z,minute=null){
  const elapsed=Number.isFinite(seconds)?Math.max(0,seconds):0;
- const hour=(10.5+(elapsed%ENVIRONMENT_DAY_SECONDS)*24/ENVIRONMENT_DAY_SECONDS)%24;
+ const hour=entryClockHour(Number.isFinite(minute)?minute:ENTRY_START_MINUTE+(elapsed%ENVIRONMENT_DAY_SECONDS)*ENTRY_MINUTES_PER_SECOND);
  const elevation=Math.sin((hour-6)*Math.PI/12);
  const smooth=(lo,hi,v)=>{const u=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));return u*u*(3-2*u);};
  const daylight=smooth(-.16,.32,elevation);

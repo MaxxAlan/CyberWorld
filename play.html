@@ -1072,11 +1072,11 @@ try{
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
  const dayFog=new THREE.Color(0x2c4440),nightFog=new THREE.Color(0x182a40),mistFog=new THREE.Color(0x627877);
  const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
-  const {x,z,ground,terrain,dt}=frame;
+  const {x,z,ground,terrain,dt,minute}=frame;
   const previousEnvironment=environmentSeconds;
   environmentSeconds+=Math.max(0,Math.min(.1,dt));
   const storm=stormFrame(previousEnvironment,environmentSeconds,reducedStorm);
-  const environment={...environmentFrame(environmentSeconds,z),stormGlow:storm.glow,thunder:storm.thunder};
+  const environment={...environmentFrame(environmentSeconds,z,minute),minute,stormGlow:storm.glow,thunder:storm.thunder};
   key.intensity=environment.keyIntensity;ambient.intensity=environment.ambientIntensity+environment.stormGlow;fill.intensity=environment.fillIntensity;
   key.color.copy(nightLight).lerp(dayLight,environment.daylight).lerp(twilightLight,environment.twilight*.65);
   scene.fog.color.copy(nightFog).lerp(dayFog,environment.daylight).lerp(mistFog,environment.mist*.35);
