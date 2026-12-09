@@ -9,7 +9,7 @@
 <script type="module">
 import {WORLD_MAPS} from './assets/world-map.mjs';
 import {createWorldQuality} from './assets/world-streaming.mjs';
-import {createWorldScene} from './assets/world-render.mjs';
+import {createWorldScene,stageWorldReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
 import {VILLAGE_KNOWLEDGE_PREFIX} from './assets/world-knowledge.mjs';
@@ -66,12 +66,13 @@ try{
  for(const b of pad.querySelectorAll('button')){b.onpointerdown=e=>{if(!walking||talking||e.button!==0)return;e.preventDefault();stage.focus({preventScroll:true});b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.dir);};for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>touch.delete(e.pointerId));}
  cleanup=()=>{saveResidents(true);walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
  function load(){
-  if(walking)setWalk(false);saveResidents(true);residents?.dispose();residents=null;lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
-  residents=createVillageResidentReview(T,scene,lease.layout);restoreResidents();
+  const next=stageWorldReview(select.value,id=>createWorldScene(T,scene,id),layout=>createVillageResidentReview(T,scene,layout));
+  if(walking)setWalk(false);saveResidents(true);residents?.dispose();lease?.dispose();
+  lease=next.world;residents=next.residents;restoreResidents();
   reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residentSave,quality:quality.stats(),residents:residents?.stats()??null};
  }
  function resize(redraw=true){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(redraw)draw();}
- controls.addEventListener('change',draw);select.onchange=()=>{try{load();}catch(e){status.textContent=String(e);}};el('reset').onclick=reset;
+ controls.addEventListener('change',draw);select.onchange=()=>{try{load();}catch(e){if(lease)select.value=lease.layout.id;status.textContent=String(e);}};el('reset').onclick=reset;
  observer=new ResizeObserver(()=>resize());observer.observe(stage);applyQuality();load();resize();
  document.addEventListener('visibilitychange',()=>{if(document.hidden)saveResidents(true);clear();cancelAnimationFrame(frame);frame=0;if(!document.hidden&&walking)frame=requestAnimationFrame(animate);else draw();});
  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();walking=false;cancelAnimationFrame(frame);clear();status.textContent=vi?'Mất ngữ cảnh WebGL. Tải lại trang để xem.':'WebGL context lost. Reload to review.';});

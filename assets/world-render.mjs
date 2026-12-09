@@ -12,10 +12,18 @@ export function createWorldRenderCounter(root){
  let cached=null;
  return {invalidate(){cached=null;},read(){if(cached===null){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});cached={draws,instances};}return {...cached};}};
 }
+
+export function stageWorldReview(id,createWorld,createResidents){
+ const world=createWorld(id);if(!world)throw Error('Invalid map');
+ try{return {world,residents:createResidents(world.layout)};}
+ catch(error){world.dispose();throw error;}
+}
 export function createWorldScene(T,scene,id){
  const layout=generateWorldLayout(id);if(!layout)return null;
  const root=new T.Group();root.name='World layout preview: '+id;scene.add(root);
  const geometries=new Set(),materials=new Set();
+ let chunkCache=null,idlePool=null,terrainCache=null;
+ try{
  const own=g=>(geometries.add(g),g),mat=(color,roughness=.85)=>{const m=new T.MeshStandardMaterial({color,roughness});materials.add(m);return m;};
  const palette={
  'jade-valley':[0x577450,0x665340,0x9c8062,0x3d544b],
@@ -27,7 +35,7 @@ export function createWorldScene(T,scene,id){
  }[layout.biome];
  const ground=mat(palette[0]),road=mat(palette[1]),wall=mat(palette[2]),roof=mat(palette[3]),wood=mat(0x55463a),stone=mat(0x6d7168),rune=mat(0xb69a63,.5),rock=mat(0x615a54),floor=mat(0x82766a);
  const cube=own(new T.BoxGeometry(1,1,1)),cylinder=own(new T.CylinderGeometry(1,1,1,20)),roofGeometry=own(new T.CylinderGeometry(0,1,1,4,1));
- const temp=new T.Object3D();let chunkCache=null,idlePool=null,farGroup=null,farGeometry=null,farKey='',farTriangles=0;const chunkList=villageChunks(layout),terrainCache=layout.kind==='village'?createVillageTerrainCache(layout,chunkList):null;
+ const temp=new T.Object3D();let farGroup=null,farGeometry=null,farKey='',farTriangles=0;const chunkList=villageChunks(layout);terrainCache=layout.kind==='village'?createVillageTerrainCache(layout,chunkList):null;
  function batch(name,geometry,material,parts,parent=root){
   if(!parts.length)return;
   const mesh=new T.InstancedMesh(geometry,material,parts.length);mesh.name=name;
@@ -76,7 +84,7 @@ export function createWorldScene(T,scene,id){
   function destroyChunk(resource){resource.group.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});resource.group.clear();resource.geometry.dispose();geometries.delete(resource.geometry);}
   idlePool=createIdleChunkPool(destroyChunk);
   function releaseChunk(resource){root.remove(resource.group);idlePool.put(resource.id,resource);}
-  chunkCache=createChunkCache(chunkList,loadChunk,releaseChunk);chunkCache.update(selectVillageChunks(chunkList));
+  chunkCache=createChunkCache(chunkList,loadChunk,releaseChunk);if(!chunkCache.update(selectVillageChunks(chunkList)))throw Error('Initial village chunk load failed');
  }else{
   floor.side=T.DoubleSide;
   for(const tunnel of layout.tunnels)root.add(new T.Mesh(strip(tunnel.points,tunnel.width),floor));
@@ -96,4 +104,10 @@ export function createWorldScene(T,scene,id){
  const counter=createWorldRenderCounter(root);
  let disposed=false;
  return {root,layout,stream(focus=null,profile='medium'){if(disposed||!chunkCache)return false;const ids=selectVillageChunks(chunkList,focus,profile,chunkCache.ids()),before=chunkCache.stats();if(!chunkCache.update(ids))return false;const after=chunkCache.stats();if(before.loads!==after.loads||before.releases!==after.releases){counter.invalidate();updateFar(ids);}return true;},stats(){const chunks=chunkCache?.stats()??null;return {...worldRenderBudget(layout),...counter.read(),geometries:geometries.size,materials:materials.size,chunks,idleChunks:idlePool?.stats()??null,terrainCache:terrainCache?.stats()??null,terrainLOD:chunks?{fine:chunks.resident,coarse:chunkList.length-chunks.resident,fineTriangles:chunks.resident*128,coarseTriangles:farTriangles}:null,disposed};},dispose(){if(disposed)return;disposed=true;counter.invalidate();releaseFar();chunkCache?.dispose();idlePool?.dispose();terrainCache?.dispose();scene.remove(root);root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
+ }catch(error){
+  chunkCache?.dispose();idlePool?.dispose();terrainCache?.dispose();scene.remove(root);
+  root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();
+  for(const g of geometries)g.dispose();for(const m of materials)m.dispose();
+  geometries.clear();materials.clear();throw error;
+ }
 }

@@ -2484,3 +2484,15 @@ test('entry shader warmup falls back on unsupported, rejection and deadline',asy
  assert.equal(await warmEntryShaders({extensions,compileAsync:async()=>{throw Error('compile');}},null,null,never),'failed');
  assert.equal(await warmEntryShaders({extensions,compileAsync:()=>never},null,null,Promise.resolve('timeout')),'timeout');
 });
+
+test('world review replacement stages before commit and disposes rejected world',async()=>{
+ const {stageWorldReview}=await import('../assets/world-render.mjs');
+ let released=0;
+ const createWorld=id=>id==='invalid'?null:{layout:{id},dispose(){released++;}};
+ assert.throws(()=>stageWorldReview('invalid',createWorld,()=>null),/Invalid map/);
+ assert.throws(()=>stageWorldReview('village',createWorld,()=>{throw Error('resident allocation');}),/resident allocation/);
+ assert.equal(released,1);
+ const cave=stageWorldReview('cave',createWorld,()=>null);assert.equal(cave.residents,null);assert.equal(cave.world.layout.id,'cave');assert.equal(released,1);
+ const village=stageWorldReview('village',createWorld,layout=>({id:layout.id}));assert.equal(village.residents.id,'village');assert.equal(released,1);
+ cave.world.dispose();village.world.dispose();assert.equal(released,3);
+});

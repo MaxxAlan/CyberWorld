@@ -65,10 +65,13 @@ export function createVillageResidents(layout){
 }
 export function createVillageResidentReview(T,scene,layout){
  const sim=createVillageResidents(layout);if(!sim)return null;
- const root=new T.Group();root.name='Village resident review proxies';scene.add(root);
- const count=VILLAGE_REVIEW_RESIDENTS,bodyGeometry=new T.CapsuleGeometry(.23,.65,3,6),headGeometry=new T.SphereGeometry(.17,8,6),bodyMaterial=new T.MeshStandardMaterial({roughness:.9}),headMaterial=new T.MeshStandardMaterial({color:0xbba38b,roughness:.8});
- const bodies=new T.InstancedMesh(bodyGeometry,bodyMaterial,count),heads=new T.InstancedMesh(headGeometry,headMaterial,count);
- const farGeometry=new T.CapsuleGeometry(.25,.9,1,4),farMaterial=new T.MeshStandardMaterial({color:0xffffff,roughness:1}),farBodies=new T.InstancedMesh(farGeometry,farMaterial,count);
+ const root=new T.Group();root.name='Village resident review proxies';
+ const owned=[],own=value=>(owned.push(value),value);let disposed=false;
+ function dispose(){if(disposed)return;disposed=true;scene.remove(root);root.clear();for(const value of owned.reverse())value.dispose();owned.length=0;}
+ try{
+ const count=VILLAGE_REVIEW_RESIDENTS,bodyGeometry=own(new T.CapsuleGeometry(.23,.65,3,6)),headGeometry=own(new T.SphereGeometry(.17,8,6)),bodyMaterial=own(new T.MeshStandardMaterial({roughness:.9})),headMaterial=own(new T.MeshStandardMaterial({color:0xbba38b,roughness:.8}));
+ const bodies=own(new T.InstancedMesh(bodyGeometry,bodyMaterial,count)),heads=own(new T.InstancedMesh(headGeometry,headMaterial,count));
+ const farGeometry=own(new T.CapsuleGeometry(.25,.9,1,4)),farMaterial=own(new T.MeshStandardMaterial({color:0xffffff,roughness:1})),farBodies=own(new T.InstancedMesh(farGeometry,farMaterial,count));
  bodies.frustumCulled=heads.frustumCulled=farBodies.frustumCulled=false;root.add(bodies,heads,farBodies);
  const colors={resident:0x6b8a75,artisan:0x94704f,merchant:0xc0a05f,healer:0x9ab5a9,guard:0x647287},temp=new T.Object3D(),color=new T.Color();
  let levels=null,visible={near:count,far:0,hidden:0},renderElapsed=1;
@@ -80,6 +83,7 @@ export function createVillageResidentReview(T,scene,layout){
   bodies.instanceMatrix.needsUpdate=heads.instanceMatrix.needsUpdate=farBodies.instanceMatrix.needsUpdate=true;if(bodies.instanceColor)bodies.instanceColor.needsUpdate=true;if(farBodies.instanceColor)farBodies.instanceColor.needsUpdate=true;
   visible={near:selection.near.length,far:selection.far.length,hidden:selection.hidden.length};
  }
- sync();let disposed=false;
- return {step(dt,focus,profile){if(disposed)return;sim.step(dt,focus,profile);renderElapsed+=dt;if(renderElapsed>=.066){sync(focus,profile);renderElapsed=0;}},overview(){if(!disposed){sync();renderElapsed=1;}},stats:()=>({...sim.stats(),lod:visible}),nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData:sim.restoreData,revision:sim.revision,dispose(){if(disposed)return;disposed=true;scene.remove(root);bodies.dispose();heads.dispose();farBodies.dispose();bodyGeometry.dispose();headGeometry.dispose();farGeometry.dispose();bodyMaterial.dispose();headMaterial.dispose();farMaterial.dispose();}};
+ sync();scene.add(root);
+ return {step(dt,focus,profile){if(disposed)return;sim.step(dt,focus,profile);renderElapsed+=dt;if(renderElapsed>=.066){sync(focus,profile);renderElapsed=0;}},overview(){if(!disposed){sync();renderElapsed=1;}},stats:()=>({...sim.stats(),lod:visible}),nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData:sim.restoreData,revision:sim.revision,dispose};
+ }catch(error){dispose();throw error;}
 }
