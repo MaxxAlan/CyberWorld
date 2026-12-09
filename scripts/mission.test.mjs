@@ -2427,3 +2427,14 @@ test('world quality degrades quickly, recovers slowly and respects manual overri
  q.setMode('auto');feed(40,50);assert.equal(q.level(),'medium');assert.equal(q.setMode('bad'),false);
  assert.equal(q.pixelRatio(.5),.5);assert.equal(q.pixelRatio(NaN),1);
 });
+
+test('entry graphics quality budgets change presentation without changing simulation timing',async()=>{
+ const {createWorldQuality,entryQualityBudget}=await import('../assets/world-streaming.mjs');
+ const q=createWorldQuality('medium');
+ assert.deepEqual(entryQualityBudget('low'),{shadows:false,coarseShadows:true,rainFraction:.25,splashes:false});
+ assert.deepEqual(entryQualityBudget('high'),{shadows:true,coarseShadows:false,rainFraction:1,splashes:true});
+ assert.deepEqual(entryQualityBudget('invalid'),entryQualityBudget('medium'));
+ for(let i=0;i<50;i++)q.sample(40);
+ assert.equal(q.level(),'low');assert.equal(entryQualityBudget(q.level()).shadows,false);
+ q.setMode('high');assert.equal(entryQualityBudget(q.level()).rainFraction,1);
+});

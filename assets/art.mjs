@@ -592,7 +592,12 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  const splashMesh=new T.InstancedMesh(splashGeometry,splashMaterial,splashCapacity);
  splashMesh.name='Local weather | ground rain ripples';splashMesh.frustumCulled=false;splashMesh.visible=false;scene.add(splashMesh);
  const splashObject=new T.Object3D(),splashes=Array.from({length:splashCapacity},()=>({age:1,x:0,y:0,z:0}));
- let splashCredit=0,splashCursor=0,splashSequence=0,weatherTime=null,rainDrift=0;
+ let splashCredit=0,splashCursor=0,splashSequence=0,weatherTime=null,rainDrift=0,activeDrops=rainCount,splashesEnabled=true;
+ function setWeatherQuality({rainFraction=1,splashes:enableSplashes=true}={}){
+  activeDrops=Math.max(0,Math.min(rainCount,Math.floor(rainCount*rainFraction)));
+  rainGeometry.setDrawRange(0,activeDrops*2);splashesEnabled=!!enableSplashes;
+  if(!splashesEnabled){for(const s of splashes)s.age=1;splashCredit=0;splashMesh.visible=false;}
+ }
  function stepSplashes(rain,x,z,dt,terrain){
   for(const s of splashes)s.age=Math.min(1,s.age+dt);
   const budget=rainSplashBudget(splashCredit,reducedRain?0:rain,dt,splashCapacity===12);
@@ -623,9 +628,9 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   const dt=weatherTime===null?0:Math.max(0,Math.min(.1,seconds-weatherTime));weatherTime=seconds;
   rainDrift=(rainDrift+dt*frame.wind*.7)%24;
   rainUniforms.uTime.value=seconds%1.5;rainUniforms.uDrift.value=rainDrift;
-  stepSplashes(rain,x,z,dt,terrain);
+  if(splashesEnabled)stepSplashes(rain,x,z,dt,terrain);
   rainUniforms.uRain.value=rain;rainUniforms.uWind.value=frame.wind;
-  rainMesh.visible=!reducedRain&&rain>.01;
+  rainMesh.visible=!reducedRain&&activeDrops>0&&rain>.01;
   for(const {mat,roughness,color} of wetMaterials){
    mat.roughness=roughness*(1-.40*wet);mat.color.copy(color).multiplyScalar(1-.19*wet);
   }
@@ -656,6 +661,6 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  batch('Rain bays | covered roofs',new T.BoxGeometry(1,1,1),roofMaterial,bayRoofs,true);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),setEnvironment,setWeather,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

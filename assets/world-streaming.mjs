@@ -38,3 +38,9 @@ export function createWorldQuality(initial='medium'){
  }
  return {setMode,sample,reset,level:()=>level,pixelRatio(dpr=1){return Math.min(Number.isFinite(dpr)&&dpr>0?dpr:1,WORLD_PIXEL_CAPS[level]);},stats:()=>({mode,level,averageMs:average,changes})};
 }
+
+export function entryQualityBudget(level){
+ return level==='low'?{shadows:false,coarseShadows:true,rainFraction:.25,splashes:false}:
+ level==='high'?{shadows:true,coarseShadows:false,rainFraction:1,splashes:true}:
+ {shadows:true,coarseShadows:true,rainFraction:.5,splashes:true};
+}

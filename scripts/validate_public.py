@@ -67,7 +67,8 @@ allow = ("index.html", "atlas.html", "play.html", "assets/landing.css", "assets/
          "assets/play.css", "assets/rules.mjs", "assets/mission.mjs", "assets/art.mjs", "assets/feedback.mjs", "assets/signs.mjs", "assets/avatar.mjs", "assets/warrior-preview.glb", "assets/jade-warrior-wardrobe.glb",
          "assets/hero.webp", "assets/hero-mobile.webp", "assets/ragdoll.mjs",
          "assets/destruction.mjs", "assets/softbody.mjs", "assets/fracture.mjs",
-         "assets/physics-worker-client.mjs", "assets/physics-worker.mjs", "assets/physics-webgpu.mjs")
+         "assets/physics-worker-client.mjs", "assets/physics-worker.mjs", "assets/physics-webgpu.mjs",
+         "assets/cargo.mjs", "assets/map-review.mjs", "assets/world-map.mjs", "assets/world-generation.mjs", "assets/world-streaming.mjs")
 # Audit static and literal dynamic relative JavaScript imports, including
 # transitive module dependencies. Fail before publishing a broken site.
 allowed = set(allow)

@@ -42,7 +42,7 @@
 <section class="wrap stats"><div class="stat"><strong>09</strong><span data-i18n="stats.beats">Mission beats</span></div><div class="stat"><strong>11</strong><span data-i18n="stats.classes">Physical class doors</span></div><div class="stat"><strong>01</strong><span data-i18n="stats.boss">First boss encounter</span></div><div class="stat"><strong>06</strong><span data-i18n="stats.tiers">Progression gate tiers</span></div></section>
 <section class="section wrap" id="mission"><div class="section-head"><div><div class="eyebrow" data-i18n="mission.kicker">01 / WALK THE FIRST 150 METRES</div><h2 data-i18n="mission.title">Entry Mission</h2></div><p class="section-intro" data-i18n="mission.intro">The opening gameplay slice: wake up, choose a vocation, fight, meet the first person and decide whether to accept an offer.</p></div>
 <div class="map-shell"><div class="map-stage" id="mapStage" tabindex="-1"><div class="map-hint" data-i18n="map.hint">INTERACTIVE 3D DIORAMA · CLICK A LANDMARK TO INSPECT</div><div class="map-tools"><button id="topView" data-i18n="map.top">TOP VIEW</button><button id="orbitView" class="active" data-i18n="map.orbit">ORBIT</button><button id="resetView" data-i18n="map.reset">RESET ↺</button></div><button class="play-entry" id="playEntry" type="button" hidden data-i18n="play.start">Start free demo</button><div class="play-hud" id="playHud" hidden><div class="play-bar"><div class="play-readout" role="status"><b id="playTitle"></b><span id="playHint"></span></div><button id="playExit" type="button" data-i18n="play.exit">Exit demo</button></div><div class="play-bottom"><div class="play-touch" id="playTouch"><button type="button" data-step="up" data-i18n-aria="play.up" aria-label="Forward">↑</button><button type="button" data-step="left" data-i18n-aria="play.left" aria-label="Left">←</button><button type="button" data-step="down" data-i18n-aria="play.down" aria-label="Back">↓</button><button type="button" data-step="right" data-i18n-aria="play.right" aria-label="Right">→</button></div><button class="play-action" id="playAction" type="button" data-i18n="play.action">Interact</button></div></div><div class="cw-signs" id="cwSigns" aria-hidden="true"></div><div class="cw-hud" id="cwHud" hidden>
-  <div class="cw-top"><div class="cw-objective" aria-live="polite"><small id="cwCount"></small><h1 id="cwTitle"></h1><p id="cwStory"></p></div><div class="cw-menu"><button id="cwMute" type="button" aria-pressed="false">Sound</button><button id="cwRecover" type="button" title="Reset camera and return to current checkpoint">Checkpoint · R</button><button id="cwExit" type="button">Back to title</button></div></div>
+  <div class="cw-top"><div class="cw-objective" aria-live="polite"><small id="cwCount"></small><h1 id="cwTitle"></h1><p id="cwStory"></p></div><div class="cw-menu"><select id="cwQuality" aria-label="Graphics quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select><button id="cwMute" type="button" aria-pressed="false">Sound</button><button id="cwRecover" type="button" title="Reset camera and return to current checkpoint">Checkpoint · R</button><button id="cwExit" type="button">Back to title</button></div></div>
   <div class="cw-center"><div class="cw-crosshair" aria-hidden="true">◇</div><strong id="cwHint" role="status"></strong><button id="cwUse" class="cw-use" type="button" hidden></button><progress id="cwBoss" max="100" hidden></progress><div id="cwOptions"></div></div>
   <div class="cw-bottom">
    <div id="cwPad"><button data-cw-dir="up" aria-label="↑">↑</button><button data-cw-dir="left" aria-label="←">←</button><button data-cw-dir="down" aria-label="↓">↓</button><button data-cw-dir="right" aria-label="→">→</button></div>
@@ -566,8 +566,11 @@ try{
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
  const stage=$('mapStage');
+ const {createWorldQuality,entryQualityBudget}=await import('./assets/world-streaming.mjs');
+ const quality=createWorldQuality(matchMedia('(pointer:coarse)').matches?'low':'medium');
+ const qualitySelect=$('cwQuality');if(currentLocale==='vi'){qualitySelect.setAttribute('aria-label','Chất lượng đồ họa');for(const option of qualitySelect.options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];}
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
- renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));
  renderer.setSize(stage.clientWidth,stage.clientHeight);
  renderer.shadowMap.enabled=true;
  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
@@ -1067,12 +1070,25 @@ try{
  try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
  catch(error){console.warn('Warrior reflection unavailable',error);}
  addEventListener('pagehide',event=>{if(!event.persisted)warriorReflection?.dispose();});
- const coarseLighting=matchMedia('(pointer:coarse)').matches,reducedStorm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const reducedStorm=matchMedia('(prefers-reduced-motion: reduce)').matches;
  let shadowState=null,environmentSeconds=0;
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
  const dayFog=new THREE.Color(0x2c4440),nightFog=new THREE.Color(0x182a40),mistFog=new THREE.Color(0x627877);
+ let graphics=entryQualityBudget(quality.level());
+ function applyGraphics(){
+  graphics=entryQualityBudget(quality.level());
+  const ratio=quality.pixelRatio(devicePixelRatio);
+  if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
+  renderer.shadowMap.enabled=graphics.shadows;renderer.shadowMap.needsUpdate=graphics.shadows;shadowState=null;
+  worldArt.setWeatherQuality(graphics);qualitySelect.dataset.effective=quality.level();
+  qualitySelect.title=(currentLocale==='vi'?'Mức hiện tại: ':'Effective: ')+quality.level();
+ }
+ qualitySelect.addEventListener('change',()=>{quality.setMode(qualitySelect.value);applyGraphics();});
+ qualitySelect.addEventListener('keydown',event=>event.stopPropagation());
+ applyGraphics();
  const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
-  const {x,z,ground,terrain,dt,minute}=frame;
+  const {x,z,ground,terrain,dt,minute,frameMs}=frame;
+   if(!frameMs)quality.reset();else if(quality.sample(frameMs))applyGraphics();
   const previousEnvironment=environmentSeconds;
   environmentSeconds+=Math.max(0,Math.min(.1,dt));
   const storm=stormFrame(previousEnvironment,environmentSeconds,reducedStorm);
@@ -1083,9 +1099,9 @@ try{
   scene.fog.density=environment.fogDensity;
   worldArt.setEnvironment(environment);
   worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
-  if(window.__cwQA)window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};
-  shadowState=shadowFrame(shadowState,x,z,dt,coarseLighting);
-  if(shadowState.refresh){
+  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio()};}
+  if(graphics.shadows)shadowState=shadowFrame(shadowState,x,z,dt,graphics.coarseShadows);
+  if(graphics.shadows&&shadowState?.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);
    key.position.set(shadowState.x-26,environment.lightHeight,shadowState.z-22);
    key.target.updateMatrixWorld();
@@ -1096,7 +1112,7 @@ try{
  },exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);
- const fit=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(Math.min(devicePixelRatio,matchMedia('(pointer:coarse)').matches?1.25:1.5));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
+ const fit=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
  new ResizeObserver(fit).observe(stage);fit();
  renderer.domElement.addEventListener('webglcontextlost',()=>{mission.stop();$('cwHud').hidden=true;$('cwFallbackBack').hidden=false;},{once:true});
  $('cwBoot').hidden=true;mission.start();
