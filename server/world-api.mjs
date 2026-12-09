@@ -64,7 +64,7 @@ export function createWorldAPI({repository, authenticate, onError=()=>{}}={}) {
   return async function handle(request) {
     try {
       const url=new URL(request.url);
-      const shard=/^\/api\/world\/shards\/(0|[1-9]\d{0,5})$/.exec(url.pathname);
+      const shard=/^\/api\/world\/shards\/(0|[1-9]\d{0,5})(\/knowledge)?$/.exec(url.pathname);
       const claim=url.pathname==='/api/world/quests/claim';
       if(!shard && !claim) return reply(404,{error:'NOT_FOUND'});
       const method=shard?'GET':'POST';
@@ -75,6 +75,15 @@ export function createWorldAPI({repository, authenticate, onError=()=>{}}={}) {
       if(shard) {
         const number=Number(shard[1]);
         if(number>=120000) throw error('BAD_SHARD');
+        if(shard[2]){
+          if(typeof repository.loadShardKnowledge!=='function')return reply(503,{error:'KNOWLEDGE_UNAVAILABLE'});
+          const graph=await repository.loadShardKnowledge(principal,number);
+          const occupations=new Set(['guard','herbalist','smith','merchant','carpenter','farmer','scribe','cook','weaver']);
+          const entities=graph.entities.slice(0,200).map(row=>({id:row.id,ordinal:row.ordinal,revision:String(row.revision),occupation:occupations.has(row.occupation)?row.occupation:'unknown'}));
+          const ids=new Set(entities.map(e=>e.id));
+          const relations=graph.relations.filter(r=>ids.has(r.from)&&ids.has(r.to)&&r.from!==r.to&&['knows','partner','child-of','parent-of'].includes(r.kind)).slice(0,800).map(r=>({from:r.from,to:r.to,kind:r.kind}));
+          return reply(200,{version:1,shard:number,entities,relations,truncated:graph.truncated===true});
+        }
         const rows=await repository.loadShard(principal,number);
         // This public projection is intentionally minimal; never expose raw profile JSON.
         return reply(200,{shard:number,entities:rows.map(row=>({

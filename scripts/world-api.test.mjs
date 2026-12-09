@@ -87,3 +87,20 @@ test('known errors map to status and unexpected details are hidden',async()=>{
     assert.deepEqual(await res.json(),{error:status===500?'INTERNAL_ERROR':code});
   }
 });
+
+test('knowledge endpoint is authenticated and projects only bounded NPC graph fields',async()=>{
+ const calls=[],repo={loadShard:async()=>[],claimQuest:async()=>({}),loadShardKnowledge:async(p,s)=>{calls.push([p,s]);return {entities:[{id:issuerId,ordinal:0,revision:'2',occupation:'guard',private:'hidden'},{id:'cw:npc:00000002',ordinal:1,revision:'3',occupation:'not-public'}],relations:[{from:issuerId,to:'cw:npc:00000002',kind:'knows',private:'hidden'},{from:issuerId,to:playerId,kind:'knows'}],truncated:false};}};
+ let allowed=false;const api=createWorldAPI({repository:repo,authenticate:async()=>allowed?{playerId}:null});
+ assert.equal((await api(request('shards/0/knowledge'))).status,401);assert.equal(calls.length,0);allowed=true;
+ const response=await api(request('shards/0/knowledge'));assert.equal(response.status,200);const body=await response.json();
+ assert.equal(body.entities[0].private,undefined);assert.equal(body.entities[1].occupation,'unknown');assert.equal(body.relations.length,1);assert.equal(body.relations[0].private,undefined);
+ const {validateShardKnowledge}=await import('../assets/world-sync.mjs');assert.ok(validateShardKnowledge(body,0));assert.equal(validateShardKnowledge(body,1),null);
+ assert.equal((await api(request('shards/120000/knowledge'))).status,400);
+ const bad=structuredClone(body);bad.entities[1].ordinal=0;assert.equal(validateShardKnowledge(bad,0),null);
+});
+test('knowledge client sends only same-origin GET and validates server response',async()=>{
+ const {fetchShardKnowledge}=await import('../assets/world-sync.mjs');
+ const body={version:1,shard:0,entities:[{id:issuerId,ordinal:0,revision:'2',occupation:'guard'}],relations:[],truncated:false};
+ const result=await fetchShardKnowledge(0,token,{fetcher:async(url,options)=>{assert.equal(url,'/api/world/shards/0/knowledge');assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');assert.equal(options.headers.authorization,'Bearer '+token);return Response.json(body);}});
+ assert.deepEqual(result,body);await assert.rejects(fetchShardKnowledge(0,'invalid'),/INVALID_REQUEST/);
+});

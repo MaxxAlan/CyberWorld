@@ -32,6 +32,31 @@ export function createWorldRepository(pool, {authorize, verifyQuest} = {}) {
         return rows;
       });
     },
+    // A single statement provides a consistent bounded graph projection.
+    // No raw profile, player relationship, event or social memory leaves the DB.
+    async loadShardKnowledge(principal, shard) {
+      if (!integer(shard) || shard >= 120000) throw fail('BAD_SHARD');
+      await allowed(principal, 'read-shard', shard);
+      return transaction(pool, async db => {
+        const {rows} = await db.query(`WITH living AS (
+          SELECT entity_id,npc_ordinal,revision,profile->>'occupation' AS occupation
+          FROM world_entity WHERE kind='npc' AND shard=$1
+          AND COALESCE(profile->>'lifeStatus','alive')<>'dead'
+          ORDER BY npc_ordinal,entity_id LIMIT 200
+        ), relations AS (
+          SELECT r.from_id,r.to_id,r.predicate FROM world_relation r
+          JOIN living a ON a.entity_id=r.from_id JOIN living b ON b.entity_id=r.to_id
+          WHERE r.predicate IN ('knows','partner','child-of','parent-of') AND r.from_id<>r.to_id
+          ORDER BY r.from_id,r.predicate,r.to_id LIMIT 801
+        ) SELECT COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'id',entity_id,'ordinal',npc_ordinal,'revision',revision::text,
+          'occupation',CASE WHEN occupation IN ('guard','herbalist','smith','merchant','carpenter','farmer','scribe','cook','weaver') THEN occupation ELSE 'unknown' END
+        ) ORDER BY npc_ordinal,entity_id) FROM living),'[]'::jsonb) AS entities,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('from',from_id,'to',to_id,'kind',predicate)
+          ORDER BY from_id,predicate,to_id) FROM relations),'[]'::jsonb) AS relations`,[shard]);
+        const row=rows[0];return {entities:row.entities,relations:row.relations.slice(0,800),truncated:row.relations.length>800};
+      });
+    },
     async updateProfile(principal, entityId, revision, profile) {
       if (!id(entityId) || !integer(revision) || !object(profile) || (Object.hasOwn(profile,'lifeStatus') || Object.hasOwn(profile,'bornHour'))) throw fail('BAD_PROFILE');
       const json = JSON.stringify(profile);
