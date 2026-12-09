@@ -1680,3 +1680,23 @@ test('local currency remains conserved across wages, meals and merchant transfer
  assert.equal(rules.entryGoodsPrice('food',-1),null);
  assert.equal(rules.entryGoodsPrice('food',NaN),null);
 });
+
+test('merchant shop validates stock, quoted prices, funds and conserves currency',()=>{
+ const actors=Array.from({length:8},(_,i)=>({id:'shop-'+i,role:'resident',x:8,z:25+i}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630);
+ assert.equal(eco.shop('shop-0',630),null);
+ assert.equal(eco.shop('shop-2',1320),null);
+ assert.equal(eco.shop('shop-2',630,{retreat:true}),null);
+ const before=eco.stats(),shop=eco.shop('shop-2',630),food=shop.items.find(i=>i.good==='food');
+ assert.equal(eco.transact('shop-2','food','buy',food.buy+1,630).reason,'price-changed');
+ assert.deepEqual(eco.stats(),before);
+ assert.equal(eco.transact('shop-2','food','sell',food.sell,630).reason,'not-owned');
+ assert.equal(eco.transact('shop-2','food','buy',food.buy,630).ok,true);
+ const after=eco.stats();assert.equal(after.player.inventory.food,1);assert.equal(after.player.coins,60-food.buy);
+ assert.equal(after.money.total,before.money.total);
+ const quote=eco.shop('shop-2',630).items.find(i=>i.good==='food');
+ assert.equal(eco.transact('shop-2','food','sell',quote.sell,630).ok,true);
+ assert.equal(eco.stats().player.inventory.food,0);assert.equal(eco.stats().money.total,before.money.total);
+ assert.equal(eco.stats().districts.awakening.food,before.districts.awakening.food);
+ assert.equal(eco.transact('shop-2','food','buy',food.buy,630,{retreat:true}).ok,false);
+});

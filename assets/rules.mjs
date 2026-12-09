@@ -476,7 +476,8 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
  }
  profiles.sort((a,b)=>a.id.localeCompare(b.id));
  let last=Math.floor(minute/interval),ticks=0,produced=0,used=0,unmet=0,traded=0,wages=0,tradeValue=0,unaffordable=0;
- const moneyTotal=()=>[...wallets.values(),...treasuries.values()].reduce((a,b)=>a+b,0),initialMoney=moneyTotal();
+ let playerCoins=60;const inventory=Object.fromEntries(ENTRY_GOODS.map(g=>[g,0])),inventoryCap=40;
+ const moneyTotal=()=>[...wallets.values(),...treasuries.values()].reduce((a,b)=>a+b,playerCoins),initialMoney=moneyTotal();
  function record(event){ledger.push(event);if(ledger.length>128)ledger.shift();}
  function pay(p,amount,at,kind){const cash=Math.min(amount,treasuries.get(p.district));if(cash<=0)return 0;treasuries.set(p.district,treasuries.get(p.district)-cash);wallets.set(p.id,wallets.get(p.id)+cash);wages+=cash;record({kind,minute:at,npc:p.id,district:p.district,amount:cash});return cash;}
  function step(now,weather=null){
@@ -521,11 +522,37 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   }
   return 1;
  }
- function stats(){return {ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable,
+ function shop(id,now,weather=null){
+  const p=profiles.find(p=>p.id===id&&p.occupation==='merchant');
+  if(!p||graph.schedule(id,now)!=='work'||weather?.retreat)return null;
+  const s=stock.get(p.district);
+  return {id,district:p.district,coins:playerCoins,capacity:inventoryCap,carried:Object.values(inventory).reduce((a,b)=>a+b,0),
+   items:ENTRY_GOODS.map(g=>({good:g,stock:s[g],owned:inventory[g],buy:entryGoodsPrice(g,s[g]),sell:Math.max(1,Math.floor(entryGoodsPrice(g,s[g])*.6))}))};
+ }
+ function transact(id,good,direction,expectedPrice,now,weather=null){
+  const view=shop(id,now,weather),item=view?.items.find(i=>i.good===good);
+  if(!item||!['buy','sell'].includes(direction))return {ok:false,reason:'closed'};
+  const price=item[direction],district=view.district,s=stock.get(district),cash=treasuries.get(district);
+  if(price!==expectedPrice)return {ok:false,reason:'price-changed'};
+  if(direction==='buy'){
+   if(s[good]<1)return {ok:false,reason:'out-of-stock'};
+   if(view.carried>=inventoryCap)return {ok:false,reason:'inventory-full'};
+   if(playerCoins<price)return {ok:false,reason:'insufficient-coins'};
+   s[good]--;inventory[good]++;playerCoins-=price;treasuries.set(district,cash+price);
+  }else{
+   if(inventory[good]<1)return {ok:false,reason:'not-owned'};
+   if(s[good]>=cap)return {ok:false,reason:'warehouse-full'};
+   if(cash<price)return {ok:false,reason:'merchant-funds'};
+   inventory[good]--;s[good]++;playerCoins+=price;treasuries.set(district,cash-price);
+  }
+  record({kind:'player-'+direction,minute:Math.floor(now),npc:id,district,good,quantity:1,value:price});
+  return {ok:true,price};
+ }
+ function stats(){return {ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable,player:{coins:playerCoins,inventory:{...inventory},capacity:inventoryCap},
   money:{initial:initialMoney,total:moneyTotal(),wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries)},
   prices:Object.fromEntries([...stock].map(([id,s])=>[id,Object.fromEntries(ENTRY_GOODS.map(g=>[g,entryGoodsPrice(g,s[g])]))])),
   recentTransactions:ledger.map(e=>({...e})),districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
- return {step,stats};
+ return {step,stats,shop,transact};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
