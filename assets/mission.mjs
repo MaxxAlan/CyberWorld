@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -49,7 +49,8 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
    for(const a of actors){if(nav&&!a.navActive)continue;const r=player?Math.hypot(a.x-player.x,a.z-player.z):Infinity;
     if(r<distance){distance=r;nearest=a.id;}if(r<2.5&&minute-(encounters.get(a.id)??-100)>=15){graph.remember(a.id,{kind:'encounter',subject:'player:local',minute});encounters.set(a.id,minute);}}
    if(decisionEngine){if(weather.retreat&&time>=shelterRefresh){shelters=assignEntryShelters(actors,graph,minute,shelterSlots,nav,shelters);shelterRefresh=time+3;}const result=updateEntryDecisions(graph,actors,player,minute,{...weather,shelters,needsFor:economy?.needsFor});stats.decisions={...result,ticks:stats.decisions.ticks+1,changed:stats.decisions.changed+result.changed};}
-   stats.knowledge={...graph.stats(),ticks:prior.ticks+1,minute,nearest:nearest?graph.context(nearest,minute):null};
+   if(decisionEngine)updateEntrySocial(graph,actors,minute,weather);
+   stats.knowledge={...graph.stats(),social:graph.socialStats(),ticks:prior.ticks+1,minute,nearest:nearest?graph.context(nearest,minute):null};
    if(globalGraph){const id=globalIds.get(nearest);stats.globalGraph={...globalGraph.router.stats(),nearest:id?globalGraph.router.resolve(id,minute).address:null};}
   }}
   if(navigation){navElapsed+=dt;while(navElapsed>=.05){const next=advanceCrowdNavigation(actors,.05,time-navElapsed+.05,player,nav);stats.navigation={...next,steps:stats.navigation.steps+1};if(nav)for(const k of ['planned','noPath','expanded','obstacleStops'])stats.pathfinding[k]+=next[k];navElapsed-=.05;}}
@@ -102,7 +103,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
    return {...base,topic,quest:busy?null:quest,line:busy?(locale==='vi'?'Hãy hoàn thành việc đang nhận trước.':'Finish your current errand first.'):entryQuestLine(quest,locale)};
   }
   const line=entryNPCDialogue(graph.context(a.id,minute),topic,locale,a.decision);if(!line)return null;
-  if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});saveWorld();}
+  if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});graph.socialize(a.id,'player:local',minute);saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
  return {step,nearby,talk,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
@@ -207,7 +208,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  function showDialogue(line){
   dialogue=line;dialoguePanel.hidden=false;dialoguePanel.replaceChildren();const name=document.createElement('strong'),speech=document.createElement('p'),buttons=document.createElement('div');
   name.textContent=line.name;speech.textContent=line.line;speech.setAttribute('aria-live','polite');dialoguePanel.append(name,speech,buttons);
-  const topics=[['work','Nghề nghiệp','Work'],['place','Khu vực','District'],['memory','Ký ức','Memory']];
+  const topics=[['work','Nghề nghiệp','Work'],['place','Khu vực','District'],['memory','Ký ức','Memory'],['trust','Quan hệ','Relationship']];
   if(params.get('crowdDecisions')==='1'&&(line.occupation==='merchant'||line.occupation==='thương nhân'))topics.push(['shop','Cửa hàng','Shop']);
   if(line.shop){
    const vi=locale==='vi',shop=line.shop,summary=document.createElement('p'),select=document.createElement('select'),tradeButtons=document.createElement('div');

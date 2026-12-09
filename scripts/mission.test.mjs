@@ -1750,3 +1750,25 @@ test('NPC needs persist with the economy, reject invalid values and migrate old 
  const context=graph.context('needs-0',720);
  assert.equal(rules.decideEntryNPC(context,actors[0],null,720,{needsFor:()=>({energy:10,health:90,hunger:50})}).action,'recover');
 });
+
+test('social graph restricts relationships, applies cooldown and shares neighbor trust',()=>{
+ const actors=[{id:'a',x:8,z:30,role:'resident'},{id:'b',x:9,z:30,role:'resident'},{id:'c',x:8,z:80,role:'resident'}];
+ const graph=rules.createEntryKnowledgeGraph(actors);
+ assert.equal(graph.socialize('a','c',1080,'neighbor'),false);
+ assert.equal(rules.updateEntrySocial(graph,actors,1080),1);
+ assert.equal(graph.relationship('a','b').trust,2);
+ assert.deepEqual(graph.relationship('a','b'),graph.relationship('b','a'));
+ assert.equal(rules.updateEntrySocial(graph,actors,1081),0);
+ assert.equal(rules.updateEntrySocial(graph,actors,1110,{retreat:true}),0);
+ assert.equal(graph.socialize('a','player:local',1080),true);
+ assert.equal(graph.socialize('a','player:local',1080),false);
+ assert.equal(graph.socialize('a','player:local',1110),true);
+ assert.match(rules.entryNPCDialogue(graph.context('a',1110),'trust','en').line,/8\/100/);
+ const quests=rules.createEntryQuestEngine(graph),raw=rules.encodeEntryWorld(graph,quests,1110);
+ const fresh=rules.createEntryKnowledgeGraph(actors),ledger=rules.createEntryQuestEngine(fresh);
+ assert.equal(rules.restoreEntryWorld(raw,actors,fresh,ledger),1110);
+ assert.deepEqual(fresh.socialSnapshot(),graph.socialSnapshot());
+ const invalid=JSON.parse(raw);invalid.social[0].trust=101;
+ assert.equal(rules.restoreEntryWorld(JSON.stringify(invalid),actors,fresh,ledger),null);
+ assert.deepEqual(fresh.socialSnapshot(),graph.socialSnapshot());
+});

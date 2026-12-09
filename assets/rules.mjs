@@ -279,7 +279,7 @@ export function missionWalkHeight(x,z,terrain){
 // authored/generated game data, not inferred facts or LLM output.
 export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
  if(!Array.isArray(actors)||actors.length>200||!Number.isInteger(memoryLimit)||memoryLimit<1||memoryLimit>64)throw Error('invalid graph configuration');
- const nodes=new Map(),edges=new Map(),memories=new Map(),byDistrict=new Map();
+ const nodes=new Map(),edges=new Map(),memories=new Map(),byDistrict=new Map(),social=new Map();
  const professions=['herbalist','smith','merchant','carpenter','farmer','scribe','cook','weaver'];
  const add=(id,type,data)=>{if(nodes.has(id))throw Error('duplicate entity '+id);nodes.set(id,Object.freeze({id,type,...data}));edges.set(id,[]);};
  const link=(from,to,relation)=>{if(!nodes.has(from)||!nodes.has(to))throw Error('unknown endpoint');const list=edges.get(from);if(!list.some(e=>e.to===to&&e.relation===relation))list.push(Object.freeze({from,to,relation}));};
@@ -314,9 +314,39 @@ export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
   list.push(Object.freeze({kind:event.kind,subject:event.subject,minute:event.minute}));
   if(list.length>memoryLimit)list.shift();return true;
  }
+ // Only existing acquaintance edges and the local player may gain trust.
+ const socialKey=(a,b)=>JSON.stringify([a,b].sort());
+ const allowed=(a,b)=>a!==b&&memories.has(a)&&(b==='player:local'||memories.has(b)&&edges.get(a).some(e=>e.to===b&&e.relation==='knows'));
+ function relationship(a,b){
+  if(!allowed(a,b))return null;
+  const row=social.get(socialKey(a,b));
+  const trust=row?.trust??0;
+  return {trust,interactions:row?.interactions??0,last:row?.last??null,level:trust>=65?'trusted':trust>=25?'friendly':trust>0?'familiar':'neutral'};
+ }
+ function socialize(a,b,minute,kind='conversation'){
+  if(!allowed(a,b)||!Number.isSafeInteger(minute)||minute<480||!['conversation','neighbor','quest'].includes(kind))return false;
+  if((kind==='neighbor')!==(b!=='player:local'))return false;
+  const key=socialKey(a,b),prior=social.get(key);
+  if(prior&&(minute<prior.last||kind!=='quest'&&minute-prior.last<30))return false;
+  const [first,second]=JSON.parse(key);
+  social.set(key,{first,second,trust:Math.min(100,(prior?.trust??0)+(kind==='quest'?12:kind==='neighbor'?2:4)),interactions:Math.min(1000000,(prior?.interactions??0)+1),last:minute});
+  return true;
+ }
+ function socialSnapshot(){return [...social.values()].map(row=>({...row})).sort((a,b)=>socialKey(a.first,a.second).localeCompare(socialKey(b.first,b.second)));}
+ function restoreSocial(rows,minute){
+  if(!Array.isArray(rows)||rows.length>actors.length*3||!Number.isSafeInteger(minute)||minute<480)return false;
+  const next=new Map();
+  for(const row of rows){
+   if(!row||typeof row.first!=='string'||typeof row.second!=='string'||row.first>=row.second||!(allowed(row.first,row.second)||allowed(row.second,row.first))||!Number.isInteger(row.trust)||row.trust<1||row.trust>100||!Number.isInteger(row.interactions)||row.interactions<1||row.interactions>1000000||row.trust>row.interactions*12||!Number.isSafeInteger(row.last)||row.last<480||row.last>minute)return false;
+   const key=socialKey(row.first,row.second);if(next.has(key))return false;
+   next.set(key,{first:row.first,second:row.second,trust:row.trust,interactions:row.interactions,last:row.last});
+  }
+  social.clear();for(const [key,row] of next)social.set(key,row);return true;
+ }
+ function socialStats(){let friendly=0,trusted=0;for(const row of social.values()){if(row.trust>=65)trusted++;else if(row.trust>=25)friendly++;}return {relationships:social.size,friendly,trusted};}
  function context(id,minute){
   const profile=nodes.get(id);if(profile?.type!=='npc')return null;
-  return {profile,schedule:schedule(id,minute),relations:[...edges.get(id)],memories:[...memories.get(id)]};
+  return {profile,schedule:schedule(id,minute),relations:[...edges.get(id)],memories:[...memories.get(id)],playerRelationship:relationship(id,'player:local')};
  }
  function stats(){
   let edgeCount=0,memoryCount=0,maxMemory=0;for(const e of edges.values())edgeCount+=e.length;
@@ -336,9 +366,24 @@ export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
   for(const row of rows)for(const e of row.events)remember(row.id,e);
   return true;
  }
- return {context,schedule,remember,stats,snapshot,restore};
+ return {context,schedule,remember,stats,snapshot,restore,relationship,socialize,socialSnapshot,restoreSocial,socialStats};
 }
 
+// Evaluate only existing graph neighbors, never the full NPC cross product.
+export function updateEntrySocial(graph,actors,minute,weather=null){
+ if(weather?.retreat)return 0;
+ const active=new Map(actors.filter(a=>a.navActive!==false&&graph.schedule(a.id,minute)==='social'&&(!a.decision||a.decision.action==='social')).map(a=>[a.id,a]));
+ let interactions=0;
+ for(const a of active.values()){
+  const context=graph.context(a.id,minute);
+  for(const edge of context.relations){
+   if(edge.relation!=='knows'||a.id>=edge.to)continue;
+   const b=active.get(edge.to);
+   if(b&&Math.hypot(a.x-b.x,a.z-b.z)<=2.5&&graph.socialize(a.id,b.id,minute,'neighbor'))interactions++;
+  }
+ }
+ return interactions;
+}
 // A small hysteresis band prevents repeated behavior changes during a front.
 // One monotonic local world clock. Existing version-1 saves already store
 // absolute game minutes, so restoring them requires no schema migration.
@@ -432,7 +477,7 @@ export function nearestEntryNPC(actors,player,radius=3){
  return nearest;
 }
 export function entryNPCDialogue(context,topic='greet',locale='en',decision=null){
- if(!context?.profile||!['greet','work','place','memory'].includes(topic))return null;
+ if(!context?.profile||!['greet','work','place','memory','trust'].includes(topic))return null;
  const vi=locale==='vi',p=context.profile,known=context.memories.some(e=>e.kind==='dialogue'&&e.subject==='player:local');
  const occupations={guard:'lính gác',herbalist:'thầy thuốc',smith:'thợ rèn',merchant:'thương nhân',carpenter:'thợ mộc',farmer:'nông dân',scribe:'thư lại',cook:'đầu bếp',weaver:'thợ dệt'};
  const places={awakening:'Khởi Nguyên',training:'Luyện Võ',ravine:'Khe Núi',instructor:'Giáo Quan',garden:'Vườn Sương',gate:'Cổng Trắng'};
@@ -447,6 +492,11 @@ export function entryNPCDialogue(context,topic='greet',locale='en',decision=null
  if(topic==='work'&&decision?.action==='recover')line=vi?'Tôi cần nghỉ ngơi để hồi phục.':'I need some rest to recover.';
  if(topic==='place')line=vi?'Tôi sống ở khu '+district+'.':'I live in the '+district+' district.';
  if(topic==='memory')line=vi?(known?'Tôi nhớ chúng ta từng trò chuyện.':'Chúng ta chưa từng trò chuyện trước đây.'):(known?'I remember our earlier conversation.':'We have not spoken before.');
+ if(topic==='trust'){
+  const relation=context.playerRelationship??{trust:0,level:'neutral'};
+  const labels=vi?{neutral:'Chưa thân',familiar:'Quen biết',friendly:'Thân thiện',trusted:'Tin cậy'}:{neutral:'Neutral',familiar:'Familiar',friendly:'Friendly',trusted:'Trusted'};
+  line=(vi?'Quan hệ: ':'Relationship: ')+labels[relation.level]+' — '+relation.trust+'/100';
+ }
  return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};
 }
 
@@ -643,6 +693,7 @@ export function createEntryQuestEngine(graph){
   if(!active||active.issuer!==id||active.status!=='ready')return null;
   active.status='claimed';reputation+=active.reward;
   graph.remember(id,{kind:'quest',subject:'player:local',minute});
+  graph.socialize(id,'player:local',minute,'quest');
   const q=view(active);active=null;return q;
  }
  function stats(){let claimed=0;for(const q of ledger.values())if(q.status==='claimed')claimed++;
@@ -682,6 +733,7 @@ export function encodeEntryWorld(graph,quests,minute,economy=null){
  if(!Number.isSafeInteger(minute)||minute<480||minute>1e9)throw Error('invalid world minute');
  const data={version:economy?2:1,minute,memories:graph.snapshot(),quests:quests.snapshot()};
  if(economy)data.economy=economy.snapshot();
+ data.social=graph.socialSnapshot();
  return JSON.stringify(data);
 }
 export function restoreEntryWorld(raw,actors,graph,quests,economy=null){
@@ -690,12 +742,12 @@ export function restoreEntryWorld(raw,actors,graph,quests,economy=null){
   const data=JSON.parse(raw);
   if(![1,2].includes(data?.version)||!Number.isSafeInteger(data.minute)||data.minute<480||data.minute>1e9||data.version===2&&!economy)return null;
   const scratch=createEntryKnowledgeGraph(actors,{memoryLimit:graph.stats().memoryLimit}),ledger=createEntryQuestEngine(scratch);
-  if(!scratch.restore(data.memories,data.minute)||!ledger.restore(data.quests))return null;
+  if(!scratch.restore(data.memories,data.minute)||!ledger.restore(data.quests)||!scratch.restoreSocial(data.social??[],data.minute))return null;
   const scratchEconomy=economy?createEntryEconomy(actors,scratch,data.minute):null;
   const economicState=data.version===2?data.economy:scratchEconomy?.snapshot();
   if(scratchEconomy&&!scratchEconomy.restore(economicState,data.minute))return null;
   // Validate all subsystems before replacing the live state.
-  if(!graph.restore(data.memories,data.minute)||!quests.restore(data.quests))return null;
+  if(!graph.restore(data.memories,data.minute)||!quests.restore(data.quests)||!graph.restoreSocial(data.social??[],data.minute))return null;
   if(economy&&!economy.restore(economicState,data.minute))return null;
   return data.minute;
  }catch{return null;}
