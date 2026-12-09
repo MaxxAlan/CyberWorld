@@ -104,3 +104,27 @@ test('knowledge client sends only same-origin GET and validates server response'
  const result=await fetchShardKnowledge(0,token,{fetcher:async(url,options)=>{assert.equal(url,'/api/world/shards/0/knowledge');assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');assert.equal(options.headers.authorization,'Bearer '+token);return Response.json(body);}});
  assert.deepEqual(result,body);await assert.rejects(fetchShardKnowledge(0,'invalid'),/INVALID_REQUEST/);
 });
+
+test('knowledge cache rejects revision and generation regressions, including after absence',async()=>{
+ const {createShardKnowledgeCache}=await import('../assets/world-sync.mjs');
+ const cache=createShardKnowledgeCache(),npc={id:'cw:npc:00000201',ordinal:200,revision:'2',occupation:'guard'},body={version:1,shard:1,entities:[npc],relations:[],truncated:false};
+ assert.deepEqual(cache.apply(body,1).delta.added,[npc.id]);
+ const updated={...body,entities:[{...npc,revision:'3'}]};assert.deepEqual(cache.apply(updated,1).delta.updated,[npc.id]);
+ assert.equal(cache.apply(body,1).reason,'revision-conflict');
+ assert.deepEqual(cache.apply({...body,entities:[]},1).delta.absent,[npc.id]);
+ assert.equal(cache.apply(body,1).reason,'revision-conflict');
+ const replacement={...npc,id:'cw:npc:g1-00000201',revision:'0'};
+ assert.equal(cache.apply({...body,entities:[replacement]},1).ok,true);
+ assert.equal(cache.apply(updated,1).reason,'generation-regression');
+ assert.equal(cache.snapshot().entities[0].id,replacement.id);
+ const other={...body,shard:2,entities:[]};assert.equal(cache.apply(other,2).ok,true);assert.equal(cache.snapshot().shard,2);
+});
+test('server identity review positions use deterministic slots, not local NPC IDs',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {serverNpcReviewPositions}=await import('../assets/world-server-overlay.mjs');
+ const {worldWalkable}=await import('../assets/world-navigation.mjs');
+ const entities=Array.from({length:200},(_,ordinal)=>({id:'cw:npc:'+String(ordinal+1).padStart(8,'0'),ordinal,revision:'0',occupation:'guard'}));
+ const data={version:1,shard:0,entities,relations:[],truncated:false};
+ for(let i=1;i<=30;i++){const layout=generateWorldLayout('village-'+String(i).padStart(2,'0')),positions=serverNpcReviewPositions(layout,data,0);assert.equal(positions.length,200);assert.equal(new Set(positions.map(p=>p.x+','+p.z)).size,200);assert.ok(positions.every(p=>worldWalkable(layout,p.x,p.z)));}
+ assert.equal(serverNpcReviewPositions(generateWorldLayout('cave-01'),data,0),null);
+});
