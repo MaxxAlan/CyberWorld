@@ -50,6 +50,7 @@ export function createSound(){
   strike3:()=>{noise(.23,.39,1150);tone(190,55,.20,.10,'triangle');},
   warn:()=>{tone(118,69,.48,.25,'triangle');tone(148,95,.35,.11,'sine',.14);},
   damage:()=>{noise(.22,.31,240,'lowpass');tone(88,42,.24,.20,'triangle');},
+  guardImpact:()=>{noise(.08,.16,2100,'highpass');tone(680,430,.13,.075,'triangle');},
   impactStraw:()=>noise(.12,.18,850,'lowpass'),
   impactWood:()=>{noise(.09,.21,650);tone(180,85,.09,.065,'triangle');},
   impactStone:()=>{noise(.15,.24,1200);tone(95,55,.12,.06,'triangle');},
@@ -196,6 +197,25 @@ export function createWeaponContact(boxes,isActive=()=>true,groupKey=id=>id){
   previous=points;return hits;
  }
  return {step,reset,stats:()=>({total,last,recent:[...recent],swing,targets:boxes.length})};
+}
+
+// Presentation only: confirmed incoming hits create distinct, bounded cues.
+export function createDamageFeedback(enabled=true){
+ let age=1,duration=.32,strength=0,kind=null,events=0;
+ function trigger(impact){
+  if(!impact||!Number.isFinite(impact.damage)||impact.damage<=0)return false;
+  kind=impact.lethal?'lethal':impact.guarded?'guard':'damage';
+  duration=kind==='lethal'?.46:kind==='guard'?.22:.32;
+  strength=kind==='lethal'?.72:kind==='guard'?.30:.55;
+  age=0;events++;return true;
+ }
+ function advance(dt){
+  age=Math.min(duration,age+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)));
+  const intensity=enabled?strength*Math.max(0,1-age/duration)**2:0;
+  return {damage:kind==='guard'?0:intensity,guard:kind==='guard'?intensity:0};
+ }
+ function reset(){age=duration;strength=0;kind=null;}
+ return {trigger,advance,reset,stats:()=>({enabled,kind,events,remaining:Math.max(0,duration-age)})};
 }
 
 // Short, bounded combat slowdown. Consume the pause in unscaled frame time,
