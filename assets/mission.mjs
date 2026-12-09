@@ -6,6 +6,7 @@ import {createDestruction,materialProfile,contactMaterial} from './destruction.m
 import {missionTerrainHeight,missionBaseTerrainHeight} from './physics-worker-client.mjs';
 import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU,probeDestructionGPU,gameplayGPUStats,getGameplayGPUManager,makeCrowdActors,makeCrowdNavigation,advanceCrowdNavigation,createCrowdNavGrid,placeCrowdOnGrid,crowdActorPose,packCrowdActors,armorCrowdReference,createCrowdPhysicsSession,compareGPUResult} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
+import {createCargoReview} from './cargo.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
 function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[]){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
@@ -26,6 +27,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  }
  let worldMinute=ENTRY_START_MINUTE,saveElapsed=0,lastSaved=null;
  const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
+ const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
  if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests,economy);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
@@ -42,6 +44,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(!weather.retreat){shelters.clear();shelterRefresh=0;}
   worldMinute=entryClock(worldMinute,environment?.clockDt??dt);
   economy?.step(worldMinute,weather);
+  if(cargoReview)cargoReview.step(economy.cargo(),worldMinute,weather,player);
   time+=dt;elapsed+=dt;
   if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
   if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
@@ -111,7 +114,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});graph.socialize(a.id,'player:local',minute);saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
- return {step,nearby,talk,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;

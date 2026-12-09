@@ -1861,3 +1861,19 @@ test('cargo survives reload and delivers once, while donations move existing goo
  assert.equal(fresh.stats().player.inventory.food,0);assert.equal(fresh.stats().districts.training.food,2);
  assert.equal(fresh.donate('cargo-8','food',minute).ok,false);
 });
+
+test('cargo presentation follows district lanes, advances and freezes in rain',()=>{
+ const shipment={from:'awakening',to:'training',remaining:30,npc:'merchant',quantity:2,good:'food'};
+ const start=rules.entryCargoPose(shipment,660);
+ assert.equal(start.z,30);assert.equal(start.x,3.1);assert.equal(start.progress,0);
+ const halfway=rules.entryCargoPose(shipment,675);
+ assert.equal(halfway.z,40);assert.equal(halfway.progress,.5);
+ const pause=rules.entryCargoPose(shipment,680,{retreat:true},halfway.progress);
+ assert.equal(pause.z,40);assert.equal(pause.paused,true);
+ const resume=rules.entryCargoPose(shipment,690,null,pause.progress);
+ assert.ok(resume.progress>=pause.progress);
+ const back=rules.entryCargoPose({...shipment,from:'training',to:'awakening'},675);
+ assert.equal(back.x,-3.1);assert.equal(back.z,40);assert.equal(back.yaw,Math.PI);
+ assert.equal(rules.entryCargoPose({...shipment,remaining:0},690).z,50);
+ assert.equal(rules.entryCargoPose({...shipment,to:'missing'},690),null);
+});

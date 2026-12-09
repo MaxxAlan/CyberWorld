@@ -542,6 +542,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
  const moneyTotal=()=>[...wallets.values(),...treasuries.values()].reduce((a,b)=>a+b,playerCoins),initialMoney=moneyTotal();
  function record(event){ledger.push(event);if(ledger.length>128)ledger.shift();}
  function pay(p,amount,at,kind){const cash=Math.min(amount,treasuries.get(p.district));if(cash<=0)return 0;treasuries.set(p.district,treasuries.get(p.district)-cash);wallets.set(p.id,wallets.get(p.id)+cash);wages+=cash;record({kind,minute:at,npc:p.id,district:p.district,amount:cash});return cash;}
+ function cargo(){return shipments.map(s=>({...s}));}
  function inbound(id,good){return shipments.filter(s=>s.to===id&&s.good===good).reduce((n,s)=>n+s.quantity,0);}
  function step(now,weather=null){
   if(!Number.isFinite(now))return 0;
@@ -701,7 +702,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
   return true;
  }
- return {step,stats,shop,transact,donate,snapshot,restore,events,needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
+ return {step,stats,shop,transact,donate,snapshot,restore,events,cargo,needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
@@ -714,6 +715,17 @@ export const ENTRY_TERRITORIES=Object.freeze([
  ['ravine',70,'faction:guard'],['instructor',90,'faction:guard'],
  ['garden',110,'faction:residents'],['gate',136,'faction:guard']
 ].map(([id,z,authority])=>Object.freeze({id,z,authority})));
+// Presentation only: the economy's discrete arrival boundary remains authoritative.
+export function entryCargoPose(shipment,minute,weather=null,previous=null){
+ const from=ENTRY_TERRITORIES.find(d=>d.id===shipment?.from),to=ENTRY_TERRITORIES.find(d=>d.id===shipment?.to);
+ if(!from||!to||from===to||!Number.isFinite(shipment.remaining)||!Number.isFinite(minute))return null;
+ const duration=30*Math.max(1,Math.ceil(Math.abs(from.z-to.z)/20));
+ const base=Math.max(0,Math.min(1,1-shipment.remaining/duration));
+ const fraction=weather?.retreat?0:((minute%30+30)%30)/duration;
+ const progress=Math.min(1,Math.max(base,previous??0,base+fraction));
+ const direction=Math.sign(to.z-from.z);
+ return {x:direction*3.1,z:from.z+(to.z-from.z)*progress,yaw:direction>0?0:Math.PI,progress,distance:Math.abs(to.z-from.z)*progress,paused:!!weather?.retreat};
+}
 export function entryTerritoryStatus(graph,quests=[]){
  const districts=ENTRY_TERRITORIES.map(d=>({...d,guardReports:0,residentReports:0})),seen=new Set();
  for(const q of quests){
