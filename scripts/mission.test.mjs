@@ -44,6 +44,20 @@ test('WASD camera space: looking north, W goes forward and D appears right',()=>
  const turned=rules.cameraVector(0,1,yaw);
  assert.ok(turned.x>0 && turned.z>0);
 });
+test('follow camera zoom is bounded and preserves the ordinary home framing',()=>{
+ assert.equal(rules.cameraZoom(4.1,-100),2.6);
+ assert.equal(rules.cameraZoom(4.1,100),6);
+ assert.equal(rules.cameraZoom(NaN,NaN),4.1);
+ assert.deepEqual(rules.followCameraFrame(50,0),{back:4.1,height:2.47,gateMinZ:null});
+});
+test('follow camera target stays on the far side of the White Gate for every supported yaw and zoom',()=>{
+ for(const z of [145.36,145.5,146,147,148,149.29])for(const yaw of [-.55,0,.55])for(const zoom of [2.6,4.1,6]){
+  const f=rules.followCameraFrame(z,yaw,zoom);
+  assert.ok(f.back>0&&f.back<=zoom);
+  assert.equal(f.gateMinZ,145.30);
+  assert.ok(z-Math.cos(yaw)*f.back>=f.gateMinZ-1e-9);
+ }
+});
 test('recovery relocates before the active beat and keeps earned progress',()=>{
  const r=makeRun();at(r,7);r.blade=true;r.seal=true;r.reward='plan';
  rules.recover(r);assert.equal(r.step,7);assert.ok(nearby(r));assert.equal(r.seal,true);assert.equal(r.reward,'plan');
