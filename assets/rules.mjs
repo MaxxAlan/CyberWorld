@@ -1578,3 +1578,8 @@ export function createRegionalClearingReview(storage,makeEntry,makeVillage){
 }
 
 export function redundantSaveEnvelope(raw){return JSON.stringify({v:1,payload:raw,checksum:checkpointChecksum(raw)});}
+
+export function entryTravelUnlocked(storage){
+ const {save}=loadCheckpoint(storage);
+ return save?.step===8&&save.open===true&&save.complete===true;
+}

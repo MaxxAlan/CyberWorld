@@ -2780,3 +2780,12 @@ test('preview portal travel connects all 59 local links with walkable arrivals',
  let count=0;for(const node of WORLD_MAPS.filter(m=>m.kind!=='entry')){const l=generateWorldLayout(node.id);for(const p of l.portals){if(!p.previewTravel)continue;const a=l.kind==='cave'?{x:0,z:5}:{x:p.x-Math.sign(p.x)*3,z:p.z-Math.sign(p.z)*3};assert.equal(previewPortalNearby(l,a)?.id,p.id);const t=generateWorldLayout(p.to),arrival=previewPortalArrival(l,a,t);assert.ok(arrival&&worldWalkable(t,arrival.x,arrival.z));assert.ok(worldFindPath(l,l.spawn,a));count++;}}
  assert.equal(count,118);
 });
+
+test('White Gate preview access requires a valid completed checkpoint and reciprocal arrival',async()=>{
+ const r=await import('../assets/rules.mjs'),g=await import('../assets/world-generation.mjs'),n=await import('../assets/world-navigation.mjs');
+ const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)},s={v:1,step:8,offer:'ignore',reward:null,open:true,complete:false};
+ assert.equal(r.entryTravelUnlocked(storage),false);r.writeCheckpoint(storage,JSON.stringify(s));assert.equal(r.entryTravelUnlocked(storage),false);
+ r.writeCheckpoint(storage,JSON.stringify({...s,complete:true}));assert.equal(r.entryTravelUnlocked(storage),true);
+ const l=g.generateWorldLayout('village-01',{entryComplete:true}),a=n.entryPreviewArrival(l,true);assert.ok(a&&n.worldWalkable(l,a.x,a.z));assert.equal(n.previewPortalNearby(l,{x:0,z:-41})?.to,'entry');
+ assert.equal(n.previewPortalNearby(g.generateWorldLayout('village-01'),{x:0,z:-41}),null);
+});

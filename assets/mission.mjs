@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,saveData,resumeRun,localCheckpoint,writeCheckpoint,createCheckpointWriter,loadRedundantSave,writeRedundantSave,readEntryAdventureProfile,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,createEntryWildlife,createEntryCharacter,ENTRY_CHARACTER_SAVE_KEY,ENTRY_EQUIPMENT,ENTRY_SKILLS,ENTRY_QUICK_SLOTS,ENTRY_QUICK_SAVE_KEY,createEntryQuickbar,entryInventoryView,entryMapMarkers,createEntrySkillRuntime,createEntryCombatResources,createEntryAilments,applyEntryWildlifeImpact,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,saveData,resumeRun,localCheckpoint,writeCheckpoint,entryTravelUnlocked,createCheckpointWriter,loadRedundantSave,writeRedundantSave,readEntryAdventureProfile,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,createEntryWildlife,createEntryCharacter,ENTRY_CHARACTER_SAVE_KEY,ENTRY_EQUIPMENT,ENTRY_SKILLS,ENTRY_QUICK_SLOTS,ENTRY_QUICK_SAVE_KEY,createEntryQuickbar,entryInventoryView,entryMapMarkers,createEntrySkillRuntime,createEntryCombatResources,createEntryAilments,applyEntryWildlifeImpact,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -388,6 +388,13 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(character){saveCharacter();if(quickSave!=='invalid')saveQuick();}
   crowd?.save();
  }
+ function travelBeyondEntry(){
+  if(!run.complete||!run.open||!canWrite()||!saveCheckpoint(true)||!entryTravelUnlocked(saveStorage))return false;
+  flushSession();
+  if(params.get('crowdPersist')==='1'&&crowd&&!crowd.save())return false;
+  if(character&&characterSave!=='saved'&&characterSave!=='restored')return false;
+  const url=new URL('./world-preview.html',location.href);url.searchParams.set('from','entry');url.searchParams.set('lang',locale==='vi'?'vi':'en');location.assign(url.href);return true;
+ }
  const update=()=>{
   saveCheckpoint();
   const f=run.fight,npc=!f&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&!near(run)?crowd?.nearby(run):null;
@@ -415,8 +422,8 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const options=el('cwOptions');const mode=run.complete?'done':run.choice??'';
   if(options.dataset.mode!==mode){
    options.dataset.mode=mode;options.replaceChildren();
-   const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['replay','replay'],['leave','exit']]:[];
-   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();ailments?.clear();rollDirection=null;destruction?.reset();softBody?.reset();ragdoll?.reset();resetCombo(combo);hitStop.reset();impactCamera.reset();view=orient=0;zoom=CAMERA_HOME;snap=true;damageFeedback.reset();effects.reset();}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
+   const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['travel','travel'],['replay','replay'],['leave','exit']]:[];
+   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=id==='travel'?(locale==='vi'?'Qua Cổng Trắng · Làng 01':'Beyond the White Gate · Village 01'):words[label];b.disabled=id==='travel'&&!canWrite();b.onclick=()=>{if(id==='travel'){if(!travelBeyondEntry())el('cwHint').textContent=locale==='vi'?'Không thể xác nhận lưu tiến trình.':'Could not confirm saved progress.';return;}if(id==='replay'){run=makeRun();ailments?.clear();rollDirection=null;destruction?.reset();softBody?.reset();ragdoll?.reset();resetCombo(combo);hitStop.reset();impactCamera.reset();view=orient=0;zoom=CAMERA_HOME;snap=true;damageFeedback.reset();effects.reset();}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
    if(choices.length)options.firstElementChild?.focus({preventScroll:true});
   }
   if(wall)wall.visible=!run.open;

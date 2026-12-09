@@ -39,10 +39,12 @@ function cave(node,seed,random){
  const portals=worldMapNeighbors(node.id).map(edge=>({id:edge.id,to:edge.to,x:0,z:3,y:0,status:edge.status,previewTravel:true}));
  return {kind:'cave',bounds,rooms,tunnels,portals,spawn:{x:0,z:8,y:0},biome:WORLD_BIOMES[Number(node.region.slice(-2))-1],floor:0};
 }
-export function generateWorldLayout(id){
+export function generateWorldLayout(id,{entryComplete=false}={}){
  const node=worldMap(id);if(!node||node.kind==='entry')return null;
  const seed=worldLayoutSeed(id),random=rng(seed);
- return {version:WORLD_LAYOUT_VERSION,id,seed,status:'layout-only',...node.kind==='village'?village(node,seed,random):cave(node,seed,random)};
+ const layout={version:WORLD_LAYOUT_VERSION,id,seed,status:'layout-only',...node.kind==='village'?village(node,seed,random):cave(node,seed,random)};
+ if(entryComplete===true)for(const p of layout.portals)if(p.to==='entry')p.previewTravel=true;
+ return layout;
 }
 export function worldLayoutSummary(layout){
  if(!layout)return null;

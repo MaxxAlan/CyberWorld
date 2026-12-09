@@ -110,3 +110,11 @@ export function savePreviewPosition(storage,layout,player){
  try{storage.setItem(PREVIEW_POSITION_KEY,raw);}catch{}
  try{return storage.getItem(PREVIEW_POSITION_KEY)===raw;}catch{return false;}
 }
+
+export function entryPreviewArrival(layout,entryComplete){
+ if(entryComplete!==true||layout?.id!=='village-01')return null;
+ const p=layout.portals.find(p=>p.to==='entry'&&p.previewTravel===true);
+ if(!p)return null;
+ const x=p.x,z=p.z+5;
+ return worldWalkable(layout,x,z)?{x,z,y:worldSurfaceHeight(layout,x,z)}:null;
+}

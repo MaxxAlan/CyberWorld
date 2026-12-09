@@ -18,8 +18,8 @@ export function stageWorldReview(id,createWorld,createResidents){
  try{return {world,residents:createResidents(world.layout)};}
  catch(error){world.dispose();throw error;}
 }
-export function createWorldScene(T,scene,id){
- const layout=generateWorldLayout(id);if(!layout)return null;
+export function createWorldScene(T,scene,id,options={}){
+ const layout=generateWorldLayout(id,options);if(!layout)return null;
  const root=new T.Group();root.name='World layout preview: '+id;scene.add(root);
  const geometries=new Set(),materials=new Set();
  let chunkCache=null,idlePool=null,terrainCache=null;

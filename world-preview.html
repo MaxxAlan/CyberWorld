@@ -5,21 +5,21 @@
 *{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
 #pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
 #dialogue{position:fixed;right:12px;bottom:16px;width:min(25rem,calc(100% - 24px));background:#102522f5;border:1px solid #8a9d85;border-radius:6px;padding:12px;z-index:3}#dialogue[hidden]{display:none}#topics{display:flex;flex-wrap:wrap;gap:5px}#dialogue p{margin:8px 0}#dialogue button{min-height:44px;margin-top:4px}
-</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><button id="portal" type="button" hidden>F · Travel</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D walking preview · local portal travel · no combat · Entry gate closed</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><details id="adventureProfile" style="margin:12px"><summary id="profileTitle">Cross-map profile (read only)</summary><p id="profileText" style="white-space:pre-wrap"></p></details><button id="reloadContext" type="button" hidden>Reload preview</button>
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><button id="portal" type="button" hidden>F · Travel</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D walking preview · local portal travel · no combat · White Gate requires completed Entry</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><details id="adventureProfile" style="margin:12px"><summary id="profileTitle">Cross-map profile (read only)</summary><p id="profileText" style="white-space:pre-wrap"></p></details><button id="reloadContext" type="button" hidden>Reload preview</button>
 <script type="module">
 import {WORLD_MAPS,villageMerchantDialogue} from './assets/world-map.mjs';
 import {generateWorldLayout} from './assets/world-generation.mjs';
 import {createWorldQuality,createWorldContextGate} from './assets/world-streaming.mjs';
 import {createWorldScene,stageWorldReview,createVillageCargoReview} from './assets/world-render.mjs';
-import {worldFindPath,moveWorldActor,worldSurfaceHeight,previewPortalNearby,previewPortalArrival,readPreviewPosition,savePreviewPosition} from './assets/world-navigation.mjs';
+import {worldFindPath,moveWorldActor,worldSurfaceHeight,previewPortalNearby,previewPortalArrival,readPreviewPosition,savePreviewPosition,entryPreviewArrival} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
 import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage,regionalHistoryText} from './assets/world-knowledge.mjs';
-import {readEntryAdventureProfile} from './assets/rules.mjs';
+import {readEntryAdventureProfile,entryTravelUnlocked} from './assets/rules.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
 const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status'),walkButton=el('walk'),routeButton=el('route'),pad=el('pad');
  if(vi){walkButton.textContent='Đi bộ thử nghiệm';routeButton.textContent='Hiện đường đi';}
-if(vi){el('title').textContent='Xem trước bố cục 3D';el('reset').textContent='Đặt lại góc nhìn';el('notice').textContent='Đi bộ 3D · di chuyển làng/hang động · chưa có chiến đấu · cổng Entry đóng';}
+if(vi){el('title').textContent='Xem trước bố cục 3D';el('reset').textContent='Đặt lại góc nhìn';el('notice').textContent='Đi bộ 3D · di chuyển làng/hang động · chưa có chiến đấu · Cổng Trắng yêu cầu hoàn thành Entry';}
 for(const node of WORLD_MAPS.filter(n=>n.kind!=='entry')){const option=document.createElement('option');option.value=node.id;option.textContent=(vi?(node.kind==='village'?'Làng ':'Hang động '):(node.kind==='village'?'Village ':'Cave '))+node.id.slice(-2);select.append(option);}
 if([...select.options].some(o=>o.value===params.get('map')))select.value=params.get('map');
 const quality=createWorldQuality(matchMedia('(pointer: coarse)').matches?'low':'medium'),contextGate=createWorldContextGate();
@@ -37,8 +37,10 @@ try{
  const rawStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
  economyWriter=await acquireVillageEconomyWriter(navigator.locks);
  const storage=createAdventureWorldStorage(rawStorage,economyWriter.canWrite);
+ const entryComplete=entryTravelUnlocked(rawStorage),layoutOptions={entryComplete};
+ const arrivingFromEntry=params.get('from')==='entry'&&entryComplete&&economyWriter.canWrite();
  let savedPosition=readPreviewPosition(rawStorage,generateWorldLayout);
- if(!params.has('map')&&savedPosition)select.value=savedPosition.map;
+ if(arrivingFromEntry)select.value='village-01';else if(!params.has('map')&&savedPosition)select.value=savedPosition.map;
  const portalButton=el('portal');
  function persistPosition(layout=lease?.layout,pose=player){
   if(!economyWriter.canWrite()||!layout||!pose)return false;
@@ -52,9 +54,13 @@ try{
  function travel(){
   if(!walking||talking||!contextGate.ready())return;
   const p=previewPortalNearby(lease.layout,player);if(!p)return;
-  const target=generateWorldLayout(p.to),arrival=previewPortalArrival(lease.layout,player,target);if(!arrival)return;
+  if(p.to==='entry'){
+   if(!entryTravelUnlocked(rawStorage)||!economyWriter.canWrite()||!saveResidents(true)||!economySession.update()||!persistPosition()){status.textContent=vi?'Chưa xác nhận lưu hoặc chưa hoàn thành Entry.':'Save unconfirmed or Entry incomplete.';return;}
+   const url=new URL('./play.html',location.href);url.searchParams.set('combatProfile','1');url.searchParams.set('mapReview','1');location.assign(url.href);return;
+  }
+  const target=generateWorldLayout(p.to,layoutOptions),arrival=previewPortalArrival(lease.layout,player,target);if(!arrival)return;
   select.value=p.to;
-  try{load(arrival);}catch(error){select.value=lease.layout.id;status.textContent=String(error);}
+  try{load(arrival);if(economyWriter.canWrite()){const url=new URL(location.href);url.searchParams.delete('map');url.searchParams.delete('from');history.replaceState(null,'',url.href);}}catch(error){select.value=lease.layout.id;status.textContent=String(error);}
  }
  portalButton.onclick=travel;
  const economySession=createVillageEconomySession(storage,()=>Date.now(),economyWriter.canWrite);
@@ -157,7 +163,7 @@ try{
  cleanup=()=>{if(contextGate.stats().state==='disposed')return;contextGate.dispose();saveResidents(true);if(walking)persistPosition();walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();cargoReview?.dispose();cargoReview=null;residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
  function load(arrival=null){
   if(!saveResidents(true))throw Error(vi?'Chưa lưu được tiến trình làng hiện tại.':'Current village progress could not be saved.');
-  const next=stageWorldReview(select.value,id=>createWorldScene(T,scene,id),layout=>createVillageResidentReview(T,scene,layout));
+  const next=stageWorldReview(select.value,id=>createWorldScene(T,scene,id,layoutOptions),layout=>createVillageResidentReview(T,scene,layout));
   let nextCargo=null;
   try{nextCargo=createVillageCargoReview(T,scene,next.world.layout);}catch(error){next.residents?.dispose();next.world.dispose();throw error;}
   if(arrival&&economyWriter.canWrite()&&!persistPosition(next.world.layout,arrival)){nextCargo?.dispose();next.residents?.dispose();next.world.dispose();throw Error(vi?'Không lưu được điểm đến.':'Destination save failed.');}
@@ -167,7 +173,8 @@ try{
  }
  function resize(redraw=true){if(!contextGate.ready())return;const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(redraw)draw();}
  controls.addEventListener('change',draw);select.onchange=()=>{if(!contextGate.ready())return;try{load();}catch(e){if(lease)select.value=lease.layout.id;status.textContent=String(e);}};el('reset').onclick=reset;
- observer=new ResizeObserver(()=>resize());observer.observe(stage);applyQuality();load();resize();
+ observer=new ResizeObserver(()=>resize());observer.observe(stage);applyQuality();const entryArrival=arrivingFromEntry?entryPreviewArrival(generateWorldLayout('village-01',layoutOptions),entryComplete):null;load(entryArrival);resize();
+ if(params.has('from')){const url=new URL(location.href);url.searchParams.delete('from');if(entryArrival)url.searchParams.delete('map');history.replaceState(null,'',url.href);}
  document.addEventListener('visibilitychange',()=>{if(document.hidden){saveResidents(true);if(walking)persistPosition();}else if(contextGate.ready())refreshMarket();clear();cancelAnimationFrame(frame);frame=0;if(contextGate.canDraw(document.hidden)&&walking)frame=requestAnimationFrame(animate);else draw();});
  function lockControls(locked){for(const control of [select,walkButton,routeButton,talkButton,portalButton,el('reset'),el('lod'),...pad.querySelectorAll('button')])control.disabled=locked;controls.enabled=!locked&&!walking;}
  renderer.domElement.addEventListener('webglcontextlost',event=>{
