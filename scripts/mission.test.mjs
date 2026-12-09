@@ -2274,3 +2274,20 @@ test('village resident review has stable local identities and bounded scheduled 
  assert.ok(sim.snapshot().every(a=>worldWalkable(layout,a.x,a.z)&&a.id.startsWith('preview:village-01:')));
  assert.equal(createVillageResidents(generateWorldLayout('cave-01')),null);
 });
+
+test('generated village knowledge graph has local profiles, bounded memories and proximity-checked dialogue',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents}=await import('../assets/world-residents.mjs');
+ const {createVillageKnowledge,villageDialogue}=await import('../assets/world-knowledge.mjs');
+ const layout=generateWorldLayout('village-01'),sim=createVillageResidents(layout),actor=sim.snapshot()[0];
+ assert.equal(sim.stats().knowledge.profiles,24);
+ assert.equal(sim.talk({x:999,z:999},actor.id),null);
+ assert.ok(sim.talk(actor,actor.id,'greet','vi').line);
+ assert.equal(sim.context(actor.id).relationship.score,4);
+ sim.talk(actor,actor.id,'greet');assert.equal(sim.context(actor.id).relationship.score,4);
+ assert.ok(sim.context(actor.id).edges.some(e=>e.kind==='lives-in'));
+ const graph=createVillageKnowledge(layout,[{id:'a',index:0,role:'resident',homeId:layout.plots[0].id,workId:layout.plots[1].id}]);
+ for(let i=0;i<30;i++)graph.greet('a',i*30);
+ const context=graph.context('a');assert.equal(context.memories.length,8);assert.equal(context.relationship.score,100);assert.equal(context.relationship.visits,30);
+ assert.equal(graph.greet('unknown',1000),false);assert.ok(villageDialogue(context,'work','relations','en').line);
+});
