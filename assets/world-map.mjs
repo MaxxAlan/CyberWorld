@@ -51,10 +51,23 @@ export function villageMarketPrice(good,stock){
 const economyVillages=WORLD_MAPS.filter(m=>m.kind==='village');
 const economyRoads=WORLD_LINKS.filter(l=>l.kind==='road'||l.kind==='regional-road');
 const goodsRow=n=>Object.fromEntries(VILLAGE_GOODS.map(g=>[g,n]));
+const merchantRegistry=new Map(economyRoads.flatMap(road=>VILLAGE_GOODS.map(good=>{
+ const key=road.id+':'+good;
+ return [key,Object.freeze({id:'merchant:'+key,road:road.id,good,villages:Object.freeze([road.a,road.b])})];
+})));
+export function villageMerchantProfiles(){return [...merchantRegistry.values()].map(p=>({...p,villages:[...p.villages]}));}
+export function villageMerchantDialogue(context,topic='greet',locale='en'){
+ if(!context||!['greet','route','cargo','history'].includes(topic))return null;
+ const vi=locale==='vi',p=context.profile,o=context.shipment,h=context.history;
+ const good=vi?{food:'lương thực',wood:'gỗ',ore:'quặng',medicine:'thuốc'}[p.good]:p.good;
+ const route=p.villages.join(' ↔ ');
+ const lines=vi?{greet:'Tôi là thương nhân chuyên chở '+good+'.',route:'Tuyến giao thương: '+route,cargo:o?'Đang vận chuyển '+o.amount+' '+good+' đến '+o.buyer+'.':'Hiện chưa có đơn hàng.',history:'Đã giao '+h.deliveries+' đơn, '+h.units+' đơn vị hàng, trị giá '+h.value+' xu kể từ khi mở sổ.'}:{greet:'I transport '+good+'.',route:'Trade route: '+route,cargo:o?'Carrying '+o.amount+' '+good+' to '+o.buyer+'.':'No active shipment.',history:h.deliveries+' deliveries, '+h.units+' units, '+h.value+' coins since ledger creation.'};
+ return {id:p.id,name:(vi?'Thương nhân ':'Merchant ')+p.villages.map(id=>id.slice(-2)).join('–'),role:vi?'Vận tải':'Transport',line:lines[topic]};
+}
 // Abstract local economic preview, not live server trade or player inventory.
 export function createVillageEconomy(){
  let hour=0,stocks=new Map(economyVillages.map(m=>[m.id,goodsRow(60)])),produced=goodsRow(0),consumed=goodsRow(0),transferred=goodsRow(0);
- let coins=new Map(economyVillages.map(m=>[m.id,VILLAGE_INITIAL_COINS])),tradeValue=0,tradeCount=0,pending=new Map();
+ let coins=new Map(economyVillages.map(m=>[m.id,VILLAGE_INITIAL_COINS])),tradeValue=0,tradeCount=0,pending=new Map(),merchantLedger=new Map();
  const roadIndex=new Map(economyRoads.map(r=>[r.id,r]));
  const shipmentKey=(road,good)=>road+':'+good;
  const duration=road=>road.kind==='regional-road'?2:1;
@@ -70,7 +83,10 @@ export function createVillageEconomy(){
    for(const [key,o] of pending)if(o.arrival<=tick){
     stocks.get(o.buyer)[o.good]+=o.amount;
     coins.set(o.seller,coins.get(o.seller)+o.amount*o.price);
-    transferred[o.good]+=o.amount;tradeValue+=o.amount*o.price;tradeCount++;pending.delete(key);
+    transferred[o.good]+=o.amount;tradeValue+=o.amount*o.price;tradeCount++;
+    const record=merchantLedger.get(key)??{deliveries:0,units:0,value:0};
+    record.deliveries++;record.units+=o.amount;record.value+=o.amount*o.price;merchantLedger.set(key,record);
+    pending.delete(key);
    }
    for(const [i,m] of economyVillages.entries()){
     const row=stocks.get(m.id),specialty=VILLAGE_GOODS[Math.floor(i/5)%4];
@@ -98,14 +114,14 @@ export function createVillageEconomy(){
   }
   return count;
  }
- function snapshot(){return {version:3,hour,stocks:economyVillages.map(m=>({id:m.id,...stocks.get(m.id)})),produced:{...produced},consumed:{...consumed},transferred:{...transferred},coins:economyVillages.map(m=>({id:m.id,balance:coins.get(m.id)})),tradeValue,tradeCount,pending:[...pending.values()].map(o=>({...o}))};}
+ function snapshot(){return {version:4,hour,stocks:economyVillages.map(m=>({id:m.id,...stocks.get(m.id)})),produced:{...produced},consumed:{...consumed},transferred:{...transferred},coins:economyVillages.map(m=>({id:m.id,balance:coins.get(m.id)})),tradeValue,tradeCount,pending:[...pending.values()].map(o=>({...o})),merchants:[...merchantLedger].sort(([a],[b])=>a.localeCompare(b)).map(([key,h])=>({key,...h}))};}
  function restore(raw){
   if(typeof raw!=='string'||raw.length>32768)return false;
-  try{const s=JSON.parse(raw);if(![1,2,3].includes(s?.version)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>1000000||!Array.isArray(s.stocks)||s.stocks.length!==economyVillages.length)return false;
+  try{const s=JSON.parse(raw);if(![1,2,3,4].includes(s?.version)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>1000000||!Array.isArray(s.stocks)||s.stocks.length!==economyVillages.length)return false;
    const next=new Map();
    for(const row of s.stocks){if(!row||!stocks.has(row.id)||next.has(row.id)||!VILLAGE_GOODS.every(g=>Number.isSafeInteger(row[g])&&row[g]>=0&&row[g]<=VILLAGE_STOCK_CAP))return false;next.set(row.id,Object.fromEntries(VILLAGE_GOODS.map(g=>[g,row[g]])));}
    const nextPending=new Map();
-   if(s.version===3){
+   if(s.version>=3){
     if(!Array.isArray(s.pending)||s.pending.length>economyRoads.length*VILLAGE_GOODS.length)return false;
     for(const o of s.pending){
      const road=roadIndex.get(o?.road);
@@ -126,9 +142,27 @@ export function createVillageEconomy(){
     for(const row of s.coins){if(!row||!nextCoins.has(row.id)||seen.has(row.id)||!Number.isSafeInteger(row.balance)||row.balance<0||row.balance>36000)return false;seen.add(row.id);nextCoins.set(row.id,row.balance);}
     if([...nextCoins.values()].reduce((a,b)=>a+b,0)+escrow(nextPending)!==36000)return false;
    }
-   coins=nextCoins;pending=nextPending;tradeValue=s.version>=2?s.tradeValue:0;tradeCount=s.version>=2?s.tradeCount:0;
+   const nextLedger=new Map();
+   if(s.version===4){
+    if(!Array.isArray(s.merchants)||s.merchants.length>merchantRegistry.size)return false;
+    let count=0,value=0;const units=goodsRow(0);
+    for(const row of s.merchants){
+     const p=merchantRegistry.get(row?.key);
+     if(!p||nextLedger.has(row.key)||!Number.isSafeInteger(row.deliveries)||row.deliveries<1||row.deliveries>s.hour||!Number.isSafeInteger(row.units)||row.units<row.deliveries||row.units>row.deliveries*8||!Number.isSafeInteger(row.value)||row.value<row.units*villageMarketPrice(p.good,240)||row.value>row.units*villageMarketPrice(p.good,61))return false;
+     count+=row.deliveries;value+=row.value;units[p.good]+=row.units;
+     nextLedger.set(row.key,{deliveries:row.deliveries,units:row.units,value:row.value});
+    }
+    if(count>s.tradeCount||value>s.tradeValue||VILLAGE_GOODS.some(g=>units[g]>s.transferred[g]))return false;
+   }
+   merchantLedger=nextLedger;coins=nextCoins;pending=nextPending;tradeValue=s.version>=2?s.tradeValue:0;tradeCount=s.version>=2?s.tradeCount:0;
    stocks=next;hour=s.hour;produced=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.produced[g]]));consumed=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.consumed[g]]));transferred=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.transferred[g]]));return true;
   }catch{return false;}
  }
- return {advance,snapshot,restore,stock:id=>stocks.has(id)?{...stocks.get(id)}:null,shipments:id=>[...pending.values()].filter(o=>id==null||o.buyer===id||o.seller===id).map(o=>({...o})),market:id=>stocks.has(id)?{balance:coins.get(id),prices:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,villageMarketPrice(g,stocks.get(id)[g])]))}:null,stats:()=>({hour,villages:stocks.size,roads:economyRoads.length,total:total(),produced:{...produced},consumed:{...consumed},transferred:{...transferred},money:[...coins.values()].reduce((a,b)=>a+b,0)+escrow(),escrow:escrow(),inTransit:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,cargo(g)])),shipments:pending.size,tradeValue,tradeCount})};
+ function merchantContext(id){
+  if(typeof id!=='string'||!id.startsWith('merchant:'))return null;
+  const key=id.slice(9),p=merchantRegistry.get(key);if(!p)return null;
+  const o=pending.get(key),h=merchantLedger.get(key)??{deliveries:0,units:0,value:0};
+  return {profile:{...p,villages:[...p.villages]},edges:[...p.villages.map(to=>({kind:'trades-with',to})),{kind:'specializes-in',to:p.good}],shipment:o?{...o}:null,history:{...h}};
+ }
+ return {advance,snapshot,restore,merchantContext,hour:()=>hour,stock:id=>stocks.has(id)?{...stocks.get(id)}:null,shipments:id=>[...pending.values()].filter(o=>id==null||o.buyer===id||o.seller===id).map(o=>({...o})),market:id=>stocks.has(id)?{balance:coins.get(id),prices:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,villageMarketPrice(g,stocks.get(id)[g])]))}:null,stats:()=>({hour,villages:stocks.size,roads:economyRoads.length,total:total(),produced:{...produced},consumed:{...consumed},transferred:{...transferred},money:[...coins.values()].reduce((a,b)=>a+b,0)+escrow(),escrow:escrow(),inTransit:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,cargo(g)])),shipments:pending.size,merchants:merchantRegistry.size,activeMerchants:merchantLedger.size,tradeValue,tradeCount})};
 }

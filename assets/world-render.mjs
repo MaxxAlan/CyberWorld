@@ -136,8 +136,8 @@ export function villageCargoPoses(layout,orders,hour){
 export function createVillageCargoReview(T,scene,layout){
  if(layout?.kind!=='village')return null;
  const root=new T.Group();root.name='Local shipment review';const owned=[],own=v=>(owned.push(v),v);
- let disposed=false,active=0;
- function dispose(){if(disposed)return;disposed=true;scene.remove(root);root.clear();for(const v of owned.reverse())v.dispose();owned.length=0;active=0;}
+ let disposed=false,active=0,visiblePoses=[];
+ function dispose(){if(disposed)return;disposed=true;scene.remove(root);root.clear();for(const v of owned.reverse())v.dispose();owned.length=0;active=0;visiblePoses=[];}
  try{
   const cube=own(new T.BoxGeometry(1,1,1)),wheel=own(new T.CylinderGeometry(.43,.43,.18,10)),head=own(new T.SphereGeometry(.17,8,6)),body=own(new T.CapsuleGeometry(.22,.53,3,6));
   const mat=(color)=>own(new T.MeshStandardMaterial({color,roughness:.85}));
@@ -151,7 +151,7 @@ export function createVillageCargoReview(T,scene,layout){
   }
   function update(orders,hour){
    if(disposed)return;
-   const poses=villageCargoPoses(layout,orders,hour);active=poses.length;
+   const poses=villageCargoPoses(layout,orders,hour);visiblePoses=poses;active=poses.length;
    bed.count=load.count=merchant.count=faces.count=active;wheels.count=active*4;
    poses.forEach((p,i)=>{
     place(bed,i,p,0,.64,0,1.22,.27,1.65);
@@ -162,6 +162,11 @@ export function createVillageCargoReview(T,scene,layout){
    for(const m of [bed,wheels,load,merchant,faces])m.instanceMatrix.needsUpdate=true;
    if(load.instanceColor)load.instanceColor.needsUpdate=true;
   }
-  scene.add(root);return {update,stats:()=>({active,capacity:8,batches:5}),dispose};
+  function nearby(player,id=null){
+   if(disposed||!Number.isFinite(player?.x)||!Number.isFinite(player?.z))return null;
+   const candidates=visiblePoses.map(p=>({id:'merchant:'+p.id,d:Math.hypot(p.x-player.x,p.z+Math.cos(p.yaw)*1.48-player.z)})).filter(p=>p.d<=2.5&&(!id||p.id===id)).sort((a,b)=>a.d-b.d||a.id.localeCompare(b.id));
+   return candidates[0]?.id??null;
+  }
+  scene.add(root);return {update,nearby,stats:()=>({active,capacity:8,batches:5}),dispose};
  }catch(error){dispose();throw error;}
 }

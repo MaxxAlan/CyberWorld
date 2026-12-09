@@ -2660,3 +2660,13 @@ test('shipment previews remain on local roads, bounded and absent from caves',as
  for(let i=0;i<24;i++){economy.advance(1);const orders=economy.shipments(),hour=economy.stats().hour;for(const layout of layouts)for(const offset of [0,.25,.5,.75,.999]){const poses=villageCargoPoses(layout,orders,hour+offset);assert.ok(poses.length<=8);count+=poses.length;for(const p of poses)assert.ok(worldWalkable(layout,p.x,p.z,1)&&Math.abs(p.z)<=39);}}
  assert.ok(count>0);assert.deepEqual(villageCargoPoses(generateWorldLayout('cave-01'),economy.shipments(),economy.stats().hour),[]);
 });
+
+test('merchant identities and bounded ledgers persist without duplicating trade totals',async()=>{
+ const {createVillageEconomy,villageMerchantProfiles,villageMerchantDialogue,VILLAGE_GOODS}=await import('../assets/world-map.mjs');
+ const e=createVillageEconomy(),profiles=villageMerchantProfiles();assert.equal(new Set(profiles.map(p=>p.id)).size,116);
+ for(let i=0;i<100;i++){e.advance(24);const s=e.stats(),h=profiles.map(p=>e.merchantContext(p.id).history);assert.equal(h.reduce((n,v)=>n+v.deliveries,0),s.tradeCount);assert.equal(h.reduce((n,v)=>n+v.value,0),s.tradeValue);assert.equal(s.money,36000);for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);}
+ const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ const bad=JSON.parse(raw);bad.merchants[0].units=1e9;assert.equal(fresh.restore(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ const old=JSON.parse(raw);old.version=3;delete old.merchants;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().activeMerchants,0);assert.equal(fresh.stats().tradeCount,e.stats().tradeCount);
+ const p=profiles.find(p=>e.merchantContext(p.id).history.deliveries>0);assert.match(villageMerchantDialogue(e.merchantContext(p.id),'history','vi').line,/xu/);
+});
