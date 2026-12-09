@@ -1405,3 +1405,13 @@ concurrency, long-run civilization balance, and public gameplay are
 unverified. Knowledge exchange is abstract licensing, not physical
 books, traveling scholars, a negotiated intellectual-property system
 or a new work shift. The daily limit is per pair, not per community.
+
+### Development CI hold (V1.42 onward)
+
+Owner-directed policy: do not run GitHub Actions for incremental development.
+Keep tests and workflows in source, use `[skip ci]` on development commits,
+and run the consolidated acceptance workflows only after the owner explicitly
+confirms the V2.0 milestone. A version string alone is not authorization.
+The four QA workflows on this development branch are manual-dispatch only;
+public deployment remains separate and is not authorized by this hold.
+Previously queued runs may still finish. No CI pass is claimed for unchecked revisions.

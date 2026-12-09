@@ -1434,3 +1434,11 @@ test('confirmed incoming damage feedback is bounded, distinct, resettable and re
  reduced.trigger({damage:34});
  assert.deepEqual(reduced.advance(.01),{damage:0,guard:0});
 });
+
+test('VFX burst pool prefers idle slots and replaces only the nearest expiry when full',async()=>{
+ const {burstSlot}=await import('../assets/feedback.mjs');
+ assert.equal(burstSlot([]),-1);
+ assert.equal(burstSlot([.3,0,.1]),1);
+ assert.equal(burstSlot([.3,.2,.1]),2);
+ assert.equal(burstSlot([.1,.1,.3]),0);
+});

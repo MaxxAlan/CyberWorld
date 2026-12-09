@@ -1,10 +1,8 @@
 name: Public site checks
 
+# V2.0 acceptance only: owner must explicitly authorize a manual run.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   validate:

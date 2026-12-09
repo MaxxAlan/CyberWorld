@@ -1,9 +1,8 @@
 name: PostgreSQL world acceptance
+# V2.0 acceptance only: owner must explicitly authorize a manual run.
 on:
-  pull_request:
-    branches: [main]
-    paths: ['server/**', 'scripts/world-*.test.mjs', '.github/workflows/world-acceptance.yml']
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

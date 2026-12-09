@@ -68,25 +68,52 @@ export function createSound(){
  return {unlock,toggle,sfx,stats,get enabled(){return enabled;}};
 }
 
+// Reuse idle slots first; when saturated replace the effect closest to expiry.
+export function burstSlot(lifetimes){
+ if(!lifetimes.length)return -1;
+ let best=0;
+ for(let i=0;i<lifetimes.length;i++){
+  if(lifetimes[i]<=0)return i;
+  if(lifetimes[i]<lifetimes[best])best=i;
+ }
+ return best;
+}
 export function createEffects(T,scene){
- const soft=matchMedia('(prefers-reduced-motion: reduce)').matches;
- const count=30,position=new Float32Array(count*3),velocity=new Float32Array(count*3);
- const geom=new T.BufferGeometry();geom.setAttribute('position',new T.BufferAttribute(position,3));
- const mat=new T.PointsMaterial({color:0xffe0a0,size:.14,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending});
- const sparks=new T.Points(geom,mat);sparks.frustumCulled=false;scene.add(sparks);let ttl=0;
- const pulseMat=new T.MeshBasicMaterial({color:0xffbf82,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide});
- const pulse=new T.Mesh(new T.RingGeometry(.90,1,48),pulseMat);pulse.rotation.x=-Math.PI/2;scene.add(pulse);
- function burst(x,y,z,c){if(soft)return;ttl=.55;mat.color.set(c);pulseMat.color.set(c);pulse.position.set(x,.26,z);
+ const soft=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+ const count=30,poolSize=3,lifeTime=.55;
+ const slots=Array.from({length:poolSize},()=>{
+  const position=new Float32Array(count*3),velocity=new Float32Array(count*3);
+  const geom=new T.BufferGeometry();geom.setAttribute('position',new T.BufferAttribute(position,3).setUsage(T.DynamicDrawUsage));
+  const mat=new T.PointsMaterial({color:0xffe0a0,size:.14,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending});
+  const sparks=new T.Points(geom,mat);sparks.frustumCulled=false;sparks.visible=false;scene.add(sparks);
+  const pulseMat=new T.MeshBasicMaterial({color:0xffbf82,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide});
+  const pulse=new T.Mesh(new T.RingGeometry(.90,1,48),pulseMat);pulse.rotation.x=-Math.PI/2;pulse.visible=false;scene.add(pulse);
+  return {position,velocity,geom,mat,sparks,pulseMat,pulse,ttl:0};
+ });
+ let emitted=0,replaced=0;
+ function burst(x,y,z,c,ground=.26){
+  if(soft||![x,y,z,ground].every(Number.isFinite))return;
+  const s=slots[burstSlot(slots.map(v=>v.ttl))];
+  if(s.ttl>0)replaced++;emitted++;
+  const {position,velocity,geom,mat,pulseMat,pulse}=s;
+  s.ttl=lifeTime;mat.color.set(c);pulseMat.color.set(c);pulse.position.set(x,ground+.02,z);
   for(let i=0;i<count;i++){const a=i*2.39996;position[i*3]=x;position[i*3+1]=y;position[i*3+2]=z;velocity[i*3]=Math.cos(a)*(1.3+i%4*.5);velocity[i*3+1]=1.3+(i%9)*.31;velocity[i*3+2]=Math.sin(a)*(1.3+i%4*.5);}
+  geom.attributes.position.needsUpdate=true;
  }
  function step(dt){
-  if(ttl>0){ttl=Math.max(0,ttl-dt);const life=ttl/.55;
-   for(let i=0;i<count;i++){velocity[i*3+1]-=6*dt;for(let k=0;k<3;k++)position[i*3+k]+=velocity[i*3+k]*dt;}
-   geom.attributes.position.needsUpdate=true;mat.opacity=life*.85;pulseMat.opacity=life*.44;pulse.scale.setScalar(1+(1-life)*2.1);
+  dt=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+  for(const s of slots){
+   const {position,velocity,geom,mat,pulseMat,pulse,sparks}=s;
+   if(s.ttl>0){s.ttl=Math.max(0,s.ttl-dt);const life=s.ttl/lifeTime;
+    for(let i=0;i<count;i++){velocity[i*3+1]-=6*dt;for(let k=0;k<3;k++)position[i*3+k]+=velocity[i*3+k]*dt;}
+    geom.attributes.position.needsUpdate=true;mat.opacity=life*.85;pulseMat.opacity=life*.44;pulse.scale.setScalar(1+(1-life)*2.1);
+   }
+   sparks.visible=pulse.visible=s.ttl>0;
   }
-  sparks.visible=pulse.visible=ttl>0;
  }
- return {burst,step};
+ function reset(){for(const s of slots){s.ttl=0;s.sparks.visible=s.pulse.visible=false;}}
+ function dispose(){reset();for(const s of slots){scene.remove(s.sparks,s.pulse);s.geom.dispose();s.mat.dispose();s.pulse.geometry.dispose();s.pulseMat.dispose();}}
+ return {burst,step,reset,dispose,stats:()=>({capacity:poolSize,active:slots.filter(s=>s.ttl>0).length,emitted,replaced,reduced:Boolean(soft)})};
 }
 
 // World-space sword ribbon. Fixed storage, a short lifetime, and explicit

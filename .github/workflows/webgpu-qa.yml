@@ -1,14 +1,7 @@
 name: WebGPU shader and execution QA
 
+# V2.0 acceptance only: owner must explicitly authorize a manual run.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - assets/physics-webgpu.mjs
-      - scripts/webgpu_qa.mjs
-      - scripts/test_webgpu_qa.mjs
-      - scripts/run_webgpu_qa.py
-      - .github/workflows/webgpu-qa.yml
   workflow_dispatch:
 
 permissions:
