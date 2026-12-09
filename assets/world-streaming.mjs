@@ -18,3 +18,23 @@ export function worldInterest(actors,focus,profile='medium',previous=null){
  }
  return {near,far,hidden,levels:new Map([...near.map(a=>[a.id,'near']),...far.map(a=>[a.id,'far']),...hidden.map(a=>[a.id,'hidden'])])};
 }
+
+// Frame interval includes CPU, GPU and browser scheduling. This is not GPU timing.
+// Use asymmetric hysteresis so slow devices degrade promptly and recover gradually.
+export const WORLD_PIXEL_CAPS=Object.freeze({low:.85,medium:1.25,high:1.5});
+export function createWorldQuality(initial='medium'){
+ const levels=['low','medium','high'];let level=levels.includes(initial)?initial:'medium',mode='auto',elapsed=0,frames=0,bad=0,good=0,average=null,changes=0;
+ function reset(){elapsed=0;frames=0;bad=0;good=0;average=null;}
+ function setMode(value){if(value!=='auto'&&!levels.includes(value))return false;mode=value;if(mode!=='auto'&&level!==mode){level=mode;changes++;}reset();return true;}
+ function sample(ms){
+  if(mode!=='auto')return false;
+  if(!Number.isFinite(ms)||ms<=0||ms>250){reset();return false;}
+  elapsed+=ms;frames++;if(elapsed<1000)return false;
+  average=elapsed/frames;elapsed=0;frames=0;
+  if(average>28){bad++;good=0;}else if(average<19){good++;bad=0;}else{bad=0;good=0;}
+  const i=levels.indexOf(level),next=bad>=2?Math.max(0,i-1):good>=6?Math.min(2,i+1):i;
+  if(next===i){if(bad>=2)bad=0;if(good>=6)good=0;return false;}
+  level=levels[next];changes++;bad=0;good=0;return true;
+ }
+ return {setMode,sample,reset,level:()=>level,pixelRatio(dpr=1){return Math.min(Number.isFinite(dpr)&&dpr>0?dpr:1,WORLD_PIXEL_CAPS[level]);},stats:()=>({mode,level,averageMs:average,changes})};
+}

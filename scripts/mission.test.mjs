@@ -2416,3 +2416,14 @@ test('idle chunk pool reuses detached resources and bounds GPU resource lifetime
  assert.equal(pool.take('a'),null);
  const zero=createIdleChunkPool(r=>destroyed.push(r),0);const extra={id:'x'};zero.put('x',extra);assert.equal(destroyed.at(-1),extra);assert.equal(zero.stats().idle,0);
 });
+
+test('world quality degrades quickly, recovers slowly and respects manual override',async()=>{
+ const {createWorldQuality}=await import('../assets/world-streaming.mjs');
+ const q=createWorldQuality('medium'),feed=(ms,n)=>{for(let i=0;i<n;i++)q.sample(ms);};
+ feed(40,25);assert.equal(q.level(),'medium');feed(40,25);assert.equal(q.level(),'low');
+ assert.equal(q.pixelRatio(3),.85);feed(16,63*5);assert.equal(q.level(),'low');feed(16,63);assert.equal(q.level(),'medium');
+ feed(40,25);q.sample(500);feed(40,25);assert.equal(q.level(),'medium');
+ q.setMode('high');feed(40,250);assert.equal(q.level(),'high');assert.equal(q.pixelRatio(2),1.5);
+ q.setMode('auto');feed(40,50);assert.equal(q.level(),'medium');assert.equal(q.setMode('bad'),false);
+ assert.equal(q.pixelRatio(.5),.5);assert.equal(q.pixelRatio(NaN),1);
+});
