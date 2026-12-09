@@ -5,14 +5,15 @@
 *{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
 #pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
 #dialogue{position:fixed;right:12px;bottom:16px;width:min(25rem,calc(100% - 24px));background:#102522f5;border:1px solid #8a9d85;border-radius:6px;padding:12px;z-index:3}#dialogue[hidden]{display:none}#topics{display:flex;flex-wrap:wrap;gap:5px}#dialogue p{margin:8px 0}#dialogue button{min-height:44px;margin-top:4px}
-</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><button id="reloadContext" type="button" hidden>Reload preview</button>
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><details id="adventureProfile" style="margin:12px"><summary id="profileTitle">Cross-map profile (read only)</summary><p id="profileText" style="white-space:pre-wrap"></p></details><button id="reloadContext" type="button" hidden>Reload preview</button>
 <script type="module">
 import {WORLD_MAPS,villageMerchantDialogue} from './assets/world-map.mjs';
 import {createWorldQuality,createWorldContextGate} from './assets/world-streaming.mjs';
 import {createWorldScene,stageWorldReview,createVillageCargoReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
-import {createVillageSaveSession,createVillageEconomySession} from './assets/world-knowledge.mjs';
+import {createVillageSaveSession,createVillageEconomySession,adventureProfileText} from './assets/world-knowledge.mjs';
+import {readEntryAdventureProfile} from './assets/rules.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
 const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status'),walkButton=el('walk'),routeButton=el('route'),pad=el('pad');
@@ -34,13 +35,22 @@ try{
  let residentSave='none',residentSession=null,saveElapsed=0,residentSaveStats=null;
  const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
  const economySession=createVillageEconomySession(storage);
+ el('profileTitle').textContent=vi?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';
+ let entryProfile=null;
+ function refreshProfile(reload=false){
+  if(!el('adventureProfile').open)return;
+  if(reload||!entryProfile)entryProfile=readEntryAdventureProfile(storage);
+  el('profileText').textContent=adventureProfileText(entryProfile,{player:economySession.player()},vi?'vi':'en');
+ }
+ el('adventureProfile').addEventListener('toggle',()=>refreshProfile(true));
+ window.addEventListener('storage',()=>refreshProfile(true));
  let cargoReview=null,cargoOrders=[],cargoElapsed=0,marketElapsed=0;
  function syncCargo(){cargoReview?.update(cargoOrders,economySession.visualHour());}
  function refreshMarket(){
   economySession.update();const market=economySession.stock(lease?.layout.id),quote=economySession.market(lease?.layout.id),e=economySession.stats();
   const cargo=market?economySession.shipments(lease.layout.id):[];cargoOrders=cargo;syncCargo();
   const bag=economySession.player();el('walletStatus').textContent=market?(vi?'Ví: ':'Wallet: ')+bag.wallet+' · '+Object.entries(bag.inventory).map(([g,n])=>g+': '+n).join(' · '):'';
-  refreshTrade();
+  refreshTrade();refreshProfile();
   el('cargoStatus').textContent=market?(vi?'Đơn vận chuyển (mô phỏng): ':'Shipment orders (simulation): ')+cargo.length+' · '+cargo.map(o=>o.good+' × '+o.amount+' → '+o.buyer+' ('+Math.max(0,o.arrival-e.hour)+'h)').join(' · '):'';
   el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n+' ('+quote.prices[g]+(vi?' xu':' coins')+')').join(' · ')+(vi?' · Ngân quỹ: ':' · Treasury: ')+quote.balance+(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):'';
  }

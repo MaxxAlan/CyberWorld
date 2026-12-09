@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,saveData,resumeRun,localCheckpoint,writeCheckpoint,createCheckpointWriter,loadRedundantSave,writeRedundantSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,createEntryWildlife,createEntryCharacter,ENTRY_CHARACTER_SAVE_KEY,ENTRY_EQUIPMENT,ENTRY_SKILLS,ENTRY_QUICK_SLOTS,ENTRY_QUICK_SAVE_KEY,createEntryQuickbar,entryInventoryView,entryMapMarkers,createEntrySkillRuntime,createEntryCombatResources,createEntryAilments,applyEntryWildlifeImpact,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,saveData,resumeRun,localCheckpoint,writeCheckpoint,createCheckpointWriter,loadRedundantSave,writeRedundantSave,readEntryAdventureProfile,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,createEntryWildlife,createEntryCharacter,ENTRY_CHARACTER_SAVE_KEY,ENTRY_EQUIPMENT,ENTRY_SKILLS,ENTRY_QUICK_SLOTS,ENTRY_QUICK_SAVE_KEY,createEntryQuickbar,entryInventoryView,entryMapMarkers,createEntrySkillRuntime,createEntryCombatResources,createEntryAilments,applyEntryWildlifeImpact,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -8,6 +8,7 @@ import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,pr
 import {createSoftBodyReview} from './softbody.mjs';
 import {createCargoReview,createCargoThreatReview,createCargoGuardReview} from './cargo.mjs';
 import {createEntryMapReview} from './map-review.mjs';
+import {readVillageAdventureProfile,adventureProfileText} from './world-knowledge.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
 function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[]){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
@@ -280,6 +281,13 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const bag=document.createElement('aside');bag.className='cwInventory';bag.hidden=true;bag.setAttribute('role','region');bag.setAttribute('aria-label',locale==='vi'?'Hành trang':'Inventory');hud.append(bag);
  const bagHead=document.createElement('header'),bagTitle=document.createElement('strong'),bagClose=document.createElement('button');bagTitle.textContent=locale==='vi'?'Hành trang Chiến Binh':'Warrior inventory';bagClose.type='button';bagClose.textContent=locale==='vi'?'Đóng · I':'Close · I';bagHead.append(bagTitle,bagClose);bag.append(bagHead);
  const bagSummary=document.createElement('p'),bagTabs=document.createElement('nav'),bagRows=document.createElement('div');bagTabs.setAttribute('aria-label',locale==='vi'?'Loại vật phẩm':'Item categories');bagRows.className='cwInventoryRows';bag.append(bagSummary,bagTabs,bagRows);
+ const profileDetails=document.createElement('details'),profileSummary=document.createElement('summary'),profileText=document.createElement('p');profileSummary.textContent=locale==='vi'?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';profileText.style.whiteSpace='pre-wrap';profileDetails.append(profileSummary,profileText);bag.append(profileDetails);
+ function refreshCrossProfile(){
+  const storage={getItem:key=>localStorage.getItem(key)},entry=readEntryAdventureProfile(storage);
+  entry.checkpoint=saveData(run);if(character)entry.character=character.stats();entry.entryWallet=crowd?.playerState()??entry.entryWallet;
+  profileText.textContent=adventureProfileText(entry,readVillageAdventureProfile(storage),locale);
+ }
+ profileDetails.addEventListener('toggle',()=>{if(profileDetails.open)refreshCrossProfile();});
  const tabs=locale==='vi'?{all:'Tất cả',consumables:'Tiêu hao',materials:'Nguyên liệu',equipment:'Trang bị',skills:'Kỹ năng'}:{all:'All',consumables:'Consumables',materials:'Materials',equipment:'Equipment',skills:'Skills'};
  const itemNames=locale==='vi'?{grain:'Ngũ cốc',food:'Thực phẩm',herbs:'Thảo dược',medicine:'Thuốc',wood:'Gỗ',tools:'Dụng cụ',cloth:'Vải',records:'Hồ sơ',fang:'Nanh',hide:'Da thú','beast-core':'Lõi quái',...gearNames}:{grain:'Grain',food:'Food',herbs:'Herbs',medicine:'Medicine',wood:'Wood',tools:'Tools',cloth:'Cloth',records:'Records',fang:'Fang',hide:'Hide','beast-core':'Beast core',...gearNames};
  const itemRarity=locale==='vi'?{common:'Thường',...rarityNames}:{common:'Common',...rarityNames};
@@ -294,7 +302,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(open&&(!character||!gearAllowed()))return false;
   if(open&&mapOpen)setMap(false);
   bagOpen=!!open;bag.hidden=!bagOpen;bagToggle.setAttribute('aria-expanded',String(bagOpen));bagSignature='';
-  if(bagOpen){clear();closeDialogue();refreshBag(character.stats());bagClose.focus({preventScroll:true});}
+  if(bagOpen){clear();closeDialogue();if(profileDetails.open)refreshCrossProfile();refreshBag(character.stats());bagClose.focus({preventScroll:true});}
   else{craftPanel.hidden=true;skillPanel.hidden=true;go();}
   return true;
  }

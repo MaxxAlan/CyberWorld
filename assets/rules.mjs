@@ -1419,3 +1419,22 @@ export function mountEntryWorldGraph(actors,graph,router=createWorldGraphRouter(
  router.mount(0,entries,graph);
  return {router,entries};
 }
+
+// Read-only cross-scene profile. Never import a balance or inventory into
+// another economy. Entry world projection checks only the wallet/bag fields;
+// full world validation remains the responsibility of the Entry runtime.
+export function readEntryAdventureProfile(storage){
+ const checkpoint=loadCheckpoint(storage);
+ const character=createEntryCharacter(),quickbar=createEntryQuickbar();
+ const c=loadRedundantSave(storage,ENTRY_CHARACTER_SAVE_KEY,raw=>character.restore(raw),4096);
+ const q=loadRedundantSave(storage,ENTRY_QUICK_SAVE_KEY,raw=>quickbar.restore(raw),512);
+ const w=loadRedundantSave(storage,ENTRY_WORLD_SAVE_KEY,raw=>{
+  try{
+   const data=JSON.parse(raw),e=data?.economy,p=e?.player;
+   if(data?.version!==2||![1,2,3].includes(e?.version)||!Number.isSafeInteger(data.minute)||data.minute<480||data.minute>1e9||e.last!==Math.floor(data.minute/30)||!Number.isSafeInteger(p?.coins)||p.coins<0||!p.inventory||Object.keys(p.inventory).length!==ENTRY_GOODS.length||!ENTRY_GOODS.every(g=>Number.isSafeInteger(p.inventory[g])&&p.inventory[g]>=0&&p.inventory[g]<=40)||Object.values(p.inventory).reduce((a,b)=>a+b,0)>40)return false;
+   if(![e.wallets,e.treasuries].every(v=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(n=>Number.isSafeInteger(n)&&n>=0)))return false;
+   return {coins:p.coins,inventory:{...p.inventory},capacity:40};
+  }catch{return false;}
+ },512000);
+ return {checkpoint:checkpoint.save,character:c.result===null?null:character.stats(),quickSlots:q.result===null?null:quickbar.slots(),entryWallet:w.result,sources:{checkpoint:checkpoint.source,character:c.source,quickbar:q.source,entryWallet:w.source}};
+}

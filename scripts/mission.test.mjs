@@ -2680,3 +2680,14 @@ test('village player purchases conserve money and goods and reject stale quotes'
  assert.equal(e.stats().money,36000);for(const g of VILLAGE_GOODS)assert.equal(e.stats().total[g],1800+e.stats().produced[g]-e.stats().consumed[g]);
  const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
 });
+
+test('cross-map profile reads existing saves without transferring assets',async()=>{
+ const r=await import('../assets/rules.mjs'),k=await import('../assets/world-knowledge.mjs');
+ const m=new Map(),storage={getItem:key=>m.get(key)??null,setItem:(key,v)=>m.set(key,v),removeItem:key=>m.delete(key)};
+ r.writeCheckpoint(storage,JSON.stringify({v:1,step:3,offer:null,reward:null,open:false,complete:false}));
+ r.writeRedundantSave(storage,r.ENTRY_CHARACTER_SAVE_KEY,JSON.stringify(r.createEntryCharacter().snapshot()),4096);
+ const session=k.createVillageEconomySession(storage,()=>1000000);assert.equal(session.update(),true);
+ const before=JSON.stringify([...m]),entry=r.readEntryAdventureProfile(storage),village=k.readVillageAdventureProfile(storage);
+ assert.equal(entry.checkpoint.step,3);assert.equal(entry.character.level,1);assert.equal(village.player.wallet,100);
+ assert.match(k.adventureProfileText(entry,village,'vi'),/Hai ví độc lập/);assert.equal(JSON.stringify([...m]),before);
+});

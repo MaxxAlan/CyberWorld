@@ -120,3 +120,22 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
  }
  return {update,trade,player:economy.player,playerQuote:economy.playerQuote,visualHour(){const hour=economy.hour(),now=clock();return hour+(Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }
+
+// Full village economy validation before exposing its read-only wallet.
+export function readVillageAdventureProfile(storage){
+ const economy=createVillageEconomy();
+ const loaded=loadRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,raw=>{
+  try{const v=JSON.parse(raw);return Number.isSafeInteger(v.savedAt)&&v.savedAt>0&&economy.restore(JSON.stringify(v.state));}catch{return false;}
+ },65536);
+ return {source:loaded.source,player:loaded.result===null?null:economy.player()};
+}
+export function adventureProfileText(entry,village,locale='en'){
+ const vi=locale==='vi',label=vi?'Chưa có dữ liệu lưu':'No saved data',p=entry.checkpoint,c=entry.character;
+ const items=bag=>Object.entries(bag??{}).filter(([,n])=>n>0).map(([g,n])=>g+' × '+n).join(', ')||(vi?'Trống':'Empty');
+ const line=(name,wallet,bag)=>name+': '+(wallet==null?label:wallet+(vi?' xu · ':' coins · ')+items(bag));
+ return [(vi?'Tiến trình Entry: ':'Entry progress: ')+(p?(p.complete?(vi?'Hoàn thành':'Complete'):String(p.step+1)+'/9'):label),
+ (vi?'Chiến binh: ':'Warrior: ')+(c?(vi?'Cấp ':'Lv ')+c.level+' · '+(vi?'Trang bị: ':'Gear: ')+Object.values(c.equipped).filter(Boolean).join(', ')+' · '+(vi?'Kỹ năng: ':'Skills: ')+(c.learned.join(', ')||'—'):label),
+ line(vi?'Ví Entry (tham khảo)':'Entry wallet (reference)',entry.entryWallet?.coins,entry.entryWallet?.inventory),
+ line(vi?'Ví World Preview':'World Preview wallet',village.player?.wallet,village.player?.inventory),
+ vi?'Hai ví độc lập, chưa chuyển tài sản giữa các vùng.':'Separate wallets; cross-region asset transfer is not enabled.'].join('\n');
+}
