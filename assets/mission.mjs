@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -86,11 +86,12 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  function talk(player,topic,locale,id=null,trade=null){
   const a=nearby(player);if(!a||id&&a.id!==id)return null;
   const minute=Math.floor(worldMinute);
+  if(topic==='faction'&&quests){const context=graph.context(a.id,minute),base=entryNPCDialogue(context,'greet',locale);return {...base,topic,line:entryFactionLine(context.profile.faction,quests.standings(),locale)};}
   if(topic==='shop'||topic==='trade'){
    const base=entryNPCDialogue(graph.context(a.id,minute),'greet',locale);
-   const result=topic==='trade'&&trade?economy?.transact(a.id,trade.good,trade.direction,trade.price,minute,weather):null;
+   const result=topic==='trade'&&trade?economy?.transact(a.id,trade.good,trade.direction,trade.price,minute,weather,quests?.standings()):null;
    if(result?.ok)saveWorld();
-   const shop=economy?.shop(a.id,minute,weather)??null;
+   const shop=economy?.shop(a.id,minute,weather,quests?.standings())??null;
    const reasons={closed:['Cửa hàng đã đóng.','The shop is closed.'],'price-changed':['Giá đã đổi, hãy xem lại.','Price changed; review the new quote.'],'out-of-stock':['Hết hàng.','Out of stock.'],'inventory-full':['Túi đồ đã đầy.','Inventory full.'],'insufficient-coins':['Không đủ tiền.','Not enough coins.'],'not-owned':['Không có vật phẩm.','Item not owned.'],'warehouse-full':['Kho đã đầy.','Warehouse full.'],'merchant-funds':['Ngân quỹ không đủ.','Insufficient shop funds.']};
    const vi=locale==='vi',message=result?.ok?(vi?'Giao dịch thành công.':'Trade complete.'):result?(reasons[result.reason]??reasons.closed)[vi?0:1]:shop?(vi?'Mời xem hàng.':'Browse my goods.'):(vi?'Cửa hàng hiện đóng.':'The shop is closed.');
    return {...base,topic:'shop',line:message,shop};
@@ -213,7 +214,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(line.shop){
    const vi=locale==='vi',shop=line.shop,summary=document.createElement('p'),select=document.createElement('select'),tradeButtons=document.createElement('div');
    const names={grain:'Ngũ cốc',food:'Thực phẩm',herbs:'Thảo dược',medicine:'Thuốc',wood:'Gỗ',tools:'Công cụ',cloth:'Vải',records:'Tài liệu'};
-   summary.textContent=(vi?'Xu: ':'Coins: ')+shop.coins+' | '+(vi?'Túi: ':'Bag: ')+shop.carried+'/'+shop.capacity;
+   summary.textContent=(vi?'Xu: ':'Coins: ')+shop.coins+' | '+(vi?'Túi: ':'Bag: ')+shop.carried+'/'+shop.capacity+(shop.discount?' | '+(vi?'Ưu đãi ':'Discount ')+Math.round(shop.discount*100)+'%':'');
    select.setAttribute('aria-label',vi?'Chọn hàng hóa':'Select goods');
    for(const item of shop.items){const option=document.createElement('option');option.value=item.good;option.textContent=(vi?names[item.good]:item.good)+' | '+(vi?'Kho ':'Stock ')+item.stock+' | '+(vi?'Có ':'Owned ')+item.owned;select.append(option);}
    const buy=document.createElement('button'),sell=document.createElement('button');
@@ -222,7 +223,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
    for(const [button,direction] of [[buy,'buy'],[sell,'sell']]){button.type='button';button.onclick=()=>{const i=chosen();const next=crowd?.talk(run,'trade',locale,line.id,{good:i.good,direction,price:i[direction]});if(next)showDialogue(next);else{closeDialogue();update();go();}};tradeButtons.append(button);}
    select.onchange=quote;quote();dialoguePanel.append(summary,select,tradeButtons);
   }
-  if(params.get('crowdQuests')==='1'){topics.push(['quest','Việc cần làm','Errand']);if(line.quest?.status==='offered')topics.push(['questAccept','Nhận việc','Accept']);if(line.quest?.status==='ready')topics.push(['questClaim','Báo cáo','Report']);}
+  if(params.get('crowdQuests')==='1'){topics.push(['faction','Phe phái','Faction']);topics.push(['quest','Việc cần làm','Errand']);if(line.quest?.status==='offered')topics.push(['questAccept','Nhận việc','Accept']);if(line.quest?.status==='ready')topics.push(['questClaim','Báo cáo','Report']);}
   topics.push(['close','Đóng','Close']);
   for(const [topic,vi,en] of topics){const b=document.createElement('button');b.type='button';b.textContent=locale==='vi'?vi:en;b.onclick=()=>{if(topic==='close'){closeDialogue();update();go();return;}const next=crowd?.talk(run,topic,locale,line.id);if(next)showDialogue(next);else{closeDialogue();update();go();}};buttons.append(b);}
  }

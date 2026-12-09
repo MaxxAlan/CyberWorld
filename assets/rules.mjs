@@ -590,15 +590,15 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   }
   return 1;
  }
- function shop(id,now,weather=null){
+ function shop(id,now,weather=null,standing=null){
   const p=profiles.find(p=>p.id===id&&p.occupation==='merchant');
   if(!p||graph.schedule(id,now)!=='work'||weather?.retreat||entryNeedsRest(needs.get(id)))return null;
-  const s=stock.get(p.district);
-  return {id,district:p.district,coins:playerCoins,capacity:inventoryCap,carried:Object.values(inventory).reduce((a,b)=>a+b,0),
-   items:ENTRY_GOODS.map(g=>({good:g,stock:s[g],owned:inventory[g],buy:entryGoodsPrice(g,s[g]),sell:Math.max(1,Math.floor(entryGoodsPrice(g,s[g])*.6))}))};
+  const s=stock.get(p.district),score=standing?.[p.faction]?.score??0,discount=score>=10?.10:score>=3?.05:0;
+  return {id,district:p.district,discount,coins:playerCoins,capacity:inventoryCap,carried:Object.values(inventory).reduce((a,b)=>a+b,0),
+   items:ENTRY_GOODS.map(g=>{const base=entryGoodsPrice(g,s[g]),sell=Math.max(1,Math.floor(base*.6));return {good:g,stock:s[g],owned:inventory[g],buy:Math.max(sell,Math.floor(base*(1-discount))),sell};})};
  }
- function transact(id,good,direction,expectedPrice,now,weather=null){
-  const view=shop(id,now,weather),item=view?.items.find(i=>i.good===good);
+ function transact(id,good,direction,expectedPrice,now,weather=null,standing=null){
+  const view=shop(id,now,weather,standing),item=view?.items.find(i=>i.good===good);
   if(!item||!['buy','sell'].includes(direction))return {ok:false,reason:'closed'};
   const price=item[direction],district=view.district,s=stock.get(district),cash=treasuries.get(district);
   if(price!==expectedPrice)return {ok:false,reason:'price-changed'};
@@ -667,6 +667,24 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
 
 // One active local errand at a time. A quest is issued by a real graph
 // entity; progression is observed from movement and claim requires return.
+// Standing is derived from validated, one-time claimed errands, not greetings.
+export const ENTRY_FACTIONS=Object.freeze({'faction:guard':'Jade watch','faction:residents':'Pilgrim settlement'});
+export function entryFactionStanding(graph,claimed=[]){
+ const points=Object.fromEntries(Object.keys(ENTRY_FACTIONS).map(id=>[id,0])),seen=new Set();
+ for(const q of claimed){
+  if(q?.status!=='claimed'||seen.has(q.issuer))continue;
+  const faction=graph.context(q.issuer,480)?.profile.faction;
+  if(!Object.hasOwn(points,faction))continue;
+  seen.add(q.issuer);points[faction]++;
+ }
+ return Object.fromEntries(Object.entries(points).map(([id,score])=>[id,{score,rank:score>=10?'honored':score>=3?'respected':'neutral',discount:score>=10?.10:score>=3?.05:0}]));
+}
+export function entryFactionLine(id,standing,locale='en'){
+ const vi=locale==='vi',names=vi?{'faction:guard':'Ngọc Vệ','faction:residents':'Cộng đồng hành hương'}:ENTRY_FACTIONS;
+ const rank=vi?{neutral:'Trung lập',respected:'Được kính trọng',honored:'Được vinh danh'}:{neutral:'Neutral',respected:'Respected',honored:'Honored'};
+ const value=standing?.[id];if(!value)return '';
+ return names[id]+' | '+rank[value.rank]+' | '+value.score+' '+(vi?'danh vọng':'reputation');
+}
 export function createEntryQuestEngine(graph){
  const ledger=new Map();let active=null,reputation=0;
  const view=q=>q?{...q,target:[...q.target]}:null;
@@ -696,8 +714,9 @@ export function createEntryQuestEngine(graph){
   graph.socialize(id,'player:local',minute,'quest');
   const q=view(active);active=null;return q;
  }
+ function standings(){return entryFactionStanding(graph,[...ledger.values()]);}
  function stats(){let claimed=0;for(const q of ledger.values())if(q.status==='claimed')claimed++;
-  return {issued:ledger.size,claimed,reputation,active:view(active)};
+  return {issued:ledger.size,claimed,reputation,factions:standings(),active:view(active)};
  }
  function snapshot(){return Array.from(ledger.values(),view);}
  function restore(rows){
@@ -716,7 +735,7 @@ export function createEntryQuestEngine(graph){
   ledger.clear();for(const [id,row] of next)ledger.set(id,row);
   active=pending;reputation=earned;return true;
  }
- return {offer,accept,observe,claim,stats,snapshot,restore};
+ return {offer,accept,observe,claim,stats,snapshot,restore,standings};
 }
 export function entryQuestLine(quest,locale='en'){
  if(!quest)return locale==='vi'?'Chưa có việc phù hợp.':'No errand available.';

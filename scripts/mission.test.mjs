@@ -1772,3 +1772,27 @@ test('social graph restricts relationships, applies cooldown and shares neighbor
  assert.equal(rules.restoreEntryWorld(JSON.stringify(invalid),actors,fresh,ledger),null);
  assert.deepEqual(fresh.socialSnapshot(),graph.socialSnapshot());
 });
+
+test('faction standing derives only from unique claimed errands and discounts conserve money',()=>{
+ const actors=Array.from({length:8},(_,i)=>({id:'faction-'+i,role:i===0?'guard':'resident',x:8,z:25+i}));
+ const graph=rules.createEntryKnowledgeGraph(actors),quests=rules.createEntryQuestEngine(graph),eco=rules.createEntryEconomy(actors,graph,630);
+ for(const id of ['faction-1','faction-2','faction-3']){
+  const q=quests.accept(id,630);assert.ok(q);assert.equal(quests.observe({x:q.target[0],z:q.target[1]}),true);assert.ok(quests.claim(id,630));
+  assert.equal(quests.claim(id,630),null);
+ }
+ const standing=quests.standings();
+ assert.equal(standing['faction:residents'].score,3);assert.equal(standing['faction:guard'].score,0);
+ assert.equal(standing['faction:residents'].rank,'respected');
+ assert.equal(standing['faction:residents'].discount,.05);
+ const shop=eco.shop('faction-2',630,null,standing);assert.equal(shop.discount,.05);
+ const food=shop.items.find(i=>i.good==='food');
+ assert.ok(food.buy<=eco.shop('faction-2',630).items.find(i=>i.good==='food').buy);
+ assert.ok(food.buy>=food.sell);
+ const total=eco.stats().money.total;
+ assert.equal(eco.transact('faction-2','food','buy',food.buy,630,null,standing).ok,true);
+ assert.equal(eco.stats().money.total,total);
+ const raw=rules.encodeEntryWorld(graph,quests,630,eco),fresh=rules.createEntryKnowledgeGraph(actors),ledger=rules.createEntryQuestEngine(fresh),restored=rules.createEntryEconomy(actors,fresh,630);
+ assert.equal(rules.restoreEntryWorld(raw,actors,fresh,ledger,restored),630);
+ assert.deepEqual(ledger.standings(),standing);
+ assert.match(rules.entryFactionLine('faction:residents',standing,'en'),/Respected/);
+});
