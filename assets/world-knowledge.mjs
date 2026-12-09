@@ -1,4 +1,4 @@
-import {loadRedundantSave,writeRedundantSave,createRegionalClearingReview,createEntryEconomy,createEntryKnowledgeGraph,ENTRY_WORLD_SAVE_KEY} from './rules.mjs';
+import {loadRedundantSave,writeRedundantSave,createRegionalClearingReview,createEntryEconomy,createEntryKnowledgeGraph,ENTRY_WORLD_SAVE_KEY,createEntryQuestEngine,restoreEntryWorld,redundantSaveEnvelope,REGIONAL_CLEARING_KEY} from './rules.mjs';
 import {createVillageEconomy} from './world-map.mjs';
 // Bounded local knowledge graph for one generated village. Preview IDs are
 // not persistent NPC population addresses. Only bounded local greeting history is saved.
@@ -161,7 +161,7 @@ export function adventureProfileText(entry,village,locale='en'){
  (vi?'Chiến binh: ':'Warrior: ')+(c?(vi?'Cấp ':'Lv ')+c.level+' · '+(vi?'Trang bị: ':'Gear: ')+Object.values(c.equipped).filter(Boolean).join(', ')+' · '+(vi?'Kỹ năng: ':'Skills: ')+(c.learned.join(', ')||'—'):label),
  line(vi?'Ví Entry (tham khảo)':'Entry wallet (reference)',entry.entryWallet?.coins,entry.entryWallet?.inventory),
  line(vi?'Ví World Preview':'World Preview wallet',village.player?.wallet,village.player?.inventory),
- vi?'Hai ví độc lập, chưa chuyển tài sản giữa các vùng.':'Separate wallets; cross-region asset transfer is not enabled.'].join('\n');
+ vi?'Hai ví độc lập; thanh toán liên vùng chỉ khả dụng trong Entry khi đủ điều kiện.':'Separate wallets; regional clearing is available only in eligible Entry sessions.'].join('\n');
 }
 
 export function createNativeRegionalClearingReview(storage,actors){
@@ -181,6 +181,7 @@ export const ADVENTURE_WORLD_STORE_KEY='cyberworld-adventure-world-store-v1';
 const unifiedKeys=[ENTRY_WORLD_SAVE_KEY,VILLAGE_ECONOMY_SAVE_KEY].flatMap(k=>[k,k+'.backup']);
 const unifiedLimit=2400000;
 export function createAdventureWorldStorage(storage,canWrite=()=>false){
+ let blocked=false;
  function load(){
   const raw=storage.getItem(ADVENTURE_WORLD_STORE_KEY);
   if(raw===null)return null;
@@ -190,10 +191,10 @@ export function createAdventureWorldStorage(storage,canWrite=()=>false){
   return s;
  }
  function commit(s){
-  if(!canWrite())throw Error('Adventure world store is read-only');
+  if(blocked||!canWrite())throw Error('Adventure world store is read-only');
   const raw=JSON.stringify(s);if(raw.length>unifiedLimit)throw Error('Adventure world store exceeds capacity');
   try{storage.setItem(ADVENTURE_WORLD_STORE_KEY,raw);}catch{}
-  if(storage.getItem(ADVENTURE_WORLD_STORE_KEY)!==raw)throw Error('Adventure world store commit unconfirmed');
+  try{if(storage.getItem(ADVENTURE_WORLD_STORE_KEY)!==raw)throw Error('Adventure world store commit unconfirmed');}catch(error){blocked=true;throw error;}
  }
  function migrate(){
   if(!canWrite())throw Error('Adventure world store is read-only');
@@ -210,8 +211,33 @@ export function createAdventureWorldStorage(storage,canWrite=()=>false){
   if(![ENTRY_WORLD_SAVE_KEY,VILLAGE_ECONOMY_SAVE_KEY].includes(key))return false;
   if(!canWrite())throw Error('Adventure world store is read-only');
   const s=migrate();if(s.revision===Number.MAX_SAFE_INTEGER)throw Error('Adventure world revision exhausted');
-  commit({version:1,revision:s.revision+1,records:{...s.records,[key]:raw,[key+'.backup']:backup}});
+  commit({...s,revision:s.revision+1,records:{...s.records,[key]:raw,[key+'.backup']:backup}});
   return true;
  }
- return {getItem,writeRedundant,migrate,stats(){try{const s=load();return {status:s?'canonical':'legacy',revision:s?.revision??null};}catch{return {status:'unavailable',revision:null};}},setItem(key,value){if(unifiedKeys.includes(key))throw Error('Use atomic redundant write');if(!canWrite())throw Error('Adventure world store is read-only');storage.setItem(key,value);},removeItem(key){if(unifiedKeys.includes(key))throw Error('Unified world deletion not supported');if(!canWrite())throw Error('Adventure world store is read-only');storage.removeItem(key);}};
+ function transfer(actors,from,to,asset,amount,expectedRevision){
+  if(blocked||!canWrite())return {ok:false,reason:'read-only'};
+  try{
+   const s=load();
+   if(!s||s.revision!==expectedRevision||s.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:'stale'};
+   const entryRaw=s.records[ENTRY_WORLD_SAVE_KEY],villageRaw=s.records[VILLAGE_ECONOMY_SAVE_KEY];
+   if(typeof entryRaw!=='string'||typeof villageRaw!=='string')return {ok:false,reason:'missing-save'};
+   const entry=JSON.parse(entryRaw),village=JSON.parse(villageRaw);
+   const graph=createEntryKnowledgeGraph(actors),quests=createEntryQuestEngine(graph),entryModel=createEntryEconomy(actors,graph);
+   if(entry.version!==2||entry.economy?.version!==3||restoreEntryWorld(entryRaw,actors,graph,quests,entryModel)===null||!Number.isSafeInteger(village.savedAt)||village.savedAt<=0||village.state?.version!==5)return {ok:false,reason:'invalid-save'};
+   const scratch=new Map(),temp={getItem:k=>scratch.get(k)??null,setItem:(k,v)=>scratch.set(k,v)};
+   const review=createNativeRegionalClearingReview(temp,actors);
+   if(!review.initialize(entry.economy,village.state,entry.minute).ok)return {ok:false,reason:'invalid-save'};
+   const request=review.prepare(from,to,asset,amount),result=review.commit(request);
+   if(!result.ok)return result;
+   const settled=review.read().state;
+   const e=JSON.stringify({...entry,economy:settled.entry}),v=JSON.stringify({...village,state:settled.village});
+   if(e.length>512000||v.length>65536)return {ok:false,reason:'capacity'};
+   if(restoreEntryWorld(e,actors,graph,quests,entryModel)===null)return {ok:false,reason:'invalid-settlement'};
+   const receipt={id:'cw-world-transfer:'+(s.revision+1),from,to,asset,amount};
+   const records={...s.records,[ENTRY_WORLD_SAVE_KEY]:e,[ENTRY_WORLD_SAVE_KEY+'.backup']:redundantSaveEnvelope(e),[VILLAGE_ECONOMY_SAVE_KEY]:v,[VILLAGE_ECONOMY_SAVE_KEY+'.backup']:redundantSaveEnvelope(v)};
+   commit({...s,revision:s.revision+1,records,lastTransfer:receipt});
+   return {ok:true,receipt,entry:settled.entry,entryRaw:e,minute:entry.minute};
+  }catch{return {ok:false,reason:blocked?'commit-unconfirmed':'invalid-save'};}
+ }
+ return {getItem,writeRedundant,migrate,transfer,stats(){try{const s=load();return {status:s?'canonical':'legacy',revision:s?.revision??null};}catch{return {status:'unavailable',revision:null};}},setItem(key,value){if(unifiedKeys.includes(key))throw Error('Use atomic redundant write');if(!canWrite())throw Error('Adventure world store is read-only');storage.setItem(key,value);},removeItem(key){if(unifiedKeys.includes(key))throw Error('Unified world deletion not supported');if(!canWrite())throw Error('Adventure world store is read-only');storage.removeItem(key);}};
 }

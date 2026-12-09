@@ -40,9 +40,18 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,globalGraph:globalGraph?{...globalGraph.router.stats(),nearest:null}:null,persistence,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:worldMinute,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
  function saveWorld(){
-  if(!persistence||['invalid','unavailable'].includes(persistence.source))return;
-  if(!canWrite()){persistence.status='read-only';return;}
-  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return;writeRedundantSave(worldStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
+  if(!persistence||['invalid','unavailable'].includes(persistence.source))return false;
+  if(!canWrite()){persistence.status='read-only';return false;}
+  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return true;writeRedundantSave(worldStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';return true;}catch{persistence.failures++;persistence.status='unavailable';return false;}
+ }
+ function transferRegional(from,to,asset,amount){
+  if(!economy||!persistence||!canWrite()||typeof worldStorage.transfer!=='function'||!saveWorld())return {ok:false,reason:'save-unavailable'};
+  const result=worldStorage.transfer(actors,from,to,asset,amount,worldStorage.stats().revision);
+  if(result.ok){
+   if(!economy.restore(result.entry,result.minute)){persistence.source='invalid';return {ok:false,reason:'reload-required'};}
+   lastSaved=result.entryRaw;
+  }
+  return result;
  }
  function step(dt,player,environment){
   if(disposed)return;
@@ -122,7 +131,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  }
  function escortOffer(player){return !escort?.stats().active?cargoReview?.stats().poses.filter(p=>p.remaining>0&&p.progress<=.8&&Math.hypot(p.x-player.x,p.z-player.z)<=4).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z))[0]??null:null;}
  function escortAccept(player){const offer=escortOffer(player);return !!offer&&escort.accept(offer,player,worldMinute);}
- return {step,nearby,talk,mapState:()=>({npcs:actors.filter(a=>a.navActive!==false).map(a=>({id:a.id,x:a.x,z:a.z,occupation:mapOccupations.get(a.id)})),caravans:cargoReview?.stats().poses??[],quest:quests?.stats().active??null}),escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStrike:(player,yaw)=>escort?.strike(player,yaw),escortStats:()=>escort?.stats()??null,inventory:()=>economy?.inventory()??null,playerState:()=>economy?.playerState()??null,consume:good=>{const ok=economy?.consume(good,Math.floor(worldMinute))??false;if(ok)saveWorld();return ok;},save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();threatReview?.dispose();guardReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,transferRegional,mapState:()=>({npcs:actors.filter(a=>a.navActive!==false).map(a=>({id:a.id,x:a.x,z:a.z,occupation:mapOccupations.get(a.id)})),caravans:cargoReview?.stats().poses??[],quest:quests?.stats().active??null}),escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStrike:(player,yaw)=>escort?.strike(player,yaw),escortStats:()=>escort?.stats()??null,inventory:()=>economy?.inventory()??null,playerState:()=>economy?.playerState()??null,consume:good=>{const ok=economy?.consume(good,Math.floor(worldMinute))??false;if(ok)saveWorld();return ok;},save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();threatReview?.dispose();guardReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story,canWrite=()=>true}){
  const rawStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)};
@@ -284,11 +293,28 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const bag=document.createElement('aside');bag.className='cwInventory';bag.hidden=true;bag.setAttribute('role','region');bag.setAttribute('aria-label',locale==='vi'?'Hành trang':'Inventory');hud.append(bag);
  const bagHead=document.createElement('header'),bagTitle=document.createElement('strong'),bagClose=document.createElement('button');bagTitle.textContent=locale==='vi'?'Hành trang Chiến Binh':'Warrior inventory';bagClose.type='button';bagClose.textContent=locale==='vi'?'Đóng · I':'Close · I';bagHead.append(bagTitle,bagClose);bag.append(bagHead);
  const bagSummary=document.createElement('p'),bagTabs=document.createElement('nav'),bagRows=document.createElement('div');bagTabs.setAttribute('aria-label',locale==='vi'?'Loại vật phẩm':'Item categories');bagRows.className='cwInventoryRows';bag.append(bagSummary,bagTabs,bagRows);
- const profileDetails=document.createElement('details'),profileSummary=document.createElement('summary'),profileText=document.createElement('p');profileSummary.textContent=locale==='vi'?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';profileText.style.whiteSpace='pre-wrap';profileDetails.append(profileSummary,profileText);bag.append(profileDetails);
+ const profileDetails=document.createElement('details'),profileSummary=document.createElement('summary'),profileText=document.createElement('p');profileSummary.textContent=locale==='vi'?'Hồ sơ và thanh toán liên vùng':'Cross-map profile and clearing';profileText.style.whiteSpace='pre-wrap';profileDetails.append(profileSummary,profileText);bag.append(profileDetails);
+ const clearing=document.createElement('section'),assetSelect=document.createElement('select'),amountInput=document.createElement('input'),sendButton=document.createElement('button'),receiveButton=document.createElement('button'),clearingStatus=document.createElement('p');
+ assetSelect.setAttribute('aria-label',locale==='vi'?'Tài sản chuyển':'Transfer asset');for(const id of ['coins','food','wood','medicine']){const o=document.createElement('option');o.value=id;o.textContent=(locale==='vi'?{coins:'Xu',food:'Thực phẩm',wood:'Gỗ',medicine:'Thuốc'}[id]:id);assetSelect.append(o);}
+ amountInput.type='number';amountInput.min='1';amountInput.max='1000000';amountInput.step='1';amountInput.value='1';amountInput.setAttribute('aria-label',locale==='vi'?'Số lượng':'Amount');
+ sendButton.type=receiveButton.type='button';sendButton.textContent=locale==='vi'?'Entry → Làng':'Entry → Village';receiveButton.textContent=locale==='vi'?'Làng → Entry':'Village → Entry';clearingStatus.setAttribute('role','status');
+ clearing.append(assetSelect,amountInput,sendButton,receiveButton,clearingStatus);profileDetails.append(clearing);
+ function doClearing(from,to){
+  if(!bagOpen||!gearAllowed()||!canWrite()||!crowd?.playerState())return;
+  const amount=Number(amountInput.value),asset=assetSelect.value;
+  if(!Number.isSafeInteger(amount)||amount<1)return;
+  if(!window.confirm((locale==='vi'?'Xác nhận chuyển ':'Confirm transfer ')+amount+' '+asset+' · '+from+' → '+to+'?'))return;
+  const result=crowd.transferRegional(from,to,asset,amount);
+  clearingStatus.textContent=result.ok?(locale==='vi'?'Đã chuyển: ':'Transferred: ')+result.receipt.id:(locale==='vi'?'Không thể chuyển: ':'Transfer failed: ')+result.reason;
+  if(result.reason==='commit-unconfirmed'||result.reason==='reload-required'){sendButton.disabled=receiveButton.disabled=true;return;}
+  refreshCrossProfile();bagSignature='';refreshBag(character.stats());
+ }
+ sendButton.onclick=()=>doClearing('entry','village');receiveButton.onclick=()=>doClearing('village','entry');
  function refreshCrossProfile(){
   const storage=worldStorage,entry=readEntryAdventureProfile(storage);
   entry.checkpoint=saveData(run);if(character)entry.character=character.stats();entry.entryWallet=crowd?.playerState()??entry.entryWallet;
-  profileText.textContent=adventureProfileText(entry,readVillageAdventureProfile(storage),locale);
+  const village=readVillageAdventureProfile(storage);profileText.textContent=adventureProfileText(entry,village,locale);
+  clearing.hidden=!canWrite()||!crowd?.playerState()||!village.player||params.get('crowdPersist')!=='1';
  }
  profileDetails.addEventListener('toggle',()=>{if(profileDetails.open)refreshCrossProfile();});
  const tabs=locale==='vi'?{all:'Tất cả',consumables:'Tiêu hao',materials:'Nguyên liệu',equipment:'Trang bị',skills:'Kỹ năng'}:{all:'All',consumables:'Consumables',materials:'Materials',equipment:'Equipment',skills:'Skills'};

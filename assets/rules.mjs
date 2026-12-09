@@ -289,7 +289,7 @@ export function loadRedundantSave(storage,key,restore,maxLength){
 }
 export function writeRedundantSave(storage,key,raw,maxLength){
  if(typeof raw!=='string'||raw.length>maxLength)throw Error('Save exceeds schema limit');
- const backup=JSON.stringify({v:1,payload:raw,checksum:checkpointChecksum(raw)});
+ const backup=redundantSaveEnvelope(raw);
  if(typeof storage.writeRedundant==='function'&&storage.writeRedundant(key,raw,backup))return;
  storage.setItem(key+'.backup',backup);
  storage.setItem(key,raw);
@@ -1576,3 +1576,5 @@ export function createRegionalClearingReview(storage,makeEntry,makeVillage){
  }
  return {initialize,prepare,commit,read};
 }
+
+export function redundantSaveEnvelope(raw){return JSON.stringify({v:1,payload:raw,checksum:checkpointChecksum(raw)});}

@@ -2753,3 +2753,14 @@ test('unified adventure world storage migrates legacy records without partial wr
  write=false;assert.throws(()=>r.writeRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,'{"new":3}',512000));write=true;
  m.set(k.ADVENTURE_WORLD_STORE_KEY,'broken');assert.equal(r.loadRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,JSON.parse,512000).source,'unavailable');assert.throws(()=>u.migrate());
 });
+
+test('canonical regional transfer updates native world and village saves together',async()=>{
+ const r=await import('../assets/rules.mjs'),k=await import('../assets/world-knowledge.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:30}],graph=r.createEntryKnowledgeGraph(actors),quests=r.createEntryQuestEngine(graph),entry=r.createEntryEconomy(actors,graph),m=new Map();
+ const storage={getItem:key=>m.get(key)??null,setItem:(key,value)=>m.set(key,value)},u=k.createAdventureWorldStorage(storage,()=>true);
+ r.writeRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,r.encodeEntryWorld(graph,quests,r.ENTRY_START_MINUTE,entry),512000);
+ assert.equal(k.createVillageEconomySession(u,()=>1000000).update(),true);const rev=u.stats().revision;
+ const result=u.transfer(actors,'entry','village','coins',10,rev);assert.equal(result.ok,true);assert.equal(result.entry.player.coins,50);assert.equal(k.readVillageAdventureProfile(u).player.wallet,110);
+ assert.equal(u.transfer(actors,'entry','village','coins',10,rev).ok,false);assert.equal(u.transfer(actors,'entry','village','food',1,u.stats().revision).ok,false);
+ assert.equal(r.restoreEntryWorld(u.getItem(r.ENTRY_WORLD_SAVE_KEY),actors,graph,quests,entry),r.ENTRY_START_MINUTE);assert.equal(entry.playerState().coins,50);
+});
