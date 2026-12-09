@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -27,6 +27,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  let worldMinute=ENTRY_START_MINUTE,saveElapsed=0,lastSaved=null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
  if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
+ const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
  let time=0,elapsed=.2,navElapsed=0,previous=null,correction=new Float32Array(count*64),session=null,pending=false,disposed=false,generation=0;
  const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,globalGraph:globalGraph?{...globalGraph.router.stats(),nearest:null}:null,persistence,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:worldMinute,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
@@ -40,6 +41,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   weather=entryWeatherPolicy(weather,environment?.rain??0);
   if(!weather.retreat){shelters.clear();shelterRefresh=0;}
   worldMinute=entryClock(worldMinute,environment?.clockDt??dt);
+  economy?.step(worldMinute,weather);
   time+=dt;elapsed+=dt;
   if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
   if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
@@ -94,7 +96,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
- return {step,nearby,talk,minute:()=>worldMinute,stats:()=>({...stats,weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;

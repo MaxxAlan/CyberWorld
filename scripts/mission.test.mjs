@@ -1650,3 +1650,15 @@ test('shared local clock aligns sky and NPC schedules across midnight and saved 
  assert.equal(rules.entryClock(630,NaN),630);
  assert.ok(Math.abs(rules.entryClock(630,100)-630.2)<1e-9);
 });
+
+test('local economy advances once per half hour and suspends production in rain',()=>{
+ const actors=Array.from({length:16},(_,i)=>({id:'npc-'+i,role:'resident',x:8,z:25+i}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630);
+ assert.equal(eco.step(659),0);assert.equal(eco.step(660),1);
+ const first=eco.stats();assert.ok(first.produced>0);
+ assert.equal(eco.step(660),0);assert.deepEqual(eco.stats(),first);
+ eco.step(690,{retreat:true});assert.equal(eco.stats().produced,first.produced);
+ eco.step(720);assert.ok(eco.stats().used>first.used);
+ for(const s of Object.values(eco.stats().districts))for(const v of Object.values(s))assert.ok(Number.isInteger(v)&&v>=0&&v<=1000);
+ assert.equal(eco.step(100000),1);assert.equal(eco.step(99999),0);
+});

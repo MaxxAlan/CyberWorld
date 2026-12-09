@@ -448,6 +448,57 @@ export function entryNPCDialogue(context,topic='greet',locale='en',decision=null
  return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};
 }
 
+// Small local economy, separate from the authoritative server economy.
+export const ENTRY_GOODS=Object.freeze(['grain','food','herbs','medicine','wood','tools','cloth','records']);
+const ENTRY_RECIPES=Object.freeze({
+ farmer:{out:'grain',amount:3},herbalist:{out:'herbs',amount:2},
+ carpenter:{out:'wood',amount:2},weaver:{out:'cloth',amount:2},
+ cook:{input:'grain',out:'food',amount:2},smith:{input:'wood',out:'tools',amount:1},
+ scribe:{input:'cloth',out:'records',amount:1}
+});
+export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
+ const interval=30,cap=1000,stock=new Map(),profiles=[];
+ for(const actor of actors){
+  const p=graph.context(actor.id,minute)?.profile;
+  if(!p||actor.navActive===false)continue;
+  profiles.push(p);
+  if(!stock.has(p.district))stock.set(p.district,Object.fromEntries(ENTRY_GOODS.map(g=>[g,g==='food'?20:g==='grain'?12:4])));
+ }
+ profiles.sort((a,b)=>a.id.localeCompare(b.id));
+ let last=Math.floor(minute/interval),ticks=0,produced=0,used=0,unmet=0,traded=0;
+ function step(now,weather=null){
+  if(!Number.isFinite(now))return 0;
+  const next=Math.floor(now/interval);
+  if(next<=last)return 0;
+  // Process only the latest boundary; never replay an offline backlog.
+  last=next;ticks++;
+  const at=next*interval;
+  for(const p of profiles){
+   const s=stock.get(p.district),schedule=graph.schedule(p.id,at);
+   if(schedule==='meal'||at%1440===420||at%1440===1140){if(s.food>0){s.food--;used++;}else unmet++;}
+   if(schedule!=='work'||weather?.retreat)continue;
+   const recipe=ENTRY_RECIPES[p.occupation];
+   if(!recipe||s[recipe.out]+recipe.amount>cap||recipe.input&&s[recipe.input]<1)continue;
+   if(recipe.input){s[recipe.input]--;used++;}
+   s[recipe.out]+=recipe.amount;produced+=recipe.amount;
+  }
+  // Each working merchant can transfer at most two food units from a
+  // surplus district to a deficit district. No goods are minted by trade.
+  for(const p of profiles){
+   if(p.occupation!=='merchant'||graph.schedule(p.id,at)!=='work'||weather?.retreat)continue;
+   const target=stock.get(p.district);
+   if(target.food>=12)continue;
+   const donor=[...stock.entries()].filter(([id,s])=>id!==p.district&&s.food>20).sort((a,b)=>b[1].food-a[1].food||a[0].localeCompare(b[0]))[0];
+   if(!donor)continue;
+   const amount=Math.min(2,donor[1].food-20,12-target.food);
+   donor[1].food-=amount;target.food+=amount;traded+=amount;
+  }
+  return 1;
+ }
+ function stats(){return {ticks,produced,used,unmet,traded,districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
+ return {step,stats};
+}
+
 // One active local errand at a time. A quest is issued by a real graph
 // entity; progression is observed from movement and claim requires return.
 export function createEntryQuestEngine(graph){
