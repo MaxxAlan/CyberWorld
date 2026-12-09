@@ -32,3 +32,34 @@ export function createChunkCache(chunks,load,release){
  function dispose(){if(disposed)return;for(const resource of live.values()){release(resource);releases++;}live.clear();disposed=true;}
  return {update,dispose,ids:()=>new Set(live.keys()),stats:()=>({resident:live.size,total:chunks.length,loads,releases,disposed})};
 }
+
+// Preserve every original boundary sample at both LODs. Coarse cells use a
+// center fan with additional boundary midpoints, avoiding T-junctions with
+// adjacent fine chunks. Normals sample the shared full-resolution height grid.
+export function villageTerrainMesh(layout,chunk,detail='fine'){
+ if(layout?.kind!=='village'||!chunk||!['fine','coarse'].includes(detail))return null;
+ const {grid,spacing,heights}=layout.terrain,b=layout.bounds,n=WORLD_CHUNK_CELLS,vertices=[],normals=[],indices=[],lookup=new Map();
+ const sample=(x,z)=>heights[Math.max(0,Math.min(grid-1,z))*grid+Math.max(0,Math.min(grid-1,x))];
+ function vertex(x,z){
+  const key=x+':'+z;if(lookup.has(key))return lookup.get(key);
+  const gx=chunk.x*n+x,gz=chunk.z*n+z,id=vertices.length/3;
+  vertices.push(b.minX+gx*spacing,sample(gx,gz),b.minZ+gz*spacing);
+  const dx=(sample(gx+1,gz)-sample(gx-1,gz))/(spacing*(gx===0||gx===grid-1?1:2)),dz=(sample(gx,gz+1)-sample(gx,gz-1))/(spacing*(gz===0||gz===grid-1?1:2)),length=Math.hypot(dx,1,dz);
+  normals.push(-dx/length,1/length,-dz/length);lookup.set(key,id);return id;
+ }
+ if(detail==='fine'){
+  for(let z=0;z<n;z++)for(let x=0;x<n;x++){const a=vertex(x,z),b=vertex(x,z+1),c=vertex(x+1,z),d=vertex(x+1,z+1);indices.push(a,b,c,c,b,d);}
+ }else{
+  for(let z=0;z<n;z+=2)for(let x=0;x<n;x+=2){
+   const ring=[[x,z]];if(x===0)ring.push([x,z+1]);ring.push([x,z+2]);if(z+2===n)ring.push([x+1,z+2]);ring.push([x+2,z+2]);if(x+2===n)ring.push([x+2,z+1]);ring.push([x+2,z]);if(z===0)ring.push([x+1,z]);
+   const center=vertex(x+1,z+1),ids=ring.map(p=>vertex(...p));
+   for(let i=0;i<ids.length;i++)indices.push(center,ids[i],ids[(i+1)%ids.length]);
+  }
+ }
+ return {vertices,normals,indices,triangles:indices.length/3};
+}
+export function mergeVillageTerrain(layout,chunks,detail='coarse'){
+ const vertices=[],normals=[],indices=[];
+ for(const chunk of chunks){const mesh=villageTerrainMesh(layout,chunk,detail);if(!mesh)return null;const offset=vertices.length/3;vertices.push(...mesh.vertices);normals.push(...mesh.normals);for(const i of mesh.indices)indices.push(i+offset);}
+ return {vertices,normals,indices,triangles:indices.length/3};
+}

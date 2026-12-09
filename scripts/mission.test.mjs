@@ -2340,3 +2340,19 @@ test('village chunk ownership and cache preserve collision data and release inac
  cache.dispose();assert.equal(cache.stats().resident,0);assert.equal(released.length,loaded.length);assert.equal(cache.update(first),false);
  assert.equal(layout.terrain.heights.length,1089);
 });
+
+test('village terrain LOD preserves full boundary samples and normals across neighboring chunks',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {villageChunks,villageTerrainMesh,mergeVillageTerrain}=await import('../assets/world-chunks.mjs');
+ const layout=generateWorldLayout('village-01'),chunks=villageChunks(layout);
+ const boundary=(mesh,axis,value)=>{const out=[];for(let i=0;i<mesh.vertices.length;i+=3)if(mesh.vertices[i+axis]===value)out.push([...mesh.vertices.slice(i,i+3),...mesh.normals.slice(i,i+3)]);return out.sort((a,b)=>a[0]-b[0]||a[2]-b[2]);};
+ for(const chunk of chunks){
+  const fine=villageTerrainMesh(layout,chunk,'fine'),coarse=villageTerrainMesh(layout,chunk,'coarse');
+  assert.equal(fine.triangles,128);assert.equal(coarse.triangles,80);
+  assert.ok(coarse.indices.every(i=>i>=0&&i<coarse.vertices.length/3));
+  for(const [axis,value] of [[0,chunk.minX],[0,chunk.maxX],[2,chunk.minZ],[2,chunk.maxZ]]){assert.equal(boundary(coarse,axis,value).length,9);assert.deepEqual(boundary(coarse,axis,value),boundary(fine,axis,value));}
+  const right=chunks.find(c=>c.x===chunk.x+1&&c.z===chunk.z);
+  if(right)assert.deepEqual(boundary(coarse,0,chunk.maxX),boundary(villageTerrainMesh(layout,right),0,right.minX));
+ }
+ const merged=mergeVillageTerrain(layout,chunks.slice(0,7));assert.equal(merged.triangles,560);assert.ok(merged.indices.every(i=>i<merged.vertices.length/3));
+});

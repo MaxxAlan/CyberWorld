@@ -1,6 +1,6 @@
 import {generateWorldLayout} from './world-generation.mjs';
 import {worldSurfaceHeight,worldSegmentDistance} from './world-navigation.mjs';
-import {villageChunks,selectVillageChunks,createChunkCache,WORLD_CHUNK_CELLS} from './world-chunks.mjs';
+import {villageChunks,selectVillageChunks,createChunkCache,villageTerrainMesh,mergeVillageTerrain} from './world-chunks.mjs';
 // A layout is loaded on demand. The caller owns the scene and this lease.
 export function worldRenderBudget(layout){
  if(!layout)return null;
@@ -21,7 +21,7 @@ export function createWorldScene(T,scene,id){
  }[layout.biome];
  const ground=mat(palette[0]),road=mat(palette[1]),wall=mat(palette[2]),roof=mat(palette[3]),wood=mat(0x55463a),stone=mat(0x6d7168),rune=mat(0xb69a63,.5),rock=mat(0x615a54),floor=mat(0x82766a);
  const cube=own(new T.BoxGeometry(1,1,1)),cylinder=own(new T.CylinderGeometry(1,1,1,20)),roofGeometry=own(new T.CylinderGeometry(0,1,1,4,1));
- const temp=new T.Object3D();let chunkCache=null;const chunkList=villageChunks(layout);
+ const temp=new T.Object3D();let chunkCache=null,farGroup=null,farGeometry=null,farKey='',farTriangles=0;const chunkList=villageChunks(layout);
  function batch(name,geometry,material,parts,parent=root){
   if(!parts.length)return;
   const mesh=new T.InstancedMesh(geometry,material,parts.length);mesh.name=name;
@@ -30,6 +30,12 @@ export function createWorldScene(T,scene,id){
  }
  const box=(x,y,z,sx,sy,sz,yaw=0)=>({x,y,z,sx,sy,sz,yaw});
  const height=(x,z)=>worldSurfaceHeight(layout,x,z);
+ function terrainGeometry(data){const g=own(new T.BufferGeometry());g.setAttribute('position',new T.Float32BufferAttribute(data.vertices,3));g.setAttribute('normal',new T.Float32BufferAttribute(data.normals,3));g.setIndex(data.indices);return g;}
+ function releaseFar(){if(farGroup){root.remove(farGroup);farGroup.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});farGroup.clear();farGeometry?.dispose();geometries.delete(farGeometry);farGroup=null;farGeometry=null;}farTriangles=0;farKey='';}
+ function updateFar(ids){const active=new Set(ids),far=chunkList.filter(c=>!active.has(c.id)),key=far.map(c=>c.id).join('|');if(key===farKey)return;releaseFar();farKey=key;if(!far.length)return;
+  const data=mergeVillageTerrain(layout,far),group=new T.Group();group.name='Combined distant village terrain';farGroup=group;root.add(group);farGeometry=terrainGeometry(data);farTriangles=data.triangles;group.add(new T.Mesh(farGeometry,ground));
+  const proxies=far.flatMap(c=>c.plots).map(p=>box(p.x,p.y+p.height/2,p.z,p.width,p.height,p.depth));batch('Distant building silhouettes',cube,wall,proxies,group);
+ }
  function strip(points,width){
   const vertices=[],indices=[];
   for(let i=1;i<points.length;i++){
@@ -40,19 +46,12 @@ export function createWorldScene(T,scene,id){
   const g=own(new T.BufferGeometry());g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));g.setIndex(indices);g.computeVertexNormals();return g;
  }
  if(layout.kind==='village'){
-  const {grid,spacing,heights}=layout.terrain,b=layout.bounds;
   road.side=T.DoubleSide;
   // Keep the small road network, portal anchors and collision data resident.
   for(const p of layout.roads)root.add(new T.Mesh(strip(p.points,p.width),road));
   function loadChunk(chunk){
    const group=new T.Group();group.name='Village chunk '+chunk.id;root.add(group);
-   const verts=[],indices=[],size=WORLD_CHUNK_CELLS+1;
-   for(let iz=0;iz<size;iz++)for(let ix=0;ix<size;ix++){
-    const gx=chunk.x*WORLD_CHUNK_CELLS+ix,gz=chunk.z*WORLD_CHUNK_CELLS+iz;
-    verts.push(b.minX+gx*spacing,heights[gz*grid+gx],b.minZ+gz*spacing);
-    if(ix<size-1&&iz<size-1){const i=iz*size+ix;indices.push(i,i+size,i+1,i+1,i+size,i+size+1);}
-   }
-   const g=own(new T.BufferGeometry());g.setAttribute('position',new T.Float32BufferAttribute(verts,3));g.setIndex(indices);g.computeVertexNormals();group.add(new T.Mesh(g,ground));
+   const data=villageTerrainMesh(layout,chunk,'fine'),g=terrainGeometry(data);group.add(new T.Mesh(g,ground));
    const bodies=[],roofs=[],bases=[],doors=[];
    for(const p of chunk.plots){
     const base=Math.min(...[-1,1].flatMap(sx=>[-1,1].map(sz=>height(p.x+sx*p.width/2,p.z+sz*p.depth/2))))-.1;
@@ -84,5 +83,5 @@ export function createWorldScene(T,scene,id){
  batch('Closed portal barriers',cube,wood,layout.portals.map(p=>box(p.x,p.y+1.45,p.z,4.5,2.9,.8)));
  batch('Spawn marker',cylinder,rune,[box(layout.spawn.x,layout.spawn.y+.2,layout.spawn.z,.7,.4,.7)]);
  let disposed=false;
- return {root,layout,stream(focus=null,profile='medium'){if(disposed||!chunkCache)return false;return chunkCache.update(selectVillageChunks(chunkList,focus,profile,chunkCache.ids()));},stats(){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});return {...worldRenderBudget(layout),draws,instances,geometries:geometries.size,materials:materials.size,chunks:chunkCache?.stats()??null,disposed};},dispose(){if(disposed)return;disposed=true;chunkCache?.dispose();scene.remove(root);root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
+ return {root,layout,stream(focus=null,profile='medium'){if(disposed||!chunkCache)return false;const ids=selectVillageChunks(chunkList,focus,profile,chunkCache.ids());if(!chunkCache.update(ids))return false;updateFar(ids);return true;},stats(){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});return {...worldRenderBudget(layout),draws,instances,geometries:geometries.size,materials:materials.size,chunks:chunkCache?.stats()??null,terrainLOD:chunkCache?{fine:chunkCache.stats().resident,coarse:chunkList.length-chunkCache.stats().resident,fineTriangles:chunkCache.stats().resident*128,coarseTriangles:farTriangles}:null,disposed};},dispose(){if(disposed)return;disposed=true;releaseFar();chunkCache?.dispose();scene.remove(root);root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
 }
