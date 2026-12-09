@@ -1840,3 +1840,24 @@ test('district alerts follow current stock and weather; accepted event surveys p
  const broken=JSON.parse(raw);broken.quests[0].type='event-unknown';
  assert.equal(rules.restoreEntryWorld(JSON.stringify(broken),actors,fresh,ledger),null);
 });
+
+test('cargo survives reload and delivers once, while donations move existing goods',()=>{
+ const actors=Array.from({length:16},(_,i)=>({id:'cargo-'+i,role:'resident',x:8,z:i<8?25:45}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630);
+ const state=eco.snapshot();state.districts.awakening.food=40;state.districts.training.food=1;
+ assert.equal(eco.restore(state,630),true);
+ eco.step(660);
+ const dispatched=eco.stats(),cargo=dispatched.shipments.find(s=>s.to==='training');
+ assert.ok(cargo);assert.equal(dispatched.traded,0);
+ const saved=eco.snapshot(),fresh=rules.createEntryEconomy(actors,graph,660);
+ assert.equal(fresh.restore(saved,660),true);assert.deepEqual(fresh.stats(),dispatched);
+ fresh.step(690,{retreat:true});assert.equal(fresh.stats().shipments[0].remaining,cargo.remaining);
+ for(let i=1;i<=cargo.remaining/30;i++)fresh.step(690+i*30);
+ assert.ok(fresh.stats().traded>=cargo.quantity);
+ assert.equal(fresh.stats().money.total,dispatched.money.total);
+ const aid=fresh.snapshot();aid.player.inventory.food=1;aid.districts.training.food=1;
+ const minute=aid.last*30;assert.equal(fresh.restore(aid,minute),true);
+ assert.equal(fresh.donate('cargo-8','food',minute).ok,true);
+ assert.equal(fresh.stats().player.inventory.food,0);assert.equal(fresh.stats().districts.training.food,2);
+ assert.equal(fresh.donate('cargo-8','food',minute).ok,false);
+});
