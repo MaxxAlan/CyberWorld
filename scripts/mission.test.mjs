@@ -2064,3 +2064,32 @@ test('equipment look profiles validate slots and preserve authored material sele
  assert.equal(weaponTrailTint(2,-1),0xb4ddff);
  fang.metal=0;assert.notEqual(equipmentLook('fang-blade','weapon').metal,0);
 });
+
+test('warrior skill budget, prerequisites, save migration and cooldown are bounded',()=>{
+ const character=rules.createEntryCharacter(),run=rules.makeRun();run.blade=true;run.step=8;
+ assert.equal(character.learn('blade-mastery'),false);
+ for(const h of rules.ENTRY_HABITATS)character.defeat(h.id,h.x,h.z);
+ assert.equal(character.stats().skillPoints,2);
+ assert.equal(character.learn('crescent-strike'),false);
+ assert.equal(character.learn('blade-mastery'),true);assert.equal(character.stats().attack,27);
+ assert.equal(character.learn('crescent-strike'),true);assert.equal(character.stats().skillPoints,0);
+ assert.equal(character.learn('iron-stance'),false);
+ const runtime=rules.createEntrySkillRuntime(character);let hits=0;
+ assert.equal(runtime.cast(run,true,()=>false),false);
+ assert.equal(runtime.cast(run,true,()=>{hits++;return true;}),true);
+ assert.equal(runtime.cast(run,true,()=>{hits++;return true;}),false);
+ for(let i=0;i<81;i++)runtime.step(.1);
+ assert.equal(runtime.cast(run,true,()=>{hits++;return true;}),true);assert.equal(hits,2);
+ const raw=JSON.stringify(character.snapshot()),fresh=rules.createEntryCharacter();
+ assert.equal(fresh.restore(raw),true);assert.deepEqual(fresh.stats(),character.stats());
+ const bad=JSON.parse(raw);bad.learned=['crescent-strike'];assert.equal(fresh.restore(JSON.stringify(bad)),false);
+ bad.learned=['blade-mastery','iron-stance','crescent-strike'];assert.equal(fresh.restore(JSON.stringify(bad)),false);
+ bad.version=2;delete bad.learned;assert.equal(fresh.restore(JSON.stringify(bad)),true);assert.equal(fresh.stats().skillPoints,2);
+});
+test('crescent strike uses bounded wider targeting and boosted wildlife damage',()=>{
+ const run=rules.makeRun();run.blade=true;run.step=4;run.x=2.6;run.z=65;
+ const wild=rules.createEntryWildlife({damage:()=>25});
+ assert.equal(wild.strike(run,0,true),false);
+ assert.equal(wild.strike(run,0,true,true),true);
+ assert.equal(wild.stats(run).creatures[0].hp,20);
+});

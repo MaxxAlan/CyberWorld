@@ -857,6 +857,11 @@ export const ENTRY_EQUIPMENT=Object.freeze({
  'hide-armor':Object.freeze({slot:'armor',rarity:'uncommon',attack:0,defense:3,cost:Object.freeze({hide:1})}),
  'core-blade':Object.freeze({slot:'weapon',rarity:'rare',attack:8,defense:0,cost:Object.freeze({'beast-core':1}),requires:'fang-blade'})
 });
+export const ENTRY_SKILLS=Object.freeze({
+ 'blade-mastery':Object.freeze({kind:'passive',cost:1,attack:3}),
+ 'iron-stance':Object.freeze({kind:'passive',cost:1,defense:2}),
+ 'crescent-strike':Object.freeze({kind:'active',cost:1,requires:'blade-mastery',cooldown:8})
+});
 function entryCraftInventory(records,crafted){
  const materials={fang:0,hide:0,'beast-core':0};
  for(const row of records.values())if(row.collected)materials[ENTRY_HUNT_REWARDS[row.id].item]++;
@@ -866,12 +871,12 @@ function entryCraftInventory(records,crafted){
 // First clear of each authored habitat grants a permanent reward. Respawns
 // remain practice opponents until a server-backed reward economy is available.
 export function createEntryCharacter(){
- const records=new Map(),crafted=new Set();let equipped={weapon:null,armor:null};
+ const records=new Map(),crafted=new Set(),learned=new Set();let equipped={weapon:null,armor:null};
  function stats(){
   const inventory=entryCraftInventory(records,crafted);let xp=0;
   for(const row of records.values())xp+=ENTRY_HUNT_REWARDS[row.id].xp;
   const level=1+Math.floor(xp/50);
-  return {xp,level,nextXP:level*50,attack:20+(level-1)*2+(ENTRY_EQUIPMENT[equipped.weapon]?.attack??0),defense:ENTRY_EQUIPMENT[equipped.armor]?.defense??0,inventory,equipped:{...equipped},crafted:[...crafted].sort(),cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
+  return {xp,level,nextXP:level*50,skillPoints:level-1-[...learned].reduce((n,id)=>n+ENTRY_SKILLS[id].cost,0),learned:[...learned].sort(),attack:20+(level-1)*2+(ENTRY_EQUIPMENT[equipped.weapon]?.attack??0)+(learned.has('blade-mastery')?3:0),defense:(ENTRY_EQUIPMENT[equipped.armor]?.defense??0)+(learned.has('iron-stance')?2:0),inventory,equipped:{...equipped},crafted:[...crafted].sort(),cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
  }
  function defeat(id,x,z){
   const home=ENTRY_HABITATS.find(h=>h.id===id);
@@ -896,26 +901,43 @@ export function createEntryCharacter(){
   equipped[ENTRY_EQUIPMENT[id].slot]=id;return true;
  }
  function unequip(slot){if(!Object.hasOwn(equipped,slot)||!equipped[slot])return false;equipped[slot]=null;return true;}
- function snapshot(){return {version:2,records:[...records.values()].map(r=>({...r})).sort((a,b)=>a.id.localeCompare(b.id)),crafted:[...crafted].sort(),equipped:{...equipped}};}
+ function canLearn(id){const skill=Object.hasOwn(ENTRY_SKILLS,id)?ENTRY_SKILLS[id]:null;return !!skill&&!learned.has(id)&&(!skill.requires||learned.has(skill.requires))&&stats().skillPoints>=skill.cost;}
+ function learn(id){if(!canLearn(id))return false;learned.add(id);return true;}
+ function snapshot(){return {version:3,learned:[...learned].sort(),records:[...records.values()].map(r=>({...r})).sort((a,b)=>a.id.localeCompare(b.id)),crafted:[...crafted].sort(),equipped:{...equipped}};}
  function restore(raw){
   if(typeof raw!=='string'||raw.length>4096)return false;
   try{
-   const data=JSON.parse(raw);if(![1,2].includes(data?.version)||!Array.isArray(data.records)||data.records.length>ENTRY_HABITATS.length)return false;
+   const data=JSON.parse(raw);if(![1,2,3].includes(data?.version)||!Array.isArray(data.records)||data.records.length>ENTRY_HABITATS.length)return false;
    const next=new Map();
    for(const row of data.records){
     const home=ENTRY_HABITATS.find(h=>h.id===row?.id);
     if(!home||next.has(row.id)||typeof row.collected!=='boolean'||!Number.isFinite(row.x)||!Number.isFinite(row.z)||Math.abs(row.x)>3.5||Math.abs(row.z-home.z)>home.radius)return false;
     next.set(row.id,{id:row.id,x:row.x,z:row.z,collected:row.collected});
    }
-   const items=data.version===2?data.crafted:[],slots=data.version===2?data.equipped:{weapon:null,armor:null};
+   const items=data.version>=2?data.crafted:[],slots=data.version>=2?data.equipped:{weapon:null,armor:null};
    if(!Array.isArray(items)||items.length>Object.keys(ENTRY_EQUIPMENT).length||new Set(items).size!==items.length||items.some(id=>typeof id!=='string'||!Object.hasOwn(ENTRY_EQUIPMENT,id)))return false;
    const owned=new Set(items);
    if(items.some(id=>ENTRY_EQUIPMENT[id].requires&&!owned.has(ENTRY_EQUIPMENT[id].requires))||Object.values(entryCraftInventory(next,owned)).some(n=>n<0))return false;
    if(!slots||Object.keys(slots).length!==2||!['weapon','armor'].every(slot=>Object.hasOwn(slots,slot)&&(slots[slot]===null||owned.has(slots[slot])&&ENTRY_EQUIPMENT[slots[slot]].slot===slot)))return false;
-   records.clear();for(const [id,row] of next)records.set(id,row);crafted.clear();for(const id of items)crafted.add(id);equipped={weapon:slots.weapon,armor:slots.armor};return true;
+   const skills=data.version===3?data.learned:[];
+   if(!Array.isArray(skills)||skills.length>Object.keys(ENTRY_SKILLS).length||new Set(skills).size!==skills.length||skills.some(id=>typeof id!=='string'||!Object.hasOwn(ENTRY_SKILLS,id)))return false;
+   const learnedNext=new Set(skills),budget=Math.floor([...next.values()].reduce((sum,row)=>sum+ENTRY_HUNT_REWARDS[row.id].xp,0)/50);
+   if(skills.some(id=>ENTRY_SKILLS[id].requires&&!learnedNext.has(ENTRY_SKILLS[id].requires))||skills.reduce((n,id)=>n+ENTRY_SKILLS[id].cost,0)>budget)return false;
+   records.clear();for(const [id,row] of next)records.set(id,row);crafted.clear();for(const id of items)crafted.add(id);learned.clear();for(const id of skills)learned.add(id);equipped={weapon:slots.weapon,armor:slots.armor};return true;
   }catch{return false;}
  }
- return {defeat,nearby,collect,canCraft,craft,equip,unequip,stats,snapshot,restore};
+ return {defeat,nearby,collect,canCraft,craft,equip,unequip,canLearn,learn,stats,snapshot,restore};
+}
+// Runtime cooldown is session-local and is not cleared by checkpoint recovery.
+export function createEntrySkillRuntime(character){
+ let remaining=0,casts=0;
+ function step(dt){remaining=Math.max(0,remaining-Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)));}
+ function cast(run,eligible,hit){
+  if(!eligible||!run.blade||run.attack>0||run.dodge>0||run.guard>0||remaining>0||!character.stats().learned.includes('crescent-strike')||typeof hit!=='function')return false;
+  if(!hit())return false;
+  remaining=ENTRY_SKILLS['crescent-strike'].cooldown;casts++;return true;
+ }
+ return {step,cast,stats:()=>({remaining,casts,cooldown:ENTRY_SKILLS['crescent-strike'].cooldown})};
 }
 export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
  const creatures=ENTRY_HABITATS.map((home,slot)=>({home,slot,x:home.x,z:home.z,yaw:0,hp:home.hp,phase:'patrol',timer:0,patrol:0}));
@@ -961,12 +983,12 @@ export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
   }
   return damage?{damage,guarded}:null;
  }
- function strike(run,yaw,eligible=true){
+ function strike(run,yaw,eligible=true,skill=false){
   if(!eligible||!run.blade||!Number.isFinite(yaw))return false;
   const limit=route[run.step]?.limit??0;
-  const hit=creatures.filter(e=>e.phase!=='dead'&&e.home.z<=limit).map(e=>{const dx=e.x-run.x,dz=e.z-run.z,d=Math.hypot(dx,dz);return {e,d,front:d<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/d};}).filter(x=>x.d<=2.8&&x.front>=.15).sort((a,b)=>a.d-b.d||a.e.slot-b.e.slot)[0];
+  const hit=creatures.filter(e=>e.phase!=='dead'&&e.home.z<=limit).map(e=>{const dx=e.x-run.x,dz=e.z-run.z,d=Math.hypot(dx,dz);return {e,d,front:d<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/d};}).filter(x=>x.d<=(skill?3.4:2.8)&&x.front>=(skill?-.2:.15)).sort((a,b)=>a.d-b.d||a.e.slot-b.e.slot)[0];
   if(!hit)return false;
-  const e=hit.e,amount=damage();e.hp=Math.max(0,e.hp-Math.max(20,Math.min(40,Number.isFinite(amount)?amount:20)));
+  const e=hit.e,amount=damage(),base=Math.max(20,Math.min(45,Number.isFinite(amount)?amount:20));e.hp=Math.max(0,e.hp-(skill?Math.round(base*1.6):base));
   if(e.hp===0){e.phase='dead';e.timer=30;defeated++;onDefeat(e.home.id,e.x,e.z);}
   else{e.phase='recover';e.timer=.55;}
   return true;
