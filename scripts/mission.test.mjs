@@ -1411,3 +1411,26 @@ test('global NPC address space is reversible, shard bounded and lazily routed',a
  router.mount(1,[{id:'cw:npc:00000201',alias:actors[0].id}],graph);assert.equal(router.stats().evictions,1);assert.equal(router.resolve('cw:npc:00000001',480).status,'unloaded');
  assert.throws(()=>router.mount(1,[{id:'cw:npc:00000001',alias:actors[0].id}],graph));
 });
+
+test('confirmed incoming damage feedback is bounded, distinct, resettable and reduced-motion safe',async()=>{
+ const {createDamageFeedback}=await import('../assets/feedback.mjs');
+ const fx=createDamageFeedback();
+ assert.deepEqual(fx.advance(0),{damage:0,guard:0});
+ assert.equal(fx.trigger({damage:0}),false);
+ assert.equal(fx.trigger({damage:NaN}),false);
+ assert.equal(fx.trigger({damage:34}),true);
+ const hit=fx.advance(0);
+ assert.equal(hit.damage,.55);assert.equal(hit.guard,0);
+ assert.ok(fx.advance(.1).damage<hit.damage);
+ assert.equal(fx.trigger({damage:12,guarded:true}),true);
+ assert.deepEqual(fx.advance(0),{damage:0,guard:.30});
+ for(let i=0;i<3;i++)fx.advance(.1);
+ assert.deepEqual(fx.advance(0),{damage:0,guard:0});
+ fx.trigger({damage:34,lethal:true});
+ assert.equal(fx.advance(0).damage,.72);
+ fx.reset();assert.deepEqual(fx.advance(0),{damage:0,guard:0});
+ assert.equal(fx.stats().events,3);
+ const reduced=createDamageFeedback(false);
+ reduced.trigger({damage:34});
+ assert.deepEqual(reduced.advance(.01),{damage:0,guard:0});
+});
