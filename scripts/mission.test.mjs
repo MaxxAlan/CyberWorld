@@ -2546,3 +2546,19 @@ test('checkpoint backup detects corruption, recovers missing primary and resets 
  writeCheckpoint(storage,step(1));const broken={...storage,setItem(k,v){if(k===SAVE_KEY)throw Error('quota');storage.setItem(k,v);}};
  assert.throws(()=>writeCheckpoint(broken,step(2)));assert.equal(loadCheckpoint(storage).save.step,1);
 });
+
+test('redundant character, quickbar and world saves recover through actual schema validators',async()=>{
+ const r=await import('../assets/rules.mjs');
+ const map=new Map(),s={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v)};
+ const c=r.createEntryCharacter(),q=r.createEntryQuickbar();
+ q.assign(0,'herbs');
+ const actors=[{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:30}],g=r.createEntryKnowledgeGraph(actors),ledger=r.createEntryQuestEngine(g);
+ g.remember('a',{kind:'dialogue',subject:'player:local',minute:480});
+ const cases=[[r.ENTRY_CHARACTER_SAVE_KEY,JSON.stringify(c.snapshot()),4096,raw=>r.createEntryCharacter().restore(raw)],[r.ENTRY_QUICK_SAVE_KEY,JSON.stringify(q.snapshot()),512,raw=>r.createEntryQuickbar().restore(raw)],[r.ENTRY_WORLD_SAVE_KEY,r.encodeEntryWorld(g,ledger,483),512000,raw=>{const graph=r.createEntryKnowledgeGraph(actors);return r.restoreEntryWorld(raw,actors,graph,r.createEntryQuestEngine(graph));}]];
+ for(const [key,raw,limit,restore] of cases){
+  s.setItem(key,raw);assert.equal(r.loadRedundantSave(s,key,restore,limit).source,'primary');
+  r.writeRedundantSave(s,key,raw,limit);s.setItem(key,'broken');
+  const recovered=r.loadRedundantSave(s,key,restore,limit);assert.equal(recovered.source,'backup');assert.equal(recovered.raw,raw);
+  const b=JSON.parse(s.getItem(key+'.backup'));b.payload+=' ';s.setItem(key+'.backup',JSON.stringify(b));assert.equal(r.loadRedundantSave(s,key,restore,limit).source,'invalid');
+ }
+});

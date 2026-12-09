@@ -270,6 +270,28 @@ export function writeCheckpoint(storage,value){
  storage.setItem(SAVE_BACKUP_KEY,JSON.stringify({v:1,payload:value,checksum:checkpointChecksum(value)}));
  storage.setItem(SAVE_KEY,value);
 }
+
+// Keep the existing primary schemas; validate each candidate with its own
+// transactional restore routine before accepting a redundant copy.
+export function loadRedundantSave(storage,key,restore,maxLength){
+ let present=false,failed=false;
+ function read(k){try{const raw=storage.getItem(k);if(raw!==null)present=true;return raw;}catch{failed=true;return null;}}
+ function attempt(raw){if(typeof raw!=='string'||raw.length>maxLength)return null;
+  try{const result=restore(raw);return result===false||result===null||result===undefined?null:{raw,result};}catch{return null;}}
+ const primary=attempt(read(key));if(primary)return {...primary,source:'primary'};
+ const envelope=read(key+'.backup');
+ if(typeof envelope==='string'&&envelope.length<=maxLength*6+128){
+  try{const b=JSON.parse(envelope);if(b?.v===1&&typeof b.payload==='string'&&b.payload.length<=maxLength&&b.checksum===checkpointChecksum(b.payload)){
+   const recovered=attempt(b.payload);if(recovered)return {...recovered,source:'backup'};
+  }}catch{}
+ }
+ return {raw:null,result:null,source:failed?'unavailable':present?'invalid':'empty'};
+}
+export function writeRedundantSave(storage,key,raw,maxLength){
+ if(typeof raw!=='string'||raw.length>maxLength)throw Error('Save exceeds schema limit');
+ storage.setItem(key+'.backup',JSON.stringify({v:1,payload:raw,checksum:checkpointChecksum(raw)}));
+ storage.setItem(key,raw);
+}
 export function localCheckpoint(){
  try{return loadCheckpoint(globalThis.localStorage);}catch{return {save:null,source:'unavailable'};}
 }
