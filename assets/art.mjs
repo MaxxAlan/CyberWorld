@@ -12,6 +12,18 @@ export function vergeLayout(count=720){
  }
  return patches;
 }
+// Spatial batches let the renderer cull an entire off-screen verge sector.
+export function vergeSectors(patches,length=24){
+ const span=Number.isFinite(length)&&length>=8?length:24;
+ const sectors=new Map();
+ for(const p of patches){
+  if(!Number.isFinite(p?.x)||!Number.isFinite(p?.z))continue;
+  const key=(p.x<0?'west':'east')+':'+Math.floor(p.z/span);
+  if(!sectors.has(key))sectors.set(key,[]);
+  sectors.get(key).push(p);
+ }
+ return [...sectors].map(([key,items])=>({key,items}));
+}
 // Map an ellipse to the square simulation grid. The solver itself is a rectangular approximation.
 export function poolGridCell(pool,x,z,cols,rows){
  const [cx,,cz,w,d]=pool,u=(x-cx)/w,v=(z-cz)/d;
@@ -422,8 +434,8 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  batch('Arena and White Gate | monumental piers',new T.CylinderGeometry(.50,.69,1,8),arcadeMat,columnsBig);
  batch('Arena and White Gate | gilded cornices',new T.BoxGeometry(1,1,1),copper,capstones);
  batch('White Gate | pearl finials',new T.OctahedronGeometry(1),jadeGlow,runeLights);
- // Small vegetation silhouettes give ground-level depth. Three instanced draws
- // cover the whole route without individual scene objects or shadow passes.
+ // Small vegetation silhouettes give ground-level depth. Spatial instanced
+ // batches allow frustum culling without individual plant objects.
  const bladePositions=[],bladeColors=[];
  for(let i=0;i<7;i++){
   const angle=i*2.399963,dx=Math.cos(angle),dz=Math.sin(angle),r=.035+(i%3)*.026;
@@ -437,20 +449,49 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  blades.setAttribute('color',new T.Float32BufferAttribute(bladeColors,3));
  blades.computeVertexNormals();
  const grassMat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.95,color:0x9db17c});
- const grasses=[],stems=[],blooms=[];
- for(const p of vergeLayout()){
-  const {x,z,size,yaw,tint,flower}=p,y=terrainH(x,z);
-  grasses.push([x,y,z,size,size,size,0,yaw,0,tint>.5?0xd2e4a5:0x8baf84]);
-  if(flower){
-   stems.push([x,y+.18*size,z,.013*size,.36*size,.013*size]);
-   blooms.push([x,y+.36*size,z,.08*size,.04*size,.08*size,0,yaw,0,tint>.5?0xead7a5:0xb8c9c3]);
+ const windTime={value:0},windStrength={value:globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?0:1};
+ // Local vertex displacement leaves the root anchored; instance offsets
+ // provide a continuous phase field across sectors. No per-plant CPU updates.
+ grassMat.onBeforeCompile=shader=>{
+  shader.uniforms.cwWindTime=windTime;shader.uniforms.cwWindStrength=windStrength;
+  shader.vertexShader='uniform float cwWindTime;\nuniform float cwWindStrength;\n'+shader.vertexShader;
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    #ifdef USE_INSTANCING
+      vec3 cwOrigin = instanceMatrix[3].xyz;
+      float cwPhase = cwWindTime * 1.6 + cwOrigin.x * 0.31 + cwOrigin.z * 0.18;
+      float cwFlex = position.y * position.y * cwWindStrength;
+      transformed.x += sin(cwPhase) * cwFlex * 0.30;
+      transformed.z += cos(cwPhase * 0.73) * cwFlex * 0.20;
+    #endif`);
+ };
+ grassMat.customProgramCacheKey=()=> 'cw-verge-wind-v1';
+ const sectors=vergeSectors(vergeLayout()),vergeDraws=[];
+ const stemGeometry=new T.CylinderGeometry(.65,1,1,5),bloomGeometry=new T.IcosahedronGeometry(1,0);
+ const bloomMaterial=new T.MeshStandardMaterial({color:0xffffff,roughness:.8});
+ for(const sector of sectors){
+  const grasses=[],stems=[],blooms=[];
+  for(const p of sector.items){
+   const {x,z,size,yaw,tint,flower}=p,y=terrainH(x,z);
+   grasses.push([x,y,z,size,size,size,0,yaw,0,tint>.5?0xd2e4a5:0x8baf84]);
+   if(flower){
+    stems.push([x,y+.18*size,z,.013*size,.36*size,.013*size]);
+    blooms.push([x,y+.36*size,z,.08*size,.04*size,.08*size,0,yaw,0,tint>.5?0xead7a5:0xb8c9c3]);
+   }
+  }
+  for(const [name,geometry,material,list] of [
+   ['grass tufts',blades,grassMat,grasses],['wildflower stems',stemGeometry,mossFloor,stems],['wildflower heads',bloomGeometry,bloomMaterial,blooms]
+  ]){
+   if(!list.length)continue;
+   const draw=batch('Pilgrim road | '+name+' | '+sector.key,geometry,material,list);
+   draw.computeBoundingSphere();draw.boundingSphere.radius+=.2;
+   vergeDraws.push(draw);
   }
  }
- batch('Pilgrim road | grass tufts',blades,grassMat,grasses);
- batch('Pilgrim road | wildflower stems',new T.CylinderGeometry(.65,1,1,5),mossFloor,stems);
- batch('Pilgrim road | wildflower heads',new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({color:0xffffff,roughness:.8}),blooms);
+ function stepVerge(dt){windTime.value=(windTime.value+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)))%3600;}
+ function vergeStats(){return {sectors:sectors.length,draws:vergeDraws.length,plants:sectors.reduce((n,s)=>n+s.items.length,0),wind:windStrength.value>0};}
+ function disposeVerge(){for(const draw of vergeDraws){scene.remove(draw);draw.dispose?.();}blades.dispose();stemGeometry.dispose();bloomGeometry.dispose();grassMat.dispose();bloomMaterial.dispose();}
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

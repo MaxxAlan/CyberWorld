@@ -1427,3 +1427,7 @@ Hold a movement direction on keyboard or touch while activating dodge to capture
 ### V1.45 — Locomotion presentation
 
 The default avatar run playback now follows measured displacement speed, filtered in simulation time. A 0.28 m/s start and 0.12 m/s stop threshold prevent Idle/Run flicker from tiny displacements. Direction changes use a shortest-arc exponential turn rather than a frame-dependent linear blend. Dodge remains authoritative, and blocked or recovered movement clears the presentation state. Actual movement, foot IK inputs, collision limits and mission rules are unchanged; the existing optional inertial movement remains independent. The new contracts are staged without CI under the owner-approved V2.0 hold. No new authored animation clips or visual acceptance are claimed.
+
+### V1.46 — Verge rendering and ambient wind
+
+The original 720 deterministic verge plants are grouped into 24-metre sectors on each side of the road. Shared instanced geometries and materials allow off-camera sectors to be frustum-culled; the extra draw calls are a deliberate trade-off and have not been benchmarked. A vertex shader bends grass tips with spatially coherent wind while keeping roots anchored. Wind uses simulation time and is disabled for reduced-motion preferences. Flowers remain static, and bounds are padded for grass motion. No new terrain, lighting or authored art assets are introduced; no hardware performance or visual quality claims are made. Regression contracts are staged under the V2.0 CI hold.

@@ -1503,3 +1503,16 @@ test('visual heading follows the shortest arc and is stable over frame subdivisi
  let split=0;for(let i=0;i<4;i++)split=rules.turnHeading(split,1,.02);
  assert.ok(Math.abs(whole-split)<1e-12);
 });
+
+test('verge sectors preserve every deterministic plant exactly once and isolate road sides',async()=>{
+ const {vergeLayout,vergeSectors}=await import('../assets/art.mjs');
+ const plants=vergeLayout(),sectors=vergeSectors(plants);
+ assert.equal(plants.length,720);
+ assert.equal(sectors.flatMap(s=>s.items).length,plants.length);
+ assert.equal(new Set(sectors.flatMap(s=>s.items)).size,plants.length);
+ assert.ok(sectors.length>2&&sectors.length<=12);
+ for(const sector of sectors)for(const p of sector.items){
+  assert.equal(sector.key,(p.x<0?'west':'east')+':'+Math.floor(p.z/24));
+ }
+ assert.deepEqual(vergeSectors([{x:NaN,z:30}]),[]);
+});
