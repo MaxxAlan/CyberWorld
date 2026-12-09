@@ -1,4 +1,5 @@
 import {loadRedundantSave,writeRedundantSave} from './rules.mjs';
+import {createVillageEconomy} from './world-map.mjs';
 // Bounded local knowledge graph for one generated village. Preview IDs are
 // not persistent NPC population addresses. Only bounded local greeting history is saved.
 export const VILLAGE_KNOWLEDGE_PREFIX='cyberworld-village-knowledge-v1:';
@@ -88,4 +89,25 @@ export function createVillageSaveSession(storage,id,residents,clock=()=>Date.now
   catch{failures++;status='unavailable';return false;}
  }
  return {flush,stats:()=>({status,source:loaded.source,writes,failures,dirty:JSON.stringify(residents.saveData())!==committed,repair,offlineMinutes,limit:VILLAGE_SAVE_LIMIT})};
+}
+
+export const VILLAGE_ECONOMY_SAVE_KEY='cyberworld-village-economy-v1';
+export function createVillageEconomySession(storage,clock=()=>Date.now()){
+ const economy=createVillageEconomy();
+ let anchor=null;
+ const loaded=loadRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,raw=>{
+  try{const value=JSON.parse(raw);if(!Number.isSafeInteger(value.savedAt)||value.savedAt<=0||!economy.restore(JSON.stringify(value.state)))return false;anchor=value.savedAt;return true;}catch{return false;}
+ },65536);
+ let status=loaded.source,dirty=loaded.source==='empty'||loaded.source==='backup',writes=0;
+ if(anchor===null)anchor=clock();
+ function update(){
+  if(loaded.source==='invalid'||loaded.source==='unavailable')return false;
+  const now=clock();if(!Number.isSafeInteger(now)||now<=0||now<anchor)return false;
+  const hours=Math.floor((now-anchor)/20000);
+  if(hours>0){economy.advance(Math.min(24,hours));anchor=hours>24?now:anchor+hours*20000;dirty=true;}
+  if(!dirty)return true;
+  try{writeRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,JSON.stringify({savedAt:anchor,state:economy.snapshot()}),65536);dirty=false;writes++;status='saved';return true;}
+  catch{status='unavailable';return false;}
+ }
+ return {update,stock:economy.stock,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }

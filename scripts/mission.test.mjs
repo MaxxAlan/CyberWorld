@@ -2616,3 +2616,16 @@ test('village offline clock catches up bounded time without teleporting or repla
   assert.equal(againSession.stats().offlineMinutes,0);assert.equal(again.saveData().minute,after.minute);
  }
 });
+
+test('village economy conserves four goods across all villages and bounds offline advance',async()=>{
+ const {createVillageEconomy,VILLAGE_GOODS}=await import('../assets/world-map.mjs');
+ const {createVillageEconomySession,VILLAGE_ECONOMY_SAVE_KEY}=await import('../assets/world-knowledge.mjs');
+ const e=createVillageEconomy();
+ for(let i=0;i<100;i++){assert.equal(e.advance(24),24);const s=e.stats();for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);assert.ok(e.snapshot().stocks.every(row=>VILLAGE_GOODS.every(g=>row[g]>=0&&row[g]<=240)));}
+ const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ const bad=JSON.parse(raw);bad.stocks[0].food++;assert.equal(fresh.restore(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ const mem=new Map(),storage={getItem:key=>mem.get(key)??null,setItem:(key,v)=>mem.set(key,v)};let now=1000000;
+ let session=createVillageEconomySession(storage,()=>now);assert.equal(session.update(),true);now+=20000;assert.equal(session.update(),true);assert.equal(session.stats().hour,1);
+ session=createVillageEconomySession(storage,()=>now);assert.equal(session.update(),true);assert.equal(session.stats().hour,1);now+=86400000;assert.equal(session.update(),true);assert.equal(session.stats().hour,25);
+ mem.set(VILLAGE_ECONOMY_SAVE_KEY,'broken');session=createVillageEconomySession(storage,()=>now);assert.equal(session.stats().source,'backup');assert.equal(session.stats().hour,25);
+});

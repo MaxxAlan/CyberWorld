@@ -39,3 +39,53 @@ export function worldPortalAccess(from,to,entryComplete=false){
  return {ok:true,scene:target.scene};
 }
 export function worldMapStats(){return {regions:WORLD_REGIONS.length,villages:WORLD_MAPS.filter(m=>m.kind==='village').length,caves:WORLD_MAPS.filter(m=>m.kind==='cave').length,playable:WORLD_MAPS.filter(m=>m.status==='playable').length,planned:WORLD_MAPS.filter(m=>m.status==='planned').length,connections:WORLD_LINKS.length,openConnections:WORLD_LINKS.filter(l=>l.status==='open').length};}
+
+export const VILLAGE_GOODS=Object.freeze(['food','wood','ore','medicine']);
+export const VILLAGE_STOCK_CAP=240;
+const economyVillages=WORLD_MAPS.filter(m=>m.kind==='village');
+const economyRoads=WORLD_LINKS.filter(l=>l.kind==='road'||l.kind==='regional-road');
+const goodsRow=n=>Object.fromEntries(VILLAGE_GOODS.map(g=>[g,n]));
+// Abstract local economic preview, not live server trade or player inventory.
+export function createVillageEconomy(){
+ let hour=0,stocks=new Map(economyVillages.map(m=>[m.id,goodsRow(60)])),produced=goodsRow(0),consumed=goodsRow(0),transferred=goodsRow(0);
+ const total=()=>Object.fromEntries(VILLAGE_GOODS.map(g=>[g,[...stocks.values()].reduce((s,row)=>s+row[g],0)]));
+ function advance(hours){
+  if(!Number.isSafeInteger(hours)||hours<=0)return 0;
+  const count=Math.min(hours,24,1000000-hour);
+  for(let t=0;t<count;t++){
+   for(const [i,m] of economyVillages.entries()){
+    const row=stocks.get(m.id),specialty=VILLAGE_GOODS[Math.floor(i/5)%4];
+    for(const g of VILLAGE_GOODS){
+     const output=Math.min(VILLAGE_STOCK_CAP-row[g],g===specialty?10:2+(i%3));
+     row[g]+=output;produced[g]+=output;
+     const use=Math.min(row[g],g==='food'?5:g==='medicine'?2:3);
+     row[g]-=use;consumed[g]+=use;
+    }
+   }
+   for(const road of economyRoads){
+    const a=stocks.get(road.a),b=stocks.get(road.b);
+    for(const g of VILLAGE_GOODS){
+     const donor=a[g]>b[g]?a:b,receiver=donor===a?b:a;
+     const amount=Math.min(8,Math.max(0,donor[g]-60),Math.max(0,60-receiver[g]),VILLAGE_STOCK_CAP-receiver[g]);
+     donor[g]-=amount;receiver[g]+=amount;transferred[g]+=amount;
+    }
+   }
+   hour++;
+  }
+  return count;
+ }
+ function snapshot(){return {version:1,hour,stocks:economyVillages.map(m=>({id:m.id,...stocks.get(m.id)})),produced:{...produced},consumed:{...consumed},transferred:{...transferred}};}
+ function restore(raw){
+  if(typeof raw!=='string'||raw.length>32768)return false;
+  try{const s=JSON.parse(raw);if(s?.version!==1||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>1000000||!Array.isArray(s.stocks)||s.stocks.length!==economyVillages.length)return false;
+   const next=new Map();
+   for(const row of s.stocks){if(!row||!stocks.has(row.id)||next.has(row.id)||!VILLAGE_GOODS.every(g=>Number.isSafeInteger(row[g])&&row[g]>=0&&row[g]<=VILLAGE_STOCK_CAP))return false;next.set(row.id,Object.fromEntries(VILLAGE_GOODS.map(g=>[g,row[g]])));}
+   for(const g of VILLAGE_GOODS){
+    if(!['produced','consumed','transferred'].every(k=>Number.isSafeInteger(s[k]?.[g])&&s[k][g]>=0&&s[k][g]<=s.hour*300))return false;
+    if([...next.values()].reduce((n,row)=>n+row[g],0)!==1800+s.produced[g]-s.consumed[g])return false;
+   }
+   stocks=next;hour=s.hour;produced=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.produced[g]]));consumed=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.consumed[g]]));transferred=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.transferred[g]]));return true;
+  }catch{return false;}
+ }
+ return {advance,snapshot,restore,stock:id=>stocks.has(id)?{...stocks.get(id)}:null,stats:()=>({hour,villages:stocks.size,roads:economyRoads.length,total:total(),produced:{...produced},consumed:{...consumed},transferred:{...transferred}})};
+}
