@@ -2529,3 +2529,20 @@ test('checkpoint writer retries failed persistence and deduplicates successful w
  assert.equal(writer.flush(null),true);assert.equal(attempts.at(-1),null);
  assert.equal(writer.stats().dirty,false);assert.equal(writer.stats().failures,3);assert.equal(writer.stats().writes,3);
 });
+
+test('checkpoint backup detects corruption, recovers missing primary and resets both keys',async()=>{
+ const {SAVE_KEY,SAVE_BACKUP_KEY,loadCheckpoint,writeCheckpoint,readCheckpointBackup}=await import('../assets/rules.mjs');
+ const map=new Map(),storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+ const step=n=>JSON.stringify({v:1,step:n,offer:null,reward:null,open:false,complete:false});
+ storage.setItem(SAVE_KEY,step(1));assert.equal(loadCheckpoint(storage).source,'primary');
+ writeCheckpoint(storage,step(2));assert.equal(loadCheckpoint(storage).save.step,2);
+ const backup=storage.getItem(SAVE_BACKUP_KEY);assert.equal(readCheckpointBackup(backup).step,2);
+ storage.setItem(SAVE_KEY,'broken');assert.equal(loadCheckpoint(storage).source,'backup');
+ storage.removeItem(SAVE_KEY);assert.equal(loadCheckpoint(storage).save.step,2);
+ const damaged=JSON.parse(backup);damaged.payload=step(3);storage.setItem(SAVE_BACKUP_KEY,JSON.stringify(damaged));
+ assert.equal(loadCheckpoint(storage).source,'invalid');
+ writeCheckpoint(storage,step(2));writeCheckpoint(storage,null);assert.equal(loadCheckpoint(storage).source,'empty');
+ assert.equal(map.size,0);
+ writeCheckpoint(storage,step(1));const broken={...storage,setItem(k,v){if(k===SAVE_KEY)throw Error('quota');storage.setItem(k,v);}};
+ assert.throws(()=>writeCheckpoint(broken,step(2)));assert.equal(loadCheckpoint(storage).save.step,1);
+});

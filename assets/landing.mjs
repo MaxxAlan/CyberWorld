@@ -1,4 +1,4 @@
-import {localSave,SAVE_KEY} from './rules.mjs';
+import {localSave,writeCheckpoint} from './rules.mjs';
 const dict={
  en:null,
  vi:['Chương mở đầu','Bản đồ thế giới','Ngôn ngữ','KHU VỰC ĐẦU TIÊN · CHƯƠNG CHƠI THỬ MIỄN PHÍ','Bên kia','Cổng Trắng.','Thức tỉnh dưới chân núi. Đọc đòn của quái thú. Quyết định mang theo gì khi qua cổng.','Chơi','Xem chương mở đầu ↓','Chơi ngay trên trình duyệt · Không tài khoản · Không thu tiền','TRANH Ý TƯỞNG · KHÔNG PHẢI CẢNH CHƠI','Đường qua cổng.','Chín nhịp nhiệm vụ, một nghề Chiến Binh. Luyện đánh, rồi tự chọn cách bước qua cổng.','Thức tỉnh','Chọn cửa Chiến Binh, né đòn của quái và lấy vũ khí.','Đối mặt Rốn Thủ','Đọc tín hiệu, né đòn quét và đánh vào lõi khi lộ.','Bước qua cổng','Nghe Giáo Quan. Nhận đúng một phần thưởng hoặc bỏ qua; cổng vẫn mở.','Bản thử nghiệm độc lập trên trình duyệt. Game Unreal đang phát triển.'],
@@ -33,7 +33,7 @@ lang.addEventListener('change',()=>{apply(lang.value);try{localStorage.setItem('
 
 newRun.onclick=()=>{
  if(!window.confirm((restartText[lang.value]??restartText.en)[1]))return;
- try{localStorage.removeItem(SAVE_KEY);}catch{}
+ try{writeCheckpoint(localStorage,null);}catch{window.alert(lang.value==='vi'?'Không thể xóa checkpoint. Vui lòng thử lại.':'Could not clear the checkpoint. Please try again.');return;}
  window.location.assign('./play.html');
 };
 window.addEventListener('pageshow',()=>apply(lang.value));

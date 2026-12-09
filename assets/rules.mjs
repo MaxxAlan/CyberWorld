@@ -239,9 +239,42 @@ export function createCheckpointWriter(write,initial=null,clock=()=>performance.
   catch{failures++;nextRetry=now+retryMs;status='retry';return false;}
  },stats:()=>({status,writes,failures,dirty:pending!==committed})};
 }
-export function localSave(){
- try{return readSave(globalThis.localStorage.getItem(SAVE_KEY));}catch{return null;}
+
+export const SAVE_BACKUP_KEY='cyberworld.entry.save.backup.v1';
+// FNV-1a is an accidental corruption check, not authentication.
+export function checkpointChecksum(payload){
+ let hash=2166136261;
+ for(let i=0;i<payload.length;i++)hash=Math.imul(hash^payload.charCodeAt(i),16777619);
+ return (hash>>>0).toString(16).padStart(8,'0');
 }
+export function readCheckpointBackup(raw){
+ try{const b=JSON.parse(raw);if(b?.v!==1||typeof b.payload!=='string'||b.payload.length>512||b.checksum!==checkpointChecksum(b.payload))return null;return readSave(b.payload);}
+ catch{return null;}
+}
+export function loadCheckpoint(storage){
+ if(!storage)return {save:null,source:'unavailable'};
+ let primary=null,backup=null,failed=false;
+ try{primary=storage.getItem(SAVE_KEY);}catch{failed=true;}
+ const save=readSave(primary);if(save)return {save,source:'primary'};
+ try{backup=storage.getItem(SAVE_BACKUP_KEY);}catch{failed=true;}
+ const recovered=readCheckpointBackup(backup);
+ return recovered?{save:recovered,source:'backup'}:{save:null,source:failed?'unavailable':primary!==null||backup!==null?'invalid':'empty'};
+}
+export function writeCheckpoint(storage,value){
+ if(value===null){
+  // Delete backup first: successful reset cannot resurrect progress.
+  storage.removeItem(SAVE_BACKUP_KEY);storage.removeItem(SAVE_KEY);return;
+ }
+ if(typeof value!=='string'||!readSave(value))throw Error('Invalid checkpoint');
+ // Stage redundant copy before committing the compatible primary.
+ storage.setItem(SAVE_BACKUP_KEY,JSON.stringify({v:1,payload:value,checksum:checkpointChecksum(value)}));
+ storage.setItem(SAVE_KEY,value);
+}
+export function localCheckpoint(){
+ try{return loadCheckpoint(globalThis.localStorage);}catch{return {save:null,source:'unavailable'};}
+}
+export function localSave(){return localCheckpoint().save;}
+
 
 // Optional three-strike input chain. All strikes go through action(), so
 // boss damage, training, and mission progression remain authoritative.
