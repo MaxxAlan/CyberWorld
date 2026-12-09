@@ -2705,3 +2705,17 @@ test('isolated cross-region transfer journal rejects replay and preserves assets
  assert.equal(ledger.commit(p).ok,false);
  const raw=JSON.parse(m.get(CROSS_TRANSFER_KEY));raw.accounts.entry.coins++;m.set(CROSS_TRANSFER_KEY,JSON.stringify(raw));assert.equal(ledger.read().status,'invalid');assert.equal(ledger.initialize(seed).ok,false);
 });
+
+test('native regional clearing validates both actual economy snapshots and retries safely',async()=>{
+ const r=await import('../assets/rules.mjs'),m=await import('../assets/world-map.mjs'),k=await import('../assets/world-knowledge.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:30}],entry=r.createEntryEconomy(actors,r.createEntryKnowledgeGraph(actors)),village=m.createVillageEconomy();
+ const e=entry.snapshot(),v=village.snapshot(),district=Object.keys(e.districts).sort()[0];e.districts[district].food-=3;e.player.inventory.food=3;
+ let fail=false;const mem=new Map(),storage={getItem:key=>mem.get(key)??null,setItem:(key,val)=>{if(fail)throw Error('quota');mem.set(key,val);}};
+ let review=k.createNativeRegionalClearingReview(storage,actors);assert.equal(review.initialize(e,v,r.ENTRY_START_MINUTE).ok,true);
+ const p=review.prepare('entry','village','coins',10);fail=true;assert.equal(review.commit(p).reason,'not-committed');fail=false;assert.equal(review.commit(p).ok,true);
+ review=k.createNativeRegionalClearingReview(storage,actors);assert.equal(review.commit(p).reason,'already-committed');
+ assert.equal(review.commit(review.prepare('entry','village','food',2)).ok,true);
+ const s=review.read().state;assert.equal(s.entry.player.coins,50);assert.equal(s.village.player.wallet,110);assert.equal(s.entry.player.inventory.food,1);assert.equal(s.village.player.inventory.food,2);
+ assert.equal(entry.restore(s.entry,s.minute),true);assert.equal(village.restore(JSON.stringify(s.village)),true);
+ assert.equal(entry.stats().money.total,entry.stats().money.initial);assert.equal(village.stats().money,36000);
+});

@@ -1,4 +1,4 @@
-import {loadRedundantSave,writeRedundantSave} from './rules.mjs';
+import {loadRedundantSave,writeRedundantSave,createRegionalClearingReview,createEntryEconomy,createEntryKnowledgeGraph} from './rules.mjs';
 import {createVillageEconomy} from './world-map.mjs';
 // Bounded local knowledge graph for one generated village. Preview IDs are
 // not persistent NPC population addresses. Only bounded local greeting history is saved.
@@ -138,4 +138,8 @@ export function adventureProfileText(entry,village,locale='en'){
  line(vi?'Ví Entry (tham khảo)':'Entry wallet (reference)',entry.entryWallet?.coins,entry.entryWallet?.inventory),
  line(vi?'Ví World Preview':'World Preview wallet',village.player?.wallet,village.player?.inventory),
  vi?'Hai ví độc lập, chưa chuyển tài sản giữa các vùng.':'Separate wallets; cross-region asset transfer is not enabled.'].join('\n');
+}
+
+export function createNativeRegionalClearingReview(storage,actors){
+ return createRegionalClearingReview(storage,()=>createEntryEconomy(actors,createEntryKnowledgeGraph(actors)),createVillageEconomy);
 }

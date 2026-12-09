@@ -1504,3 +1504,73 @@ export function createCrossTransferReview(storage){
  }
  return {initialize,prepare,commit,read};
 }
+
+export const REGIONAL_CLEARING_KEY='cyberworld-regional-clearing-review-v1';
+// Review only: settle via local treasuries and warehouses, using native
+// economy validators and a single canonical record for both snapshots.
+export function createRegionalClearingReview(storage,makeEntry,makeVillage){
+ function validate(s){
+  if(s?.version!==1||!crossInt(s.seq,Number.MAX_SAFE_INTEGER)||!Number.isSafeInteger(s.minute)||s.minute<480||s.minute>1e9||!Array.isArray(s.receipts)||s.receipts.length!==Math.min(s.seq,32))return false;
+  for(let i=0;i<s.receipts.length;i++){const r=s.receipts[i];if(!validCrossRequest(r)||r.seq!==s.seq-s.receipts.length+i+1)return false;}
+  return s.entry?.version===3&&s.village?.version===5&&makeEntry().restore(s.entry,s.minute)&&makeVillage().restore(JSON.stringify(s.village));
+ }
+ function read(){
+  try{const raw=storage.getItem(REGIONAL_CLEARING_KEY);if(raw===null)return {status:'empty'};if(typeof raw!=='string'||raw.length>600000)return {status:'invalid'};const state=JSON.parse(raw);return validate(state)?{status:'ready',state}:{status:'invalid'};}catch{return {status:'unavailable'};}
+ }
+ function write(next,previous){
+  if(!validate(next))return 'invalid';
+  const raw=JSON.stringify(next);if(raw.length>600000)return 'capacity';
+  try{storage.setItem(REGIONAL_CLEARING_KEY,raw);}catch{}
+  const r=read();if(r.status==='ready'&&JSON.stringify(r.state)===raw)return 'committed';
+  if(previous===null?r.status==='empty':r.status==='ready'&&JSON.stringify(r.state)===JSON.stringify(previous))return 'not-committed';
+  return 'unknown';
+ }
+ function initialize(entry,village,minute){
+  const r=read();if(r.status!=='empty')return {ok:false,reason:r.status};
+  const outcome=write({version:1,seq:0,minute,entry,village,receipts:[]},null);
+  return {ok:outcome==='committed',reason:outcome};
+ }
+ function prepare(from,to,asset,amount){
+  const r=read();if(r.status!=='ready'||r.state.seq===Number.MAX_SAFE_INTEGER)return null;
+  const seq=r.state.seq+1,p={id:'cw-transfer:'+seq,seq,from,to,asset,amount};
+  return validCrossRequest(p)?p:null;
+ }
+ function clearEntry(s,asset,delta){
+  const p=s.player,key=Object.keys(s.treasuries).sort()[0];
+  if(!key)return false;
+  if(asset==='coins'){
+   if(p.coins+delta<0||s.treasuries[key]-delta<0)return false;
+   p.coins+=delta;s.treasuries[key]-=delta;
+  }else{
+   const warehouse=s.districts[key];
+   if(!warehouse||!Object.hasOwn(p.inventory,asset)||p.inventory[asset]+delta<0||warehouse[asset]-delta<0||warehouse[asset]-delta>1000||Object.values(p.inventory).reduce((n,v)=>n+v,0)+delta>40)return false;
+   p.inventory[asset]+=delta;warehouse[asset]-=delta;
+  }
+  return true;
+ }
+ function clearVillage(s,asset,delta){
+  const p=s.player,id='village-01',cash=s.coins.find(r=>r.id===id),warehouse=s.stocks.find(r=>r.id===id);
+  if(!cash||!warehouse)return false;
+  if(asset==='coins'){
+   if(p.wallet+delta<0||cash.balance-delta<0)return false;
+   p.wallet+=delta;cash.balance-=delta;
+  }else{
+   const reserved=s.pending.reduce((n,o)=>n+(o.buyer===id&&o.good===asset?o.amount:0),0);
+   if(!Object.hasOwn(p.inventory,asset)||p.inventory[asset]+delta<0||p.inventory[asset]+delta>40||warehouse[asset]-delta<0||warehouse[asset]-delta+reserved>240)return false;
+   p.inventory[asset]+=delta;warehouse[asset]-=delta;
+  }
+  return true;
+ }
+ function commit(p){
+  if(!validCrossRequest(p))return {ok:false,reason:'invalid'};
+  const r=read();if(r.status!=='ready')return {ok:false,reason:r.status};
+  const s=r.state,old=s.receipts.find(o=>o.seq===p.seq);
+  if(p.seq<=s.seq)return old&&crossSame(old,p)?{ok:true,reason:'already-committed',id:p.id}:{ok:false,reason:'stale-or-conflict'};
+  if(p.seq!==s.seq+1)return {ok:false,reason:'sequence'};
+  const next=JSON.parse(JSON.stringify(s)),delta=p.from==='entry'?-p.amount:p.amount;
+  if(!clearEntry(next.entry,p.asset,delta)||!clearVillage(next.village,p.asset,-delta))return {ok:false,reason:'funds-or-capacity'};
+  next.seq=p.seq;next.receipts=[...s.receipts,Object.fromEntries(['id','seq','from','to','asset','amount'].map(k=>[k,p[k]]))].slice(-32);
+  const outcome=write(next,s);return {ok:outcome==='committed',reason:outcome,id:p.id};
+ }
+ return {initialize,prepare,commit,read};
+}
