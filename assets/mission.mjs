@@ -159,7 +159,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(destructionGPUReview&&!gpuAbort.signal.aborted){const r=await probeDestructionGPU({signal:gpuAbort.signal,collision:fragmentGPUReview,coupled:coupledGPUReview,...(coupledGPUReview?{steps:24,samples:1}:{})});if(!gpuAbort.signal.aborted)gpuDestruction=r;}
  })();
  const saved=localSave();
- let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=0,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
+ let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=null,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
  const floor=new THREE.Mesh(new THREE.RingGeometry(.61,.75,48),new THREE.MeshBasicMaterial({color:0x85ffc2,side:THREE.DoubleSide,transparent:true,opacity:.9}));
  floor.rotation.x=-Math.PI/2;scene.add(floor);
@@ -237,7 +237,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const k=e.key.toLowerCase();
   if(k==='escape'){e.preventDefault();exit();return;}
   if(k==='r'&&!e.repeat){e.preventDefault();recoverHere();return;}
-  if(keys[k]){if(!run.choice){e.preventDefault();held.add(k);}return;}
+  if(keys[k]){if(!run.choice){e.preventDefault();if(!e.repeat)held.add(k);}return;}
   if(!e.repeat&&['e','j','k',' '].includes(k)&&!(e.target.tagName==='BUTTON'&&k===' ')){
    e.preventDefault();if(k==='e')doUse();else doAction(k==='j'?'attack':k==='k'?'guard':'dodge');update();
   }
@@ -250,15 +250,15 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(started)return;started=true;hud.hidden=false;
   window.addEventListener('keydown',sound.unlock,{passive:true});stage.addEventListener('pointerdown',sound.unlock,{passive:true});
   addEventListener('keydown',key);addEventListener('keyup',up);addEventListener('blur',clear);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});
+  document.addEventListener('visibilitychange',()=>{last=null;if(document.hidden)clear();});
   stage.addEventListener('focusout',e=>{if(!stage.contains(e.relatedTarget))clear();});
   for(const b of document.querySelectorAll('[data-cw-dir]')){
-   b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.cwDir);};
+   b.onpointerdown=e=>{if(e.button!==0||run.choice||run.complete||run.hp<=0)return;e.preventDefault();go();b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.cwDir);};
    for(const name of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(name,e=>touch.delete(e.pointerId));
   }
-  stage.addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS')drag={id:e.pointerId,x:e.clientX};});
+  stage.addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!drag)drag={id:e.pointerId,x:e.clientX};});
   stage.addEventListener('pointermove',e=>{if(drag?.id===e.pointerId){view=Math.max(-.55,Math.min(.55,view-(e.clientX-drag.x)*.006));drag.x=e.clientX;}});
-  for(const name of ['pointerup','pointercancel','pointerleave'])stage.addEventListener(name,()=>{drag=null;});
+  for(const name of ['pointerup','pointercancel','pointerleave','lostpointercapture'])stage.addEventListener(name,e=>{if(drag?.id===e.pointerId)drag=null;});
   for(const [id,text,fn] of [['cwUse','use',doUse],['cwStrike','attack',()=>doAction('attack')],['cwDodge','dodge',()=>doAction('dodge')],['cwGuard','guard',()=>doAction('guard')],['cwSkip','skip',()=>choose(run,'skip')],['cwExit','exit',exit]]){
    const b=el(id);b.textContent=words[text];b.onclick=()=>{fn();update();if(!run.choice&&!run.complete)go();};
   }
@@ -270,8 +270,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  function frame(time){
   if(suspended)return;
   frameId=requestAnimationFrame(frame);
-  const realDt=Math.min((time-last)/1000||0,.1);last=time;
-  if(document.hidden)return;
+  if(document.hidden){last=null;return;}
+  const firstFrame=last===null;
+  const realDt=firstFrame?0:Math.max(0,Math.min((time-last)/1000,.1));last=time;
   physicsBudget?.beginFrame(realDt);if(realDt>0)averageFrameMs=averageFrameMs*.85+realDt*1000*.15;
   const dt=hitStop.advance(realDt);
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()]));
@@ -347,7 +348,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   // Keep the follow camera on the same side of the active threshold as the player.
   const back=run.z>145.35&&run.z<149.3?Math.min(4.1,Math.max(1.25,run.z-145.28)):4.1;
   target.set(run.x-Math.sin(view)*back,ground+2.47,run.z-Math.cos(view)*back);
-  if(snap||!last)cameraBase.copy(target);else cameraBase.lerp(target,1-Math.exp(-dt*16));snap=false;
+  if(snap||firstFrame)cameraBase.copy(target);else cameraBase.lerp(target,1-Math.exp(-dt*16));snap=false;
   const shake=impactCamera.advance(realDt);
   camera.position.copy(cameraBase);camera.position.x+=Math.cos(view)*shake[0];camera.position.z-=Math.sin(view)*shake[0];camera.position.y+=shake[1];
   look.set(run.x+Math.sin(view)*2,ground+1.37,run.z+Math.cos(view)*2);camera.lookAt(look);signs.update(camera,run);
