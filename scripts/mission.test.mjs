@@ -2356,3 +2356,18 @@ test('village terrain LOD preserves full boundary samples and normals across nei
  }
  const merged=mergeVillageTerrain(layout,chunks.slice(0,7));assert.equal(merged.triangles,560);assert.ok(merged.indices.every(i=>i<merged.vertices.length/3));
 });
+
+test('chunk cache stages additions and rolls back a failed load without evicting the visible set',async()=>{
+ const {createChunkCache}=await import('../assets/world-chunks.mjs');
+ const chunks=['a','b','c','d'].map(id=>({id})),released=[],loaded=[];let fail=true;
+ const cache=createChunkCache(chunks,c=>{if(c.id==='d'&&fail)throw Error('injected load failure');loaded.push(c.id);return c.id;},id=>released.push(id));
+ assert.equal(cache.update(['a','b']),true);
+ assert.equal(cache.update(['b','c','d']),false);
+ assert.deepEqual([...cache.ids()],['a','b']);assert.deepEqual(released,['c']);
+ assert.equal(cache.stats().resident,2);assert.equal(cache.stats().loads-cache.stats().releases,2);
+ fail=false;assert.equal(cache.update(['b','c','d']),true);
+ assert.deepEqual([...cache.ids()],['b','c','d']);assert.deepEqual(released,['c','a']);
+ assert.equal(cache.update(['b','c','d']),true);assert.equal(loaded.length,5);
+ assert.equal(cache.update(['missing']),false);assert.equal(cache.stats().resident,3);
+ cache.dispose();cache.dispose();assert.equal(cache.stats().resident,0);assert.equal(cache.stats().loads,cache.stats().releases);assert.equal(cache.update(['a']),false);
+});

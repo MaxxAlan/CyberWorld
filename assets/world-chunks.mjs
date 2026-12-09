@@ -25,8 +25,11 @@ export function createChunkCache(chunks,load,release){
  function update(ids){
   if(disposed)return false;
   const desired=new Set(ids);if([...desired].some(id=>!index.has(id)))return false;
+  const staged=new Map();
+  try{for(const id of desired)if(!live.has(id)){const resource=load(index.get(id));staged.set(id,resource);loads++;}}
+  catch{for(const resource of staged.values()){release(resource);releases++;}return false;}
   for(const [id,resource] of live)if(!desired.has(id)){release(resource);live.delete(id);releases++;}
-  for(const id of desired)if(!live.has(id)){const resource=load(index.get(id));live.set(id,resource);loads++;}
+  for(const [id,resource] of staged)live.set(id,resource);
   return true;
  }
  function dispose(){if(disposed)return;for(const resource of live.values()){release(resource);releases++;}live.clear();disposed=true;}

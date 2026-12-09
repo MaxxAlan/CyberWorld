@@ -50,8 +50,9 @@ export function createWorldScene(T,scene,id){
   // Keep the small road network, portal anchors and collision data resident.
   for(const p of layout.roads)root.add(new T.Mesh(strip(p.points,p.width),road));
   function loadChunk(chunk){
-   const group=new T.Group();group.name='Village chunk '+chunk.id;root.add(group);
-   const data=villageTerrainMesh(layout,chunk,'fine'),g=terrainGeometry(data);group.add(new T.Mesh(g,ground));
+   const group=new T.Group();group.name='Village chunk '+chunk.id;let g=null;
+   try{
+   const data=villageTerrainMesh(layout,chunk,'fine');g=terrainGeometry(data);group.add(new T.Mesh(g,ground));
    const bodies=[],roofs=[],bases=[],doors=[];
    for(const p of chunk.plots){
     const base=Math.min(...[-1,1].flatMap(sx=>[-1,1].map(sz=>height(p.x+sx*p.width/2,p.z+sz*p.depth/2))))-.1;
@@ -62,7 +63,8 @@ export function createWorldScene(T,scene,id){
     const side=Math.sign(p.x);doors.push(box(p.x-side*(p.width/2+.03),p.y+1.15,p.z,.12,2,1.2));
    }
    batch('Foundations',cube,stone,bases,group);batch('Building walls',cube,wall,bodies,group);batch('Hipped roof proxies',roofGeometry,roof,roofs,group);batch('Doors',cube,wood,doors,group);
-   return {group,geometry:g};
+   root.add(group);return {group,geometry:g};
+   }catch(error){group.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});group.clear();if(g){g.dispose();geometries.delete(g);}throw error;}
   }
   function releaseChunk(resource){root.remove(resource.group);resource.group.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});resource.group.clear();resource.geometry.dispose();geometries.delete(resource.geometry);}
   chunkCache=createChunkCache(chunkList,loadChunk,releaseChunk);chunkCache.update(selectVillageChunks(chunkList));
