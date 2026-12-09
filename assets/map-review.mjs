@@ -1,10 +1,10 @@
-import {entryMapProjection} from './rules.mjs';
+import {entryMapProjection,entryMapGuide} from './rules.mjs';
 const districtNames={awakening:['Khởi nguyên','Awakening'],training:['Luyện võ','Training'],ravine:['Khe núi','Ravine'],instructor:['Giáo quan','Instructor'],garden:['Vườn sương','Mist garden'],gate:['Cổng Trắng','White Gate']};
-const colors={district:'#a9b6a2',checkpoint:'#8dafa3',objective:'#ffd37c',npc:'#a5b9b0',merchant:'#e8b16c',caravan:'#e4a765',habitat:'#d97979',quest:'#a9e28b',loot:'#b8a0f0',player:'#e8f7ff'};
+const colors={waypoint:'#f4d394',district:'#a9b6a2',checkpoint:'#8dafa3',objective:'#ffd37c',npc:'#a5b9b0',merchant:'#e8b16c',caravan:'#e4a765',habitat:'#d97979',quest:'#a9e28b',loot:'#b8a0f0',player:'#e8f7ff'};
 export function createEntryMapReview(hud,locale){
  const vi=locale==='vi',wrap=document.createElement('section');wrap.className='cwMiniMap';
  const mini=document.createElement('canvas');mini.width=176;mini.height=176;mini.setAttribute('aria-label',vi?'Bản đồ nhỏ khu vực':'Local minimap');mini.setAttribute('role','img');
- const toggle=document.createElement('button');toggle.type='button';toggle.textContent=vi?'M · Bản đồ':'M · Map';toggle.setAttribute('aria-expanded','false');wrap.append(mini,toggle);hud.append(wrap);
+ const toggle=document.createElement('button');toggle.type='button';toggle.textContent=vi?'M · Bản đồ':'M · Map';toggle.setAttribute('aria-expanded','false');const guideText=document.createElement('span');guideText.className='cwMapGuide';guideText.hidden=true;wrap.append(mini,toggle,guideText);hud.append(wrap);
  const panel=document.createElement('aside');panel.className='cwWorldMap';panel.hidden=true;panel.setAttribute('role','region');panel.setAttribute('aria-label',vi?'Bản đồ khu vực':'Area map');hud.append(panel);
  const head=document.createElement('header'),title=document.createElement('strong'),close=document.createElement('button');title.textContent=vi?'Hành trình Cổng Trắng':'White Gate route';close.type='button';close.textContent=vi?'Đóng · M':'Close · M';head.append(title,close);panel.append(head);
  const full=document.createElement('canvas');full.width=360;full.height=520;full.setAttribute('role','img');full.setAttribute('aria-label',vi?'Sơ đồ tuyến đường đã mở':'Unlocked route schematic');panel.append(full);
@@ -12,9 +12,25 @@ export function createEntryMapReview(hud,locale){
  for(const [kind,label] of Object.entries(vi?{player:'Người chơi',objective:'Mục tiêu chính',quest:'Nhiệm vụ NPC',merchant:'Thương nhân / xe',habitat:'Lãnh địa quái',loot:'Vật phẩm'}:{player:'Player',objective:'Story objective',quest:'NPC quest',merchant:'Merchant / caravan',habitat:'Monster habitat',loot:'Loot'})){
   const row=document.createElement('span'),dot=document.createElement('i');dot.style.background=colors[kind];row.append(dot,document.createTextNode(label));legend.append(row);
  }panel.append(legend);
- let open=false,elapsed=1,callback=null,report={open:false,markers:0,updates:0,limit:0};
+ const controls=document.createElement('div');controls.className='cwMapControls';
+ const label=document.createElement('label'),select=document.createElement('select');label.textContent=vi?'Theo dõi điểm đến':'Track destination';label.append(select);controls.append(label);
+ const reset=document.createElement('button');reset.type='button';reset.textContent=vi?'Mục tiêu chính':'Story objective';controls.append(reset);panel.append(controls);
+ let selection='objective',optionsSignature='';
+ let open=false,elapsed=1,callback=null,report={open:false,markers:0,updates:0,limit:0,guide:null,selection};
+ const kinds={quest:vi?'Nhiệm vụ NPC':'NPC quest',district:vi?'Khu vực':'District',merchant:vi?'Thương nhân':'Merchant',caravan:vi?'Đoàn xe':'Caravan',habitat:vi?'Lãnh địa quái':'Monster habitat',loot:vi?'Vật phẩm':'Loot',checkpoint:vi?'Điểm nhiệm vụ':'Checkpoint'};
+ function name(p){return p.kind==='objective'?(vi?'Mục tiêu chính':'Story objective'):p.kind==='district'?(districtNames[p.id]?.[vi?0:1]??p.id):(kinds[p.kind]??p.kind)+' · '+Math.round(p.z)+'m';}
+ function updateOptions(data){
+  const entries=data.markers.filter(p=>Object.hasOwn(kinds,p.kind)).sort((a,b)=>a.z-b.z||a.kind.localeCompare(b.kind)||String(a.id).localeCompare(String(b.id)));
+  const choices=[['objective',vi?'Mục tiêu chính':'Story objective'],['none',vi?'Không theo dõi':'No tracking'],...entries.map(p=>[JSON.stringify([p.kind,p.id]),name(p)])];
+  if(!choices.some(([key])=>key===selection)){selection='none';}
+  const signature=JSON.stringify(choices);
+  if(signature!==optionsSignature){optionsSignature=signature;select.replaceChildren();for(const [key,text] of choices){const option=document.createElement('option');option.value=key;option.textContent=text;select.append(option);}}
+  select.value=selection;
+ }
+ select.onchange=()=>{selection=select.value;elapsed=1;};
+ reset.onclick=()=>{selection='objective';select.value=selection;elapsed=1;};
  toggle.onclick=close.onclick=()=>callback?.();
- function draw(canvas,bounds,data,yaw,detailed){
+ function draw(canvas,bounds,data,yaw,detailed,guide){
   const ctx=canvas.getContext('2d');if(!ctx)return;
   const w=canvas.width,h=canvas.height,project=p=>entryMapProjection(p,bounds,w,h,10);
   ctx.clearRect(0,0,w,h);ctx.fillStyle='#102522';ctx.fillRect(0,0,w,h);
@@ -31,14 +47,28 @@ export function createEntryMapReview(hud,locale){
    if(['objective','quest','loot'].includes(item.kind)){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.PI/4);ctx.fillRect(-size/2,-size/2,size,size);ctx.restore();}
    else{ctx.beginPath();ctx.arc(p.x,p.y,size,0,Math.PI*2);ctx.fill();}
   }
-  ctx.fillStyle='#d3dfd5';ctx.font='10px system-ui';ctx.textAlign='left';ctx.fillText('N ↑',8,13);
+  if(guide){
+   const player=data.markers.find(p=>p.kind==='player'),from=player&&project(player),to=project(guide);
+   if(from&&to){ctx.save();ctx.beginPath();ctx.rect(3,3,w-6,h-6);ctx.clip();ctx.strokeStyle=colors.waypoint;ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);ctx.stroke();ctx.setLineDash([]);
+    if(to.inside){ctx.beginPath();ctx.arc(to.x,to.y,8,0,Math.PI*2);ctx.stroke();}
+    else if(!detailed){const dx=to.x-from.x,dy=to.y-from.y,scale=Math.min((w/2-12)/Math.max(.01,Math.abs(dx)),(h/2-12)/Math.max(.01,Math.abs(dy)));const px=from.x+dx*scale,py=from.y+dy*scale;ctx.translate(px,py);ctx.rotate(Math.atan2(dy,dx)+Math.PI/2);ctx.fillStyle=colors.waypoint;ctx.beginPath();ctx.moveTo(0,-7);ctx.lineTo(5,4);ctx.lineTo(-5,4);ctx.closePath();ctx.fill();}
+    ctx.restore();}
+  }
+  ctx.fillStyle='#d3dfd5';ctx.font='10px system-ui';ctx.textAlign='left';ctx.fillText('+Z ↑',8,13);
  }
  function step(dt,read,run,yaw){
   elapsed+=Math.max(0,Math.min(.1,dt));if(elapsed<.15)return;elapsed=0;
   const data=read(),z=run.z,x=run.x;
-  draw(mini,{minX:x-13,maxX:x+13,minZ:z-13,maxZ:z+13},data,yaw,false);
-  if(open)draw(full,{minX:-21,maxX:21,minZ:4,maxZ:153},data,yaw,true);
-  report={open,markers:data.markers.length,updates:report.updates+1,limit:data.limit};
+  if(open)updateOptions(data);
+  const guide=entryMapGuide(run,data.markers,selection,yaw);
+  // A lost tracked target never silently changes to a different quest or NPC.
+  if(!guide&&selection!=='objective'&&selection!=='none'){selection='none';if(open)select.value=selection;}
+  guideText.hidden=!guide;
+  const direction=guide?Math.abs(guide.relative)<Math.PI/4?(vi?'Trước':'Ahead'):Math.abs(guide.relative)>Math.PI*3/4?(vi?'Sau':'Behind'):guide.relative>0?(vi?'Trái theo hướng mặt':'Left of facing'):(vi?'Phải theo hướng mặt':'Right of facing'):'';
+  if(guide)guideText.textContent=guide.arrived?(vi?'Đã đến gần':'Nearby'):(Math.round(guide.distance)+' m · '+direction);
+  draw(mini,{minX:x-13,maxX:x+13,minZ:z-13,maxZ:z+13},data,yaw,false,guide);
+  if(open)draw(full,{minX:-21,maxX:21,minZ:4,maxZ:153},data,yaw,true,guide);
+  report={open,markers:data.markers.length,updates:report.updates+1,limit:data.limit,selection,guide};
  }
  return {step,setOpen(value){open=value;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));elapsed=1;report.open=open;},setAllowed(value){toggle.disabled=!value;},onToggle(fn){callback=fn;},focus(){close.focus({preventScroll:true});},stats:()=>({...report}),dispose(){wrap.remove();panel.remove();callback=null;}};
 }

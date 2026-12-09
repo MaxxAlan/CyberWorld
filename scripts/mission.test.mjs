@@ -2187,3 +2187,15 @@ test('entry map projects north-up with equal metre scale and hides locked route 
  assert.equal(data.markers.some(x=>x.id==='locked'),false);assert.equal(data.markers.filter(x=>x.kind==='habitat').length,1);
  assert.equal(data.markers.filter(x=>x.kind==='player').length,1);
 });
+
+test('map guidance tracks selected unlocked markers and reports straight-line distance',()=>{
+ const run=rules.makeRun();run.step=4;run.x=0;run.z=65;
+ const data=rules.entryMapMarkers(run,{npcs:[{id:'m',x:3,z:69,occupation:'merchant'},{id:'locked',x:0,z:110,occupation:'merchant'}]});
+ const guide=rules.entryMapGuide(run,data.markers,JSON.stringify(['merchant','m']),0);
+ assert.equal(guide.distance,5);assert.equal(guide.arrived,false);
+ assert.ok(guide.relative>0);
+ assert.equal(rules.entryMapGuide(run,data.markers,JSON.stringify(['merchant','locked'])),null);
+ assert.equal(rules.entryMapGuide(run,data.markers,'none'),null);
+ assert.equal(rules.entryMapGuide(run,data.markers,'objective').id,'story-4');
+ run.x=3;run.z=68;assert.equal(rules.entryMapGuide(run,data.markers,JSON.stringify(['merchant','m'])).arrived,true);
+});

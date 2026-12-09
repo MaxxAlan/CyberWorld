@@ -10,6 +10,15 @@ export function entryMapProjection(point,bounds,width,height,padding=12){
  const scale=Math.min((width-2*padding)/(bounds.maxX-bounds.minX),(height-2*padding)/(bounds.maxZ-bounds.minZ));
  return {x:width/2+(point.x-(bounds.minX+bounds.maxX)/2)*scale,y:height/2-(point.z-(bounds.minZ+bounds.maxZ)/2)*scale,scale,inside:point.x>=bounds.minX&&point.x<=bounds.maxX&&point.z>=bounds.minZ&&point.z<=bounds.maxZ};
 }
+export function entryMapGuide(run,markers,selection='objective',yaw=0){
+ if(!run||!Number.isFinite(run.x)||!Number.isFinite(run.z)||!Array.isArray(markers))return null;
+ const allowed=['objective','quest','district','merchant','caravan','habitat','loot','checkpoint'];
+ const target=selection==='objective'?markers.find(p=>p.kind==='objective'):markers.find(p=>allowed.includes(p.kind)&&JSON.stringify([p.kind,p.id])===selection);
+ if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return null;
+ const dx=target.x-run.x,dz=target.z-run.z,distance=Math.hypot(dx,dz),bearing=Math.atan2(dx,dz);
+ const relative=Math.atan2(Math.sin(bearing-(Number.isFinite(yaw)?yaw:0)),Math.cos(bearing-(Number.isFinite(yaw)?yaw:0)));
+ return {id:target.id,kind:target.kind,x:target.x,z:target.z,distance,bearing,relative,arrived:distance<=2};
+}
 export function entryMapMarkers(run,{npcs=[],caravans=[],quest=null,habitats=false,loot=[]}={}){
  const limit=run.open?153:route[run.step]?.limit??0,markers=[];
  const add=(id,kind,x,z,extra={})=>{if(Number.isFinite(x)&&Number.isFinite(z)&&z>=4&&z<=limit)markers.push({id,kind,x,z,...extra});};
