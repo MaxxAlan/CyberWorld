@@ -82,3 +82,19 @@ export function createVillageTerrainCache(layout,chunks){
  }
  return {read,merge(chunks,detail='coarse'){if(disposed)return null;return mergeVillageTerrain(layout,chunks,detail,chunk=>read(chunk,detail));},stats:()=>({entries:entries.size,maxEntries:owned.size*2,hits,misses,bytes,disposed}),dispose(){if(disposed)return;disposed=true;entries.clear();owned.clear();bytes=0;}};
 }
+
+// Detached, lease-local fine-chunk resources. Retain only the most recent two
+// by default; eviction destroys GPU resources through the supplied callback.
+export function createIdleChunkPool(destroy,capacity=2){
+ if(!Number.isInteger(capacity)||capacity<0)throw new RangeError('Invalid idle chunk capacity');
+ const idle=new Map();let hits=0,misses=0,evictions=0,disposed=false;
+ function take(id){if(disposed)return null;if(!idle.has(id)){misses++;return null;}const resource=idle.get(id);idle.delete(id);hits++;return resource;}
+ function put(id,resource){
+  if(disposed||capacity===0){destroy(resource);return;}
+  if(idle.has(id)){if(idle.get(id)===resource)return;destroy(idle.get(id));idle.delete(id);}
+  idle.set(id,resource);
+  while(idle.size>capacity){const [old,value]=idle.entries().next().value;idle.delete(old);destroy(value);evictions++;}
+ }
+ function dispose(){if(disposed)return;disposed=true;for(const resource of idle.values())destroy(resource);idle.clear();}
+ return {take,put,dispose,stats:()=>({idle:idle.size,capacity,hits,misses,evictions,disposed})};
+}

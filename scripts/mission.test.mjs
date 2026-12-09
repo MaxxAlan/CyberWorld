@@ -2399,3 +2399,20 @@ test('village CPU terrain cache reuses bounded typed buffers and releases them w
  const merged=cache.merge(chunks.slice(0,7));assert.equal(merged.triangles,560);assert.equal(cache.stats().misses,32);assert.equal(cache.stats().hits,39);
  cache.dispose();cache.dispose();assert.equal(cache.stats().entries,0);assert.equal(cache.stats().bytes,0);assert.equal(cache.read(chunks[0]),null);assert.equal(cache.merge(chunks),null);
 });
+
+test('idle chunk pool reuses detached resources and bounds GPU resource lifetime',async()=>{
+ const {createIdleChunkPool,createChunkCache}=await import('../assets/world-chunks.mjs');
+ const destroyed=[],created=[],pool=createIdleChunkPool(r=>destroyed.push(r),2);
+ const cache=createChunkCache(['a','b','c','d'].map(id=>({id})),c=>pool.take(c.id)??(created.push({id:c.id}),created.at(-1)),r=>pool.put(r.id,r));
+ assert.equal(cache.update(['a','b']),true);
+ assert.equal(cache.update(['b','c']),true);
+ assert.equal(cache.update(['a','c']),true);
+ assert.equal(created.length,3);assert.equal(pool.stats().hits,1);
+ assert.equal(cache.update(['d']),true);
+ assert.equal(pool.stats().idle,2);assert.equal(pool.stats().evictions,1);
+ assert.equal(destroyed.length,1);
+ cache.dispose();pool.dispose();pool.dispose();
+ assert.equal(pool.stats().idle,0);assert.equal(destroyed.length,created.length);assert.equal(new Set(destroyed).size,created.length);
+ assert.equal(pool.take('a'),null);
+ const zero=createIdleChunkPool(r=>destroyed.push(r),0);const extra={id:'x'};zero.put('x',extra);assert.equal(destroyed.at(-1),extra);assert.equal(zero.stats().idle,0);
+});
