@@ -2789,3 +2789,13 @@ test('White Gate preview access requires a valid completed checkpoint and recipr
  const l=g.generateWorldLayout('village-01',{entryComplete:true}),a=n.entryPreviewArrival(l,true);assert.ok(a&&n.worldWalkable(l,a.x,a.z));assert.equal(n.previewPortalNearby(l,{x:0,z:-41})?.to,'entry');
  assert.equal(n.previewPortalNearby(g.generateWorldLayout('village-01'),{x:0,z:-41}),null);
 });
+
+test('cave encounters persist one-time trophies across all generated caves',async()=>{
+ const {WORLD_MAPS}=await import('../assets/world-map.mjs'),{generateWorldLayout}=await import('../assets/world-generation.mjs'),{createCaveEncounter,worldWalkable}=await import('../assets/world-navigation.mjs');
+ const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};
+ for(const node of WORLD_MAPS.filter(x=>x.kind==='cave')){
+  const l=generateWorldLayout(node.id),c=createCaveEncounter(l,storage,()=>true);
+  for(const p of l.rooms.slice(1)){assert.ok(worldWalkable(l,p.x,p.z));const max=c.stats().enemies.find(e=>e.id===p.id).maxHP;for(let i=0;i<max/25;i++){assert.equal(c.strike(p),true);for(let j=0;j<6;j++)c.step(.1,l.spawn);}assert.equal(c.collect(p),true);assert.equal(c.collect(p),false);}
+  const reload=createCaveEncounter(l,storage,()=>true);assert.equal(reload.stats().defeated,4);assert.equal(reload.stats().trophies,4);
+ }
+});

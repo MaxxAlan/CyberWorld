@@ -118,3 +118,57 @@ export function entryPreviewArrival(layout,entryComplete){
  const x=p.x,z=p.z+5;
  return worldWalkable(layout,x,z)?{x,z,y:worldSurfaceHeight(layout,x,z)}:null;
 }
+
+export const CAVE_PROGRESS_PREFIX='cyberworld-cave-progress-v1:';
+export function createCaveEncounter(layout,storage,canWrite=()=>false){
+ if(layout?.kind!=='cave')return null;
+ const key=CAVE_PROGRESS_PREFIX+layout.id;
+ const enemies=layout.rooms.slice(1).map((r,i)=>({id:r.id,x:r.x,z:r.z,maxHP:i===3?100:50,hp:i===3?100:50,phase:'idle',timer:0,collected:false}));
+ let hp=100,cooldown=0,dodge=0,dodgeCooldown=0,status='ready',readOnly=false;
+ function snapshot(){return {version:1,seed:layout.seed,defeated:enemies.filter(e=>e.hp===0).map(e=>e.id),collected:enemies.filter(e=>e.collected).map(e=>e.id)};}
+ try{
+  const raw=storage.getItem(key);
+  if(raw!==null){
+   if(typeof raw!=='string'||raw.length>1024)throw Error('invalid cave save');
+   const s=JSON.parse(raw),valid=ids=>Array.isArray(ids)&&new Set(ids).size===ids.length&&ids.every(id=>enemies.some(e=>e.id===id));
+   if(s?.version!==1||s.seed!==layout.seed||!valid(s.defeated)||!valid(s.collected)||!s.collected.every(id=>s.defeated.includes(id)))throw Error('invalid cave save');
+   for(const e of enemies){if(s.defeated.includes(e.id)){e.hp=0;e.phase='dead';}e.collected=s.collected.includes(e.id);}
+  }
+ }catch{readOnly=true;status='invalid-save';}
+ function persist(next){
+  if(readOnly)return false;
+  if(!canWrite())return true; // practice only; never writes
+  const raw=JSON.stringify(next);
+  try{storage.setItem(key,raw);}catch{}
+  try{if(storage.getItem(key)===raw){status='saved';return true;}}catch{}
+  status='save-unconfirmed';readOnly=true;return false;
+ }
+ const dist=(p,e)=>Math.hypot(p.x-e.x,p.z-e.z);
+ const near=(p,filter,range)=>finite(p)&&worldWalkable(layout,p.x,p.z)?enemies.filter(filter).map(e=>({e,d:dist(p,e)})).filter(q=>q.d<=range).sort((a,b)=>a.d-b.d||a.e.id.localeCompare(b.e.id))[0]?.e??null:null;
+ function strike(p){
+  if(hp<=0||cooldown>0||dodge>0||readOnly)return false;
+  const e=near(p,e=>e.hp>0,2.5);if(!e)return false;
+  const nextHP=Math.max(0,e.hp-25);
+  if(nextHP===0){const next=snapshot();next.defeated.push(e.id);if(!persist(next))return false;}
+  cooldown=.5;e.hp=nextHP;if(!e.hp){e.phase='dead';e.timer=0;}return true;
+ }
+ function evade(){if(hp<=0||dodgeCooldown>0||readOnly)return false;dodge=.42;dodgeCooldown=1.1;return true;}
+ function collect(p){
+  if(hp<=0||readOnly)return false;
+  const e=near(p,e=>!e.hp&&!e.collected,2.5);if(!e)return false;
+  const next=snapshot();next.collected.push(e.id);if(!persist(next))return false;e.collected=true;return true;
+ }
+ function step(dt,p){
+  if(!finite(p)||!Number.isFinite(dt)||hp<=0||readOnly)return;
+  dt=Math.max(0,Math.min(.1,dt));cooldown=Math.max(0,cooldown-dt);dodge=Math.max(0,dodge-dt);dodgeCooldown=Math.max(0,dodgeCooldown-dt);
+  for(const e of enemies){
+   if(!e.hp)continue;
+   if(e.phase==='idle'){if(dist(p,e)<=3.2){e.phase='warn';e.timer=.8;}continue;}
+   e.timer-=dt;if(e.timer>0)continue;
+   if(e.phase==='warn'){if(dist(p,e)<=3.2&&dodge<=0)hp=Math.max(0,hp-(e.maxHP===100?24:16));e.phase='recover';e.timer=1.2;}
+   else{e.phase='idle';e.timer=0;}
+  }
+ }
+ function retry(){hp=100;cooldown=dodge=dodgeCooldown=0;for(const e of enemies)if(e.hp){e.hp=e.maxHP;e.phase='idle';e.timer=0;}}
+ return {strike,evade,collect,step,retry,stats:()=>({hp,dodge:dodge>0,ready:!readOnly,status,defeated:enemies.filter(e=>!e.hp).length,trophies:enemies.filter(e=>e.collected).length,enemies:enemies.map(e=>({...e}))})};
+}
