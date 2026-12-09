@@ -1,3 +1,4 @@
+import {loadRedundantSave,writeRedundantSave} from './rules.mjs';
 // Bounded local knowledge graph for one generated village. Preview IDs are
 // not persistent NPC population addresses. Only bounded local greeting history is saved.
 export const VILLAGE_KNOWLEDGE_PREFIX='cyberworld-village-knowledge-v1:';
@@ -50,4 +51,23 @@ export function villageDialogue(context,activity,topic='greet',locale='en'){
  const role=roles[p.role]??p.role,household=context.edges.filter(e=>e.kind==='household').length,colleagues=context.edges.filter(e=>e.kind==='colleague').length;
  const lines=vi?{greet:(r.level==='friendly'?'Chào người bạn cũ. ':'Chào lữ khách. ')+'Tôi là '+role+', đang '+(activities[activity]??activity)+'.',work:'Nơi làm việc của tôi: '+p.work+'.',home:'Nhà của tôi: '+p.home+'.',relations:'Tôi có '+household+' người cùng nhà và '+colleagues+' đồng nghiệp.',memory:'Tôi nhớ '+r.visits+' lần chào hỏi của bạn.'}:{greet:(r.level==='friendly'?'Welcome back, friend. ':'Greetings, traveler. ')+'I am a '+role+', currently '+(activities[activity]??activity)+'.',work:'My workplace is '+p.work+'.',home:'My home is '+p.home+'.',relations:'I share a home with '+household+' residents and work with '+colleagues+' colleagues.',memory:'I remember '+r.visits+' greetings from you.'};
  return {id:p.id,name:(vi?'Cư dân ':'Resident ')+String(p.number).padStart(2,'0'),role,activity:activities[activity]??activity,trust:r.score,line:lines[topic]};
+}
+
+export const VILLAGE_SAVE_LIMIT=65536;
+// One bounded save session per active village. Never evict other villages
+// to make space; the caller can keep the current map when a write fails.
+export function createVillageSaveSession(storage,id,residents){
+ if(!/^village-(?:0[1-9]|[12][0-9]|30)$/.test(id)||!residents)throw Error('Invalid village save session');
+ const key=VILLAGE_KNOWLEDGE_PREFIX+id;
+ const loaded=loadRedundantSave(storage,key,raw=>residents.restoreData(raw),VILLAGE_SAVE_LIMIT);
+ let status=loaded.result===null?loaded.source:'restored',writes=0,failures=0,committed=JSON.stringify(residents.saveData()),repair=loaded.result!==null;
+ function flush(force=false){
+  const raw=JSON.stringify(residents.saveData()),dirty=raw!==committed;
+  if(!dirty&&!(force&&repair))return true;
+  // Never replace invalid records automatically.
+  if(loaded.source==='invalid'){status='invalid';return false;}
+  try{writeRedundantSave(storage,key,raw,VILLAGE_SAVE_LIMIT);committed=raw;repair=false;writes++;status='saved';return true;}
+  catch{failures++;status='unavailable';return false;}
+ }
+ return {flush,stats:()=>({status,source:loaded.source,writes,failures,dirty:JSON.stringify(residents.saveData())!==committed,repair,limit:VILLAGE_SAVE_LIMIT})};
 }

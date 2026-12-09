@@ -2562,3 +2562,22 @@ test('redundant character, quickbar and world saves recover through actual schem
   const b=JSON.parse(s.getItem(key+'.backup'));b.payload+=' ';s.setItem(key+'.backup',JSON.stringify(b));assert.equal(r.loadRedundantSave(s,key,restore,limit).source,'invalid');
  }
 });
+
+test('village save sessions isolate 30 villages and recover validated backups',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents}=await import('../assets/world-residents.mjs');
+ const {createVillageSaveSession,VILLAGE_KNOWLEDGE_PREFIX}=await import('../assets/world-knowledge.mjs');
+ const map=new Map(),storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v)};
+ for(let i=1;i<=30;i++){
+  const id='village-'+String(i).padStart(2,'0'),layout=generateWorldLayout(id),resident=createVillageResidents(layout);
+  const session=createVillageSaveSession(storage,id,resident),first=resident.snapshot()[0];
+  resident.talk(first,first.id,'greet');assert.equal(session.flush(),true);assert.equal(session.stats().writes,1);
+  assert.equal(session.flush(true),true);assert.equal(session.stats().writes,1);
+  const key=VILLAGE_KNOWLEDGE_PREFIX+id;storage.setItem(key,'broken');
+  const fresh=createVillageResidents(layout),recovered=createVillageSaveSession(storage,id,fresh);
+  assert.equal(recovered.stats().source,'backup');assert.equal(fresh.saveData().knowledge.length,1);assert.equal(recovered.flush(true),true);
+ }
+ assert.equal(map.size,60);
+ const id='village-01',resident=createVillageResidents(generateWorldLayout(id)),blocked={...storage,setItem(){throw Error('quota');}},session=createVillageSaveSession(blocked,id,resident);
+ resident.step(.1);const first=resident.snapshot()[1];resident.talk(first,first.id,'greet');assert.equal(session.flush(),false);assert.equal(session.stats().dirty,true);assert.equal(map.size,60);
+});
