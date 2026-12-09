@@ -1460,3 +1460,24 @@ test('boss damage feedback distinguishes actual damage, victory and checkpoint r
  assert.equal(rules.bossDamageConfirmed(null,75,4,4),false);
  assert.equal(rules.bossDamageConfirmed(75,75,4,4),false);
 });
+
+test('directional dodge locks a normalized camera-space direction and preserves neutral dodge',()=>{
+ const direction=rules.dodgeDirection(rules.cameraVector(1,1,.4));
+ assert.ok(Math.abs(Math.hypot(direction.x,direction.z)-1)<1e-9);
+ assert.deepEqual(rules.dodgeDirection({x:0,z:0}),{x:0,z:0});
+ assert.deepEqual(rules.dodgeDirection({x:NaN,z:0}),{x:0,z:0});
+ const r=makeRun();action(r,'dodge');
+ rules.moveDodge(r,{x:0,z:0},.1);assert.equal(r.z,6);
+ rules.moveDodge(r,{x:0,z:1},.1);
+ assert.ok(Math.abs(r.z-6.72)<1e-8);
+});
+test('directional dodge cannot bypass mission gates or move beyond its remaining duration',()=>{
+ const r=makeRun();r.z=route[0].limit-.1;action(r,'dodge');
+ rules.moveDodge(r,{x:0,z:1},.1);assert.equal(r.z,route[0].limit);
+ r.z=10;r.dodge=.025;rules.moveDodge(r,{x:0,z:1},.1);
+ assert.ok(Math.abs(r.z-10.18)<1e-8);
+ r.dodge=0;rules.moveDodge(r,{x:0,z:1},.1);
+ assert.ok(Math.abs(r.z-10.18)<1e-8);
+ r.dodge=.55;r.choice='offer';rules.moveDodge(r,{x:0,z:1},.1);
+ assert.ok(Math.abs(r.z-10.18)<1e-8);
+});

@@ -121,6 +121,22 @@ export function locomotionVelocity(previous,input,dt,blocked=false){
  if(!active&&Math.hypot(vx,vz)<.015)return {x:0,z:0};
  return {x:vx,z:vz};
 }
+// Capture a normalized world-space roll direction at dodge initiation.
+// Neutral input keeps the existing in-place evade.
+export function dodgeDirection(input){
+ if(!input||!Number.isFinite(input.x)||!Number.isFinite(input.z))return {x:0,z:0};
+ const length=Math.hypot(input.x,input.z);
+ return length>.001?{x:input.x/length,z:input.z/length}:{x:0,z:0};
+}
+// Move through the authoritative route constraints in small substeps.
+// The roll consumes only the active portion of the existing dodge timer.
+export function moveDodge(r,direction,dt){
+ const seconds=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0,Number.isFinite(r.dodge)?r.dodge:0));
+ const dir=dodgeDirection(direction);
+ if(seconds===0||r.choice||r.complete||r.hp<=0)return;
+ const count=Math.max(1,Math.ceil(seconds/.025));
+ for(let i=0;i<count;i++)move(r,dir.x,dir.z,seconds*1.2/count);
+}
 export function move(r,dx,dz,dt){
  if(r.complete||r.choice)return;
  const speed=6*dt/Math.max(1,Math.hypot(dx,dz)),limit=r.open?153:route[r.step].limit;

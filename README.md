@@ -1419,3 +1419,7 @@ Previously queued runs may still finish. No CI pass is claimed for unchecked rev
 ### V1.43 — Combat readability
 
 Warning and exposed-core meters are derived from the existing fight timer, not an independent clock. The warning ring uses the local terrain height and increases opacity as the warning ends; it is a visual cue, not a new collision radius. Guard is accessible by touch during fights, matching the existing keyboard action. Boss damage effects no longer treat checkpoint reset or a lost fight as victory. Added unit-test contracts; no CI run or visual acceptance is claimed under the V2.0 hold.
+
+### V1.44 — Directional dodge
+
+Hold a movement direction on keyboard or touch while activating dodge to capture a world-space roll direction. The direction is locked for the existing 0.55-second evade and uses 1.2 times walk speed through the same route collision rules, split into small substeps. Neutral dodge stays in place. Ordinary steering is suspended during the roll; loss of input focus cancels displacement without extending the evade timer. The save schema and combat hit timing remain unchanged. Regression tests are staged for the consolidated V2.0 acceptance only; no CI has been requested.
