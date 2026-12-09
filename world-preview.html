@@ -5,7 +5,7 @@
 *{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
 #pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
 #dialogue{position:fixed;right:12px;bottom:16px;width:min(25rem,calc(100% - 24px));background:#102522f5;border:1px solid #8a9d85;border-radius:6px;padding:12px;z-index:3}#dialogue[hidden]{display:none}#topics{display:flex;flex-wrap:wrap;gap:5px}#dialogue p{margin:8px 0}#dialogue button{min-height:44px;margin-top:4px}
-</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><button id="reloadContext" type="button" hidden>Reload preview</button>
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><button id="reloadContext" type="button" hidden>Reload preview</button>
 <script type="module">
 import {WORLD_MAPS,villageMerchantDialogue} from './assets/world-map.mjs';
 import {createWorldQuality,createWorldContextGate} from './assets/world-streaming.mjs';
@@ -39,13 +39,31 @@ try{
  function refreshMarket(){
   economySession.update();const market=economySession.stock(lease?.layout.id),quote=economySession.market(lease?.layout.id),e=economySession.stats();
   const cargo=market?economySession.shipments(lease.layout.id):[];cargoOrders=cargo;syncCargo();
+  const bag=economySession.player();el('walletStatus').textContent=market?(vi?'Ví: ':'Wallet: ')+bag.wallet+' · '+Object.entries(bag.inventory).map(([g,n])=>g+': '+n).join(' · '):'';
+  refreshTrade();
   el('cargoStatus').textContent=market?(vi?'Đơn vận chuyển (mô phỏng): ':'Shipment orders (simulation): ')+cargo.length+' · '+cargo.map(o=>o.good+' × '+o.amount+' → '+o.buyer+' ('+Math.max(0,o.arrival-e.hour)+'h)').join(' · '):'';
   el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n+' ('+quote.prices[g]+(vi?' xu':' coins')+')').join(' · ')+(vi?' · Ngân quỹ: ':' · Treasury: ')+quote.balance+(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):'';
  }
  function restoreResidents(){residentSave='none';residentSession=null;residentSaveStats=null;saveElapsed=0;if(!residents)return;residentSession=createVillageSaveSession(storage,lease.layout.id,residents);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;}
  function saveResidents(force=false){if(!residentSession)return true;const ok=residentSession.flush(force);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;if(!ok)status.textContent=vi?'Không thể lưu dữ liệu làng; dữ liệu cũ được giữ lại.':'Village save failed; existing records retained.';return ok;}
  const talkButton=el('talk'),dialogue=el('dialogue'),topics=el('topics');talkButton.textContent=vi?'E · Trò chuyện':'E · Talk';el('dialogueClose').textContent=vi?'Đóng':'Close';
- function closeTalk(){talking=null;dialogue.hidden=true;}
+ let activeQuote=null;
+ function refreshTrade(){
+  const merchant=talking?.startsWith('merchant:')&&cargoReview?.nearby(player,talking);
+  activeQuote=merchant?economySession.playerQuote(lease.layout.id,talking):null;
+  const q=activeQuote;el('merchantTrade').hidden=!q;if(!q)return;
+  el('tradeQuote').textContent=(vi?'Kho làng: ':'Village stock: ')+q.available+' '+q.good+' · '+(vi?'Đang sở hữu: ':'Owned: ')+q.owned;
+  el('tradeBuy').textContent=(vi?'Mua 1 · ':'Buy 1 · ')+q.buy;el('tradeSell').textContent=(vi?'Bán 1 · ':'Sell 1 · ')+q.sell;
+  el('tradeBuy').disabled=q.available<1||q.wallet<q.buy||q.owned>=40;
+  el('tradeSell').disabled=q.owned<1||q.treasury<q.sell||q.space<1;
+ }
+ function trade(direction){
+  const q=activeQuote,id=talking;if(!q||!id||!walking||!contextGate.ready())return;
+  const result=economySession.trade(lease.layout.id,id,direction,1,q[direction],q.depart,()=>{cargoOrders=economySession.shipments(lease.layout.id);syncCargo();return !!cargoReview?.nearby(player,id);});
+  refreshMarket();el('tradeResult').textContent=result.ok?(vi?'Giao dịch thành công.':'Trade complete.'):(vi?'Giao dịch không thành công. Kiểm tra giá, khoảng cách hoặc lưu trữ.':'Trade failed. Check quote, distance or storage.');
+ }
+ el('tradeBuy').onclick=()=>trade('buy');el('tradeSell').onclick=()=>trade('sell');
+ function closeTalk(){talking=null;dialogue.hidden=true;activeQuote=null;el('merchantTrade').hidden=true;el('tradeResult').textContent='';}
  function nearbyNPC(){return cargoReview?.nearby(player)??residents?.nearby(player)??null;}
  function showTalk(topic='greet'){
   const id=talking??nearbyNPC(),merchant=id?.startsWith('merchant:');
@@ -53,7 +71,7 @@ try{
   if(!line){closeTalk();return;}
   talking=id;if(!merchant)saveResidents();clear();dialogue.hidden=false;
   for(const b of topics.querySelectorAll('button'))b.hidden=b.dataset.kind!==(merchant?'merchant':'resident');
-  el('npcName').textContent=line.name+' · '+line.role+(merchant?'':' · '+(vi?'Tin cậy ':'Trust ')+line.trust);el('npcLine').textContent=line.line;
+  el('npcName').textContent=line.name+' · '+line.role+(merchant?'':' · '+(vi?'Tin cậy ':'Trust ')+line.trust);el('npcLine').textContent=line.line;refreshTrade();
  }
  talkButton.onclick=()=>showTalk();el('dialogueClose').onclick=()=>{closeTalk();stage.focus({preventScroll:true});};
  for(const [topic,label] of Object.entries(vi?{greet:'Chào hỏi',work:'Công việc',home:'Nhà ở',relations:'Quan hệ',memory:'Trí nhớ'}:{greet:'Greet',work:'Work',home:'Home',relations:'Relations',memory:'Memory'})){const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.kind='resident';b.onclick=()=>showTalk(topic);topics.append(b);}

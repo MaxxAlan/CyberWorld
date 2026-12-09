@@ -2637,7 +2637,7 @@ test('village markets conserve coins and goods, price scarcity and migrate old s
  for(let i=0;i<100;i++){assert.equal(e.advance(24),24);const s=e.stats();for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);assert.equal(s.money,36000);assert.ok(e.snapshot().coins.every(r=>r.balance>=0));}
  const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
  const bad=JSON.parse(raw);bad.coins[0].balance++;assert.equal(fresh.restore(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.snapshot()),raw);
- const old=createVillageEconomy().snapshot();old.version=1;delete old.pending;delete old.coins;delete old.tradeValue;delete old.tradeCount;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().money,36000);assert.equal(fresh.stats().tradeValue,0);
+ const old=createVillageEconomy().snapshot();old.version=1;delete old.player;delete old.pending;delete old.coins;delete old.tradeValue;delete old.tradeCount;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().money,36000);assert.equal(fresh.stats().tradeValue,0);
  assert.ok(e.stats().tradeCount>0);assert.ok(e.stats().transferred.medicine>0);
 });
 
@@ -2667,6 +2667,16 @@ test('merchant identities and bounded ledgers persist without duplicating trade 
  for(let i=0;i<100;i++){e.advance(24);const s=e.stats(),h=profiles.map(p=>e.merchantContext(p.id).history);assert.equal(h.reduce((n,v)=>n+v.deliveries,0),s.tradeCount);assert.equal(h.reduce((n,v)=>n+v.value,0),s.tradeValue);assert.equal(s.money,36000);for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);}
  const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
  const bad=JSON.parse(raw);bad.merchants[0].units=1e9;assert.equal(fresh.restore(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.snapshot()),raw);
- const old=JSON.parse(raw);old.version=3;delete old.merchants;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().activeMerchants,0);assert.equal(fresh.stats().tradeCount,e.stats().tradeCount);
+ const old=JSON.parse(raw);old.version=3;old.coins[0].balance+=old.player.wallet;delete old.player;delete old.merchants;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().activeMerchants,0);assert.equal(fresh.stats().tradeCount,e.stats().tradeCount);
  const p=profiles.find(p=>e.merchantContext(p.id).history.deliveries>0);assert.match(villageMerchantDialogue(e.merchantContext(p.id),'history','vi').line,/xu/);
+});
+
+test('village player purchases conserve money and goods and reject stale quotes',async()=>{
+ const {createVillageEconomy,VILLAGE_GOODS}=await import('../assets/world-map.mjs');
+ const e=createVillageEconomy();e.advance(1);const o=e.shipments()[0],id='merchant:'+o.road+':'+o.good;
+ let q=e.playerQuote(o.seller,id);assert.equal(e.tradePlayer(o.seller,id,'buy',1,q.buy,q.depart).ok,true);
+ q=e.playerQuote(o.seller,id);assert.equal(q.owned,1);assert.equal(e.tradePlayer(o.seller,id,'sell',1,q.sell,q.depart).ok,true);
+ assert.equal(e.tradePlayer(o.seller,id,'sell',1,q.sell,q.depart).ok,false);
+ assert.equal(e.stats().money,36000);for(const g of VILLAGE_GOODS)assert.equal(e.stats().total[g],1800+e.stats().produced[g]-e.stats().consumed[g]);
+ const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
 });

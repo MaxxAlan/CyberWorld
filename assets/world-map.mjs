@@ -43,6 +43,7 @@ export function worldMapStats(){return {regions:WORLD_REGIONS.length,villages:WO
 export const VILLAGE_GOODS=Object.freeze(['food','wood','ore','medicine']);
 export const VILLAGE_STOCK_CAP=240;
 export const VILLAGE_INITIAL_COINS=1200;
+export const VILLAGE_PLAYER_CAP=40;
 const villageBasePrices=Object.freeze({food:4,wood:6,ore:10,medicine:12});
 export function villageMarketPrice(good,stock){
  if(!Object.hasOwn(villageBasePrices,good)||!Number.isSafeInteger(stock)||stock<0||stock>VILLAGE_STOCK_CAP)return null;
@@ -68,13 +69,15 @@ export function villageMerchantDialogue(context,topic='greet',locale='en'){
 export function createVillageEconomy(){
  let hour=0,stocks=new Map(economyVillages.map(m=>[m.id,goodsRow(60)])),produced=goodsRow(0),consumed=goodsRow(0),transferred=goodsRow(0);
  let coins=new Map(economyVillages.map(m=>[m.id,VILLAGE_INITIAL_COINS])),tradeValue=0,tradeCount=0,pending=new Map(),merchantLedger=new Map();
+ let wallet=100,inventory=goodsRow(0);
+ coins.set(economyVillages[0].id,coins.get(economyVillages[0].id)-wallet);
  const roadIndex=new Map(economyRoads.map(r=>[r.id,r]));
  const shipmentKey=(road,good)=>road+':'+good;
  const duration=road=>road.kind==='regional-road'?2:1;
  const reserved=(id,g,orders=pending)=>[...orders.values()].reduce((n,o)=>n+(o.buyer===id&&o.good===g?o.amount:0),0);
  const cargo=(g,orders=pending)=>[...orders.values()].reduce((n,o)=>n+(o.good===g?o.amount:0),0);
  const escrow=(orders=pending)=>[...orders.values()].reduce((n,o)=>n+o.amount*o.price,0);
- const total=()=>Object.fromEntries(VILLAGE_GOODS.map(g=>[g,[...stocks.values()].reduce((s,row)=>s+row[g],0)+cargo(g)]));
+ const total=()=>Object.fromEntries(VILLAGE_GOODS.map(g=>[g,[...stocks.values()].reduce((s,row)=>s+row[g],0)+cargo(g)+inventory[g]]));
  function advance(hours){
   if(!Number.isSafeInteger(hours)||hours<=0)return 0;
   const count=Math.min(hours,24,1000000-hour);
@@ -114,10 +117,30 @@ export function createVillageEconomy(){
   }
   return count;
  }
- function snapshot(){return {version:4,hour,stocks:economyVillages.map(m=>({id:m.id,...stocks.get(m.id)})),produced:{...produced},consumed:{...consumed},transferred:{...transferred},coins:economyVillages.map(m=>({id:m.id,balance:coins.get(m.id)})),tradeValue,tradeCount,pending:[...pending.values()].map(o=>({...o})),merchants:[...merchantLedger].sort(([a],[b])=>a.localeCompare(b)).map(([key,h])=>({key,...h}))};}
+ function playerQuote(id,merchant){
+  const context=merchantContext(merchant),row=stocks.get(id);
+  if(!row||!context?.shipment||!context.profile.villages.includes(id))return null;
+  const good=context.profile.good,base=villageMarketPrice(good,row[good]);
+  return {good,buy:base,sell:Math.max(1,Math.floor(base*.8)),available:row[good],owned:inventory[good],wallet,treasury:coins.get(id),space:VILLAGE_STOCK_CAP-row[good]-reserved(id,good),depart:context.shipment.depart};
+ }
+ function tradePlayer(id,merchant,direction,quantity,expectedPrice,expectedDepart){
+  const q=playerQuote(id,merchant);
+  if(!q||!['buy','sell'].includes(direction)||!Number.isSafeInteger(quantity)||quantity<1||quantity>8)return {ok:false,reason:'invalid'};
+  if(q[direction]!==expectedPrice||q.depart!==expectedDepart)return {ok:false,reason:'stale'};
+  const value=q[direction]*quantity,row=stocks.get(id);
+  if(direction==='buy'){
+   if(q.available<quantity||q.wallet<value||q.owned+quantity>VILLAGE_PLAYER_CAP)return {ok:false,reason:'insufficient'};
+   row[q.good]-=quantity;inventory[q.good]+=quantity;wallet-=value;coins.set(id,q.treasury+value);
+  }else{
+   if(q.owned<quantity||q.treasury<value||q.space<quantity)return {ok:false,reason:'insufficient'};
+   row[q.good]+=quantity;inventory[q.good]-=quantity;wallet+=value;coins.set(id,q.treasury-value);
+  }
+  return {ok:true,good:q.good,quantity,value,direction};
+ }
+ function snapshot(){return {version:5,hour,stocks:economyVillages.map(m=>({id:m.id,...stocks.get(m.id)})),produced:{...produced},consumed:{...consumed},transferred:{...transferred},coins:economyVillages.map(m=>({id:m.id,balance:coins.get(m.id)})),tradeValue,tradeCount,pending:[...pending.values()].map(o=>({...o})),merchants:[...merchantLedger].sort(([a],[b])=>a.localeCompare(b)).map(([key,h])=>({key,...h})),player:{wallet,inventory:{...inventory}}};}
  function restore(raw){
   if(typeof raw!=='string'||raw.length>32768)return false;
-  try{const s=JSON.parse(raw);if(![1,2,3,4].includes(s?.version)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>1000000||!Array.isArray(s.stocks)||s.stocks.length!==economyVillages.length)return false;
+  try{const s=JSON.parse(raw);if(![1,2,3,4,5].includes(s?.version)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>1000000||!Array.isArray(s.stocks)||s.stocks.length!==economyVillages.length)return false;
    const next=new Map();
    for(const row of s.stocks){if(!row||!stocks.has(row.id)||next.has(row.id)||!VILLAGE_GOODS.every(g=>Number.isSafeInteger(row[g])&&row[g]>=0&&row[g]<=VILLAGE_STOCK_CAP))return false;next.set(row.id,Object.fromEntries(VILLAGE_GOODS.map(g=>[g,row[g]])));}
    const nextPending=new Map();
@@ -130,20 +153,25 @@ export function createVillageEconomy(){
      nextPending.set(key,{road:o.road,good:o.good,seller:o.seller,buyer:o.buyer,amount:o.amount,price:o.price,depart:o.depart,arrival:o.arrival});
     }
    }
+   const nextInventory=goodsRow(0);let nextWallet=0;
+   if(s.version===5){
+    if(!Number.isSafeInteger(s.player?.wallet)||s.player.wallet<0||s.player.wallet>36000||!VILLAGE_GOODS.every(g=>Number.isSafeInteger(s.player?.inventory?.[g])&&s.player.inventory[g]>=0&&s.player.inventory[g]<=VILLAGE_PLAYER_CAP))return false;
+    nextWallet=s.player.wallet;for(const g of VILLAGE_GOODS)nextInventory[g]=s.player.inventory[g];
+   }
    for(const [id,row] of next)for(const g of VILLAGE_GOODS)if(row[g]+reserved(id,g,nextPending)>VILLAGE_STOCK_CAP)return false;
    for(const g of VILLAGE_GOODS){
     if(!['produced','consumed','transferred'].every(k=>Number.isSafeInteger(s[k]?.[g])&&s[k][g]>=0&&s[k][g]<=s.hour*300))return false;
-    if([...next.values()].reduce((n,row)=>n+row[g],0)+cargo(g,nextPending)!==1800+s.produced[g]-s.consumed[g])return false;
+    if([...next.values()].reduce((n,row)=>n+row[g],0)+cargo(g,nextPending)+nextInventory[g]!==1800+s.produced[g]-s.consumed[g])return false;
    }
    const nextCoins=new Map(economyVillages.map(m=>[m.id,VILLAGE_INITIAL_COINS]));
    if(s.version>=2){
     if(!Array.isArray(s.coins)||s.coins.length!==economyVillages.length||!Number.isSafeInteger(s.tradeValue)||s.tradeValue<0||s.tradeValue>s.hour*29*4*8*36||!Number.isSafeInteger(s.tradeCount)||s.tradeCount<0||s.tradeCount>s.hour*29*4)return false;
     const seen=new Set();
     for(const row of s.coins){if(!row||!nextCoins.has(row.id)||seen.has(row.id)||!Number.isSafeInteger(row.balance)||row.balance<0||row.balance>36000)return false;seen.add(row.id);nextCoins.set(row.id,row.balance);}
-    if([...nextCoins.values()].reduce((a,b)=>a+b,0)+escrow(nextPending)!==36000)return false;
+    if([...nextCoins.values()].reduce((a,b)=>a+b,0)+escrow(nextPending)+nextWallet!==36000)return false;
    }
    const nextLedger=new Map();
-   if(s.version===4){
+   if(s.version>=4){
     if(!Array.isArray(s.merchants)||s.merchants.length>merchantRegistry.size)return false;
     let count=0,value=0;const units=goodsRow(0);
     for(const row of s.merchants){
@@ -154,7 +182,10 @@ export function createVillageEconomy(){
     }
     if(count>s.tradeCount||value>s.tradeValue||VILLAGE_GOODS.some(g=>units[g]>s.transferred[g]))return false;
    }
-   merchantLedger=nextLedger;coins=nextCoins;pending=nextPending;tradeValue=s.version>=2?s.tradeValue:0;tradeCount=s.version>=2?s.tradeCount:0;
+   if(s.version<5){
+    for(const m of economyVillages){const amount=Math.min(100-nextWallet,nextCoins.get(m.id));nextCoins.set(m.id,nextCoins.get(m.id)-amount);nextWallet+=amount;if(nextWallet===100)break;}
+   }
+   wallet=nextWallet;inventory=nextInventory;merchantLedger=nextLedger;coins=nextCoins;pending=nextPending;tradeValue=s.version>=2?s.tradeValue:0;tradeCount=s.version>=2?s.tradeCount:0;
    stocks=next;hour=s.hour;produced=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.produced[g]]));consumed=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.consumed[g]]));transferred=Object.fromEntries(VILLAGE_GOODS.map(g=>[g,s.transferred[g]]));return true;
   }catch{return false;}
  }
@@ -164,5 +195,5 @@ export function createVillageEconomy(){
   const o=pending.get(key),h=merchantLedger.get(key)??{deliveries:0,units:0,value:0};
   return {profile:{...p,villages:[...p.villages]},edges:[...p.villages.map(to=>({kind:'trades-with',to})),{kind:'specializes-in',to:p.good}],shipment:o?{...o}:null,history:{...h}};
  }
- return {advance,snapshot,restore,merchantContext,hour:()=>hour,stock:id=>stocks.has(id)?{...stocks.get(id)}:null,shipments:id=>[...pending.values()].filter(o=>id==null||o.buyer===id||o.seller===id).map(o=>({...o})),market:id=>stocks.has(id)?{balance:coins.get(id),prices:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,villageMarketPrice(g,stocks.get(id)[g])]))}:null,stats:()=>({hour,villages:stocks.size,roads:economyRoads.length,total:total(),produced:{...produced},consumed:{...consumed},transferred:{...transferred},money:[...coins.values()].reduce((a,b)=>a+b,0)+escrow(),escrow:escrow(),inTransit:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,cargo(g)])),shipments:pending.size,merchants:merchantRegistry.size,activeMerchants:merchantLedger.size,tradeValue,tradeCount})};
+ return {advance,snapshot,restore,merchantContext,playerQuote,tradePlayer,player:()=>({wallet,inventory:{...inventory}}),hour:()=>hour,stock:id=>stocks.has(id)?{...stocks.get(id)}:null,shipments:id=>[...pending.values()].filter(o=>id==null||o.buyer===id||o.seller===id).map(o=>({...o})),market:id=>stocks.has(id)?{balance:coins.get(id),prices:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,villageMarketPrice(g,stocks.get(id)[g])]))}:null,stats:()=>({hour,villages:stocks.size,roads:economyRoads.length,total:total(),produced:{...produced},consumed:{...consumed},transferred:{...transferred},money:[...coins.values()].reduce((a,b)=>a+b,0)+escrow()+wallet,escrow:escrow(),inTransit:Object.fromEntries(VILLAGE_GOODS.map(g=>[g,cargo(g)])),shipments:pending.size,merchants:merchantRegistry.size,activeMerchants:merchantLedger.size,tradeValue,tradeCount})};
 }

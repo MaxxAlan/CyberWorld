@@ -109,5 +109,14 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
   try{writeRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,JSON.stringify({savedAt:anchor,state:economy.snapshot()}),65536);dirty=false;writes++;status='saved';return true;}
   catch{status='unavailable';return false;}
  }
- return {update,visualHour(){const hour=economy.hour(),now=clock();return hour+(Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
+ function trade(id,merchant,direction,quantity,price,depart,nearby){
+  if(!update())return {ok:false,reason:'storage'};
+  if(typeof nearby!=='function'||!nearby())return {ok:false,reason:'distance'};
+  const before=JSON.stringify(economy.snapshot()),result=economy.tradePlayer(id,merchant,direction,quantity,price,depart);
+  if(!result.ok)return result;
+  dirty=true;
+  if(update())return result;
+  economy.restore(before);dirty=true;return {ok:false,reason:'storage'};
+ }
+ return {update,trade,player:economy.player,playerQuote:economy.playerQuote,visualHour(){const hour=economy.hour(),now=clock();return hour+(Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }
