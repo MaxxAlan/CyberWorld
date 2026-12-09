@@ -1415,6 +1415,19 @@ export function avatarMotion(run,moving){
  if(run.attack>.0)return {name:'Run_swordAttack',duration:.28};
  return {name:moving?'Run':'Idle',duration:null};
 }
+// A queued strike may restart the same clip. Do not fade that clip from zero:
+// there is no distinct outgoing pose to blend against on a same-action restart.
+export function transitionAvatarAction(current,next,motion,T,restart=false){
+ if(!next||next===current&&!restart)return current;
+ const {name,duration}=motion,changed=next!==current,fade=duration?.045:.12;
+ if(changed)current?.fadeOut(fade);
+ next.reset();next.enabled=true;next.setEffectiveWeight(1);
+ next.setLoop(duration?T.LoopOnce:T.LoopRepeat,duration?1:Infinity);
+ next.clampWhenFinished=Boolean(duration);
+ if(duration)next.setDuration(duration);else next.setEffectiveTimeScale(name==='Run'?1.35:1);
+ if(changed&&current)next.fadeIn(fade);
+ next.play();return next;
+}
 export function capePoint(u,v,time,drive){
  const flutter=(Math.sin(u*8+v*3-time*4.2)*(.023+.06*v)+drive*.14)*v;
  return [u*(.285+.18*v),1.284-.83*v+.08*u*u*v,-.21-.20*v+flutter];
@@ -1682,16 +1695,9 @@ export async function loadAvatar(T,GLTFLoader){
  let current=null,drive=0,lastAttack=0,lastDodge=0,lastSwing=null;
  let strikeSamples=[]; const sampleReview=reviewParams.get('strikeSampling')==='1';
  function anim(motion,dt,restart,speed){
-  const {name,duration}=motion,next=actions.get(name)??actions.get('Idle');
+  const {name}=motion,next=actions.get(name)??actions.get('Idle');
   if(!next)return;
-  if(next!==current||restart){
-   if(next!==current)current?.fadeOut(.10);
-   next.reset();next.enabled=true;next.setEffectiveWeight(1);
-   next.setLoop(duration?T.LoopOnce:T.LoopRepeat,duration?1:Infinity);
-   next.clampWhenFinished=Boolean(duration);
-   if(duration)next.setDuration(duration);else next.setEffectiveTimeScale(name==='Run'?1.35:1);
-   next.fadeIn(duration?.045:.12).play();current=next;
-  }
+  current=transitionAvatarAction(current,next,motion,T,restart);
   if(name==='Run'&&speed!==null)next.setEffectiveTimeScale(locomotionRate(speed));
   mixer.update(dt);
  }
@@ -1718,15 +1724,20 @@ export async function loadAvatar(T,GLTFLoader){
   if(clothReview){
    const pos=root.position.clone(),delta=previousRoot?pos.clone().sub(previousRoot):new T.Vector3();
    if(delta.length()>1.5)resetCloth();
-   const velocity=previousRoot&&dt>0?delta.divideScalar(dt):new T.Vector3();
-   const acceleration=previousVelocity&&dt>0?velocity.clone().sub(previousVelocity).divideScalar(dt):new T.Vector3();
-   acceleration.applyQuaternion(root.quaternion.clone().invert());
-   clothReview.advance(dt,drive,acceleration.toArray());previousRoot=pos;previousVelocity=velocity;
+   // Zero-time frames (first render or tab resume) do not measure velocity.
+   // Rebase the estimator without injecting a fabricated acceleration impulse.
+   if(dt<=0){previousRoot=pos;previousVelocity=null;}
+   else{
+    const velocity=previousRoot?delta.divideScalar(dt):new T.Vector3();
+    const acceleration=previousVelocity?velocity.clone().sub(previousVelocity).divideScalar(dt):new T.Vector3();
+    acceleration.applyQuaternion(root.quaternion.clone().invert());
+    clothReview.advance(dt,drive,acceleration.toArray());previousRoot=pos;previousVelocity=velocity;
+   }
    for(let i=0;i<clothReview.points.length;i++)a.setXYZ(i,...clothReview.points[i]);
    for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){const [x,y,z]=clothReview.points[(18+j)*17+i];b.setXYZ(j*17+i,x,y,z-.003);}
   }else{
-   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++)a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,time,drive));
-   for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){const [x,y,z]=capePoint((i/16-.5)*2,.9+j*.05,time,drive);b.setXYZ(j*17+i,x,y,z-.003);}
+   for(let j=0;j<=20;j++)for(let i=0;i<=16;i++)a.setXYZ(j*17+i,...capePoint((i/16-.5)*2,j/20,faceTime,drive));
+   for(let j=0;j<=2;j++)for(let i=0;i<=16;i++){const [x,y,z]=capePoint((i/16-.5)*2,.9+j*.05,faceTime,drive);b.setXYZ(j*17+i,x,y,z-.003);}
   }
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
