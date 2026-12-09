@@ -75,6 +75,18 @@ export function cameraVector(side,forward,yaw){
  const unit=Math.hypot(side,forward)||1, c=Math.cos(yaw),s=Math.sin(yaw);
  return {x:(forward*s-side*c)/unit,z:(forward*c+side*s)/unit};
 }
+// Follow camera review: bounded zoom and near-side gate clearance.
+export const CAMERA_HOME=4.1;
+export function cameraZoom(distance,delta){
+ const base=Number.isFinite(distance)?distance:CAMERA_HOME;
+ return Math.max(2.6,Math.min(6,base+(Number.isFinite(delta)?delta:0)));
+}
+export function followCameraFrame(z,yaw,distance=CAMERA_HOME){
+ const zoom=cameraZoom(distance,0);
+ const gateMinZ=z>145.35&&z<149.3?145.30:null;
+ const back=gateMinZ===null?zoom:Math.min(zoom,(z-gateMinZ)/Math.max(.8,Math.cos(yaw)));
+ return {back,height:2.47+(zoom-CAMERA_HOME)*.18,gateMinZ};
+}
 export const headingFor=(x,z)=>Math.atan2(x,z);
 export function recover(r){
  if(r.complete)return;
