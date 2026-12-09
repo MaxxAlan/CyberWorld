@@ -1979,3 +1979,24 @@ test('escort pack coordinates attack windows and requires clearing all threats',
  incomplete.step([],[{...cargo,remaining:0}],{x:0,z:50},690,.1);
  assert.equal(incomplete.stats().completed,0);assert.equal(incomplete.stats().lastResult,'cargo-unprotected');
 });
+
+test('wildlife stays in authored habitats, pursues, takes strikes, and respawns only away from player',()=>{
+ const wild=rules.createEntryWildlife(),run=rules.makeRun();run.blade=true;run.step=4;run.x=2.6;run.z=68;
+ assert.equal(wild.stats(run).creatures.length,1);
+ for(let i=0;i<3;i++)wild.step(run,.1);
+ assert.ok(['chase','warn'].includes(wild.stats(run).creatures[0].phase));
+ for(let i=0;i<3;i++){const e=wild.stats(run).creatures[0];run.x=e.x;run.z=e.z;assert.equal(wild.strike(run,0),true);}
+ assert.equal(wild.stats(run).defeated,1);assert.equal(wild.stats(run).creatures[0].phase,'dead');
+ for(let i=0;i<310;i++)wild.step(run,.1);
+ assert.equal(wild.stats(run).respawns,0);
+ run.z=54;wild.step(run,.1);assert.equal(wild.stats(run).respawns,1);
+ run.step=8;assert.equal(wild.stats(run).creatures.length,3);
+});
+test('wildlife impacts preserve story progression and route recovery',()=>{
+ const run=rules.makeRun();run.step=4;run.blade=true;run.hp=20;
+ assert.equal(rules.applyEntryWildlifeImpact(run,{damage:4,guarded:true}),true);assert.equal(run.hp,16);
+ run.fight={kind:'boss'};assert.equal(rules.applyEntryWildlifeImpact(run,{damage:12}),false);assert.equal(run.hp,16);
+ run.fight=null;assert.equal(rules.applyEntryWildlifeImpact(run,{damage:20}),true);
+ assert.equal(run.hp,100);assert.equal(run.step,4);assert.equal(run.impact.lethal,true);assert.equal(run.notes,'retry');
+});
+

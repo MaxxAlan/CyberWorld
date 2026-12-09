@@ -840,6 +840,80 @@ export function createEntryEscort({ambush=false,guards=false,packSize=1}={}){
  function setReward(amount){reward=Number.isSafeInteger(amount)&&amount>=0?amount:0;}
  return {accept,step,cancel,strike,takeCompletion,setReward,stats:view};
 }
+// Authored habitats lie on the playable route, clear of story checkpoints.
+export const ENTRY_HABITATS=Object.freeze([
+ {id:'ravine-stalker',x:2.6,z:68,radius:7,hp:60},
+ {id:'grove-stalker',x:-2.6,z:99,radius:8,hp:60},
+ {id:'gate-stalker',x:2.6,z:123,radius:7,hp:80}
+].map(h=>Object.freeze(h)));
+export function createEntryWildlife(){
+ const creatures=ENTRY_HABITATS.map((home,slot)=>({home,slot,x:home.x,z:home.z,yaw:0,hp:home.hp,phase:'patrol',timer:0,patrol:0}));
+ let defeated=0,respawns=0;
+ const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+ function moveToward(e,x,z,speed,h,stop=0){
+  const dx=x-e.x,dz=z-e.z,d=Math.hypot(dx,dz);if(d<=.001)return;
+  const travel=Math.min(Math.max(0,d-stop),speed*h);e.yaw=Math.atan2(dx,dz);
+  e.x=Math.max(-3.5,Math.min(3.5,e.x+dx/d*travel));e.z=Math.max(e.home.z-e.home.radius,Math.min(e.home.z+e.home.radius,e.z+dz/d*travel));
+ }
+ function reset(e){Object.assign(e,{x:e.home.x,z:e.home.z,yaw:0,hp:e.home.hp,phase:'patrol',timer:0,patrol:0});}
+ function step(run,dt,eligible=true){
+  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+  const limit=route[run.step]?.limit??0;
+  let damage=0,guarded=false;
+  for(const e of creatures){
+   if(e.home.z>limit||!run.blade)continue;
+   if(e.phase==='dead'){
+    e.timer=Math.max(0,e.timer-h);
+    if(e.timer===0&&distance(e.home,run)>8){reset(e);respawns++;}
+    continue;
+   }
+   if(!eligible){if(e.phase!=='patrol')e.phase='return';}
+   else if(e.phase==='patrol'&&distance(e,run)<5&&distance(e.home,run)<=e.home.radius)e.phase='chase';
+   if(['chase','warn','recover'].includes(e.phase)&&distance(e.home,run)>e.home.radius+1)e.phase='return';
+   if(e.phase==='return'){
+    moveToward(e,e.home.x,e.home.z,3,h);
+    if(distance(e,e.home)<.2){reset(e);}continue;
+   }
+   if(e.phase==='patrol'){
+    e.patrol+=h;moveToward(e,e.home.x+.55*Math.sin(e.patrol*.7),e.home.z+1.6*Math.sin(e.patrol*.43),1.15,h);continue;
+   }
+   if(e.phase==='chase'){
+    if(distance(e,run)<=1.6){e.phase='warn';e.timer=.9;}
+    else moveToward(e,run.x,run.z,3.6,h,1.4);
+   }else if(e.phase==='warn'){
+    e.timer-=h;if(e.timer>0)continue;
+    if(eligible&&distance(e,run)<=2.25&&run.dodge<=0&&damage===0){guarded=run.guard>0;damage=guarded?4:12;}
+    e.phase='recover';e.timer=1;
+   }else if(e.phase==='recover'){
+    e.timer-=h;if(e.timer<=0)e.phase='chase';
+   }
+  }
+  return damage?{damage,guarded}:null;
+ }
+ function strike(run,yaw,eligible=true){
+  if(!eligible||!run.blade||!Number.isFinite(yaw))return false;
+  const limit=route[run.step]?.limit??0;
+  const hit=creatures.filter(e=>e.phase!=='dead'&&e.home.z<=limit).map(e=>{const dx=e.x-run.x,dz=e.z-run.z,d=Math.hypot(dx,dz);return {e,d,front:d<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/d};}).filter(x=>x.d<=2.8&&x.front>=.15).sort((a,b)=>a.d-b.d||a.e.slot-b.e.slot)[0];
+  if(!hit)return false;
+  const e=hit.e;e.hp=Math.max(0,e.hp-20);
+  if(e.hp===0){e.phase='dead';e.timer=30;defeated++;}
+  else{e.phase='recover';e.timer=.55;}
+  return true;
+ }
+ function retreat(){for(const e of creatures)if(e.phase!=='dead'&&e.phase!=='patrol')e.phase='return';}
+ function stats(run){
+  const limit=route[run.step]?.limit??0;
+  return {defeated,respawns,creatures:creatures.filter(e=>run.blade&&e.home.z<=limit).map(e=>({id:e.home.id,slot:e.slot,x:e.x,z:e.z,yaw:e.yaw,hp:e.hp,maxHP:e.home.hp,phase:e.phase,timer:Math.max(0,e.timer),role:'wildlife'}))};
+ }
+ return {step,strike,retreat,stats};
+}
+export function applyEntryWildlifeImpact(run,hit){
+ if(!hit||!Number.isFinite(hit.damage)||hit.damage<=0||run.fight||run.lesson||run.choice||run.complete||run.open)return false;
+ run.hp=Math.max(0,run.hp-hit.damage);const lethal=run.hp===0;
+ if(lethal){recover(run);run.notes='retry';}
+ run.impact={damage:hit.damage,guarded:!!hit.guarded,lethal};
+ return true;
+}
 export function entryTerritoryStatus(graph,quests=[]){
  const districts=ENTRY_TERRITORIES.map(d=>({...d,guardReports:0,residentReports:0})),seen=new Set();
  for(const q of quests){

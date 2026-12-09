@@ -83,7 +83,7 @@ function createCargoThreatProxy(T,scene,terrainHeight){
   root.visible=!!enemy;if(!enemy)return;
   root.position.set(enemy.x,terrainHeight(enemy.x,enemy.z),enemy.z);root.rotation.y=enemy.yaw;root.scale.setScalar(enemy.role==='flanker'?.82:1);
   ring.visible=enemy.phase==='warn';
-  legs.forEach((leg,i)=>{leg.rotation.x=enemy.phase==='chase'?Math.sin(seconds*10+i*Math.PI*.75)*.42:0;});
+  legs.forEach((leg,i)=>{leg.rotation.x=['chase','patrol','return'].includes(enemy.phase)?Math.sin(seconds*(enemy.phase==='patrol'?4:10)+i*Math.PI*.75)*.42:0;});
  }
  return {step,dispose(){scene.remove(root);bodyGeometry.dispose();legGeometry.dispose();ring.geometry.dispose();ring.material.dispose();dark.dispose();eyes.dispose();}};
 }
