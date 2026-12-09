@@ -123,8 +123,8 @@ export const CAVE_PROGRESS_PREFIX='cyberworld-cave-progress-v1:';
 export function createCaveEncounter(layout,storage,canWrite=()=>false){
  if(layout?.kind!=='cave')return null;
  const key=CAVE_PROGRESS_PREFIX+layout.id;
- const enemies=layout.rooms.slice(1).map((r,i)=>({id:r.id,x:r.x,z:r.z,maxHP:i===3?100:50,hp:i===3?100:50,phase:'idle',timer:0,collected:false}));
- let hp=100,cooldown=0,dodge=0,dodgeCooldown=0,status='ready',readOnly=false;
+ const enemies=layout.rooms.slice(1).map((r,i)=>({id:r.id,x:r.x,z:r.z,homeX:r.x,homeZ:r.z,patrol:0,repath:0,path:[],yaw:0,maxHP:i===3?100:50,hp:i===3?100:50,phase:'idle',timer:0,collected:false}));
+ let hp=100,cooldown=0,dodge=0,dodgeCooldown=0,status='ready',readOnly=false,pathSearches=0,blockedMoves=0;
  function snapshot(){return {version:1,seed:layout.seed,defeated:enemies.filter(e=>e.hp===0).map(e=>e.id),collected:enemies.filter(e=>e.collected).map(e=>e.id)};}
  try{
   const raw=storage.getItem(key);
@@ -144,7 +144,7 @@ export function createCaveEncounter(layout,storage,canWrite=()=>false){
   status='save-unconfirmed';readOnly=true;return false;
  }
  const dist=(p,e)=>Math.hypot(p.x-e.x,p.z-e.z);
- const near=(p,filter,range)=>finite(p)&&worldWalkable(layout,p.x,p.z)?enemies.filter(filter).map(e=>({e,d:dist(p,e)})).filter(q=>q.d<=range).sort((a,b)=>a.d-b.d||a.e.id.localeCompare(b.e.id))[0]?.e??null:null;
+ const near=(p,filter,range)=>finite(p)&&worldWalkable(layout,p.x,p.z)?enemies.filter(filter).map(e=>({e,d:dist(p,e)})).filter(q=>q.d<=range&&segmentClear(layout,p,q.e,.35)).sort((a,b)=>a.d-b.d||a.e.id.localeCompare(b.e.id))[0]?.e??null:null;
  function strike(p){
   if(hp<=0||cooldown>0||dodge>0||readOnly)return false;
   const e=near(p,e=>e.hp>0,2.5);if(!e)return false;
@@ -158,17 +158,46 @@ export function createCaveEncounter(layout,storage,canWrite=()=>false){
   const e=near(p,e=>!e.hp&&!e.collected,2.5);if(!e)return false;
   const next=snapshot();next.collected.push(e.id);if(!persist(next))return false;e.collected=true;return true;
  }
+ function change(e,phase){if(e.phase===phase)return;e.phase=phase;e.path=[];e.repath=0;e.timer=0;}
+ function moveToward(e,goal,dt,speed){
+  if(dist(goal,e)<.18)return true;
+  e.repath=Math.max(0,e.repath-dt);
+  let next=goal;
+  if(!segmentClear(layout,e,goal,.35)){
+   if(e.repath===0){e.repath=.75;pathSearches++;e.path=worldFindPath(layout,e,goal,{maxExpanded:2500})?.points.slice(1)??[];}
+   while(e.path.length&&dist(e.path[0],e)<.25)e.path.shift();
+   next=e.path[0];if(!next)return false;
+  }else e.path=[];
+  const dx=next.x-e.x,dz=next.z-e.z,d=Math.hypot(dx,dz),step=Math.min(d,dt*speed);
+  if(d<.001)return true;
+  const x=e.x+dx/d*step,z=e.z+dz/d*step;
+  if(!segmentClear(layout,e,{x,z},.35)){blockedMoves++;e.path=[];return false;}
+  e.x=x;e.z=z;e.yaw=Math.atan2(dx,dz);return dist(goal,e)<.18;
+ }
  function step(dt,p){
-  if(!finite(p)||!Number.isFinite(dt)||hp<=0||readOnly)return;
-  dt=Math.max(0,Math.min(.1,dt));cooldown=Math.max(0,cooldown-dt);dodge=Math.max(0,dodge-dt);dodgeCooldown=Math.max(0,dodgeCooldown-dt);
+  if(!finite(p)||!Number.isFinite(dt)||hp<=0||readOnly||!worldWalkable(layout,p.x,p.z))return;
+  dt=Math.max(0,Math.min(.1,dt));if(!dt)return;cooldown=Math.max(0,cooldown-dt);dodge=Math.max(0,dodge-dt);dodgeCooldown=Math.max(0,dodgeCooldown-dt);
   for(const e of enemies){
-   if(!e.hp)continue;
-   if(e.phase==='idle'){if(dist(p,e)<=3.2){e.phase='warn';e.timer=.8;}continue;}
-   e.timer-=dt;if(e.timer>0)continue;
-   if(e.phase==='warn'){if(dist(p,e)<=3.2&&dodge<=0)hp=Math.max(0,hp-(e.maxHP===100?24:16));e.phase='recover';e.timer=1.2;}
-   else{e.phase='idle';e.timer=0;}
+   if(!e.hp||hp<=0)continue;
+   const home={x:e.homeX,z:e.homeZ},distance=dist(p,e),leash=dist(e,home),targetLeash=dist(p,home),visible=distance<=9&&segmentClear(layout,e,p,.35);
+   if(e.phase==='warn'||e.phase==='recover'){
+    e.timer-=dt;if(e.timer>0)continue;
+    if(e.phase==='warn'){if(dist(p,e)<=3.2&&segmentClear(layout,e,p,.35)&&dodge<=0)hp=Math.max(0,hp-(e.maxHP===100?24:16));change(e,'recover');e.timer=1.2;}
+    else change(e,'chase');continue;
+   }
+   if(leash>12||targetLeash>12&&e.phase==='chase')change(e,'return');
+   if(e.phase==='return'){if(moveToward(e,home,dt,3)){change(e,'idle');e.timer=.5;}continue;}
+   if(visible&&targetLeash<=12)change(e,'chase');
+   if(e.phase==='chase'){
+    if(distance>12||targetLeash>12){change(e,'return');continue;}
+    if(distance<=2.7&&segmentClear(layout,e,p,.35)){change(e,'warn');e.timer=.8;e.yaw=Math.atan2(p.x-e.x,p.z-e.z);continue;}
+    moveToward(e,p,dt,e.maxHP===100?2.8:2.4);continue;
+   }
+   e.timer=Math.max(0,e.timer-dt);if(e.timer>0)continue;
+   const angle=e.patrol*Math.PI/2,goal={x:home.x+Math.cos(angle)*1.5,z:home.z+Math.sin(angle)*1.5};
+   if(moveToward(e,goal,dt,.8)){e.patrol=(e.patrol+1)%4;e.timer=.5;}
   }
  }
- function retry(){hp=100;cooldown=dodge=dodgeCooldown=0;for(const e of enemies)if(e.hp){e.hp=e.maxHP;e.phase='idle';e.timer=0;}}
- return {strike,evade,collect,step,retry,stats:()=>({hp,dodge:dodge>0,ready:!readOnly,status,defeated:enemies.filter(e=>!e.hp).length,trophies:enemies.filter(e=>e.collected).length,enemies:enemies.map(e=>({...e}))})};
+ function retry(){hp=100;cooldown=dodge=dodgeCooldown=0;for(const e of enemies)if(e.hp){e.hp=e.maxHP;change(e,'idle');e.timer=0;e.x=e.homeX;e.z=e.homeZ;e.patrol=0;}}
+ return {strike,evade,collect,step,retry,stats:()=>({hp,dodge:dodge>0,ready:!readOnly,status,pathSearches,blockedMoves,defeated:enemies.filter(e=>!e.hp).length,trophies:enemies.filter(e=>e.collected).length,enemies:enemies.map(({path,...e})=>({...e}))})};
 }

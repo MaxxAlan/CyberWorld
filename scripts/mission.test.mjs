@@ -2799,3 +2799,17 @@ test('cave encounters persist one-time trophies across all generated caves',asyn
   const reload=createCaveEncounter(l,storage,()=>true);assert.equal(reload.stats().defeated,4);assert.equal(reload.stats().trophies,4);
  }
 });
+
+test('cave enemies chase, telegraph and return to walkable home positions in every cave',async()=>{
+ const {WORLD_MAPS}=await import('../assets/world-map.mjs'),{generateWorldLayout}=await import('../assets/world-generation.mjs'),{createCaveEncounter,worldWalkable}=await import('../assets/world-navigation.mjs');
+ for(const node of WORLD_MAPS.filter(x=>x.kind==='cave')){
+  const l=generateWorldLayout(node.id);
+  for(const r of l.rooms.slice(1)){
+   const c=createCaveEncounter(l,{getItem:()=>null}),p={x:r.x+5,z:r.z};let chase=false,warn=false,returned=false;
+   for(let j=0;j<40;j++){c.step(.1,p);const e=c.stats().enemies.find(e=>e.id===r.id);assert.ok(worldWalkable(l,e.x,e.z));chase||=e.phase==='chase';warn||=e.phase==='warn';}
+   assert.ok(chase&&warn);
+   for(let j=0;j<100;j++){c.step(.1,l.spawn);const e=c.stats().enemies.find(e=>e.id===r.id);assert.ok(worldWalkable(l,e.x,e.z));returned||=e.phase==='return';}
+   assert.ok(returned);const e=c.stats().enemies.find(e=>e.id===r.id);assert.ok(Math.hypot(e.x-r.x,e.z-r.z)<=2);
+  }
+ }
+});

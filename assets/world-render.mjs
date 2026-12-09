@@ -179,7 +179,7 @@ export function createCaveEncounterReview(T,scene,encounter){
  try{
   const geom=own(new T.SphereGeometry(.85,12,8)),lootGeo=own(new T.OctahedronGeometry(.35)),normal=own(new T.MeshStandardMaterial({color:0x9b4e3c})),warn=own(new T.MeshStandardMaterial({color:0xffa232,emissive:0x552200})),lootMat=own(new T.MeshStandardMaterial({color:0x83e9c2,emissive:0x174938}));
   const meshes=encounter.stats().enemies.map(e=>{const body=new T.Mesh(geom,normal),loot=new T.Mesh(lootGeo,lootMat);body.position.set(e.x,.85,e.z);loot.position.set(e.x,.4,e.z);if(e.maxHP===100)body.scale.setScalar(1.4);root.add(body,loot);return {body,loot};});
-  function update(){if(disposed)return;encounter.stats().enemies.forEach((e,i)=>{const {body,loot}=meshes[i];body.visible=e.hp>0;body.material=e.phase==='warn'?warn:normal;loot.visible=!e.hp&&!e.collected;});}
+  function update(){if(disposed)return;encounter.stats().enemies.forEach((e,i)=>{const {body,loot}=meshes[i];body.position.set(e.x,.85,e.z);body.rotation.y=e.yaw;loot.position.set(e.x,.4,e.z);body.visible=e.hp>0;body.material=e.phase==='warn'?warn:normal;loot.visible=!e.hp&&!e.collected;});}
   update();scene.add(root);return {update,dispose};
  }catch(error){dispose();throw error;}
 }

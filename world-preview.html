@@ -97,7 +97,7 @@ try{
   caveReview?.update();const s=caveEncounter?.stats(),active=!!s&&walking;
   strikeButton.hidden=dodgeButton.hidden=lootButton.hidden=!active||s.hp<=0;retryButton.hidden=!active||s.hp>0;
   strikeButton.disabled=dodgeButton.disabled=lootButton.disabled=!!s&&!s.ready;
-  el('caveStatus').textContent=s?(vi?'HP ':'HP ')+s.hp+' / 100 · '+(vi?'Hạ quái ':'Defeated ')+s.defeated+'/4 · '+(vi?'Chiến lợi phẩm ':'Trophies ')+s.trophies+'/4'+(s.enemies.some(e=>e.phase==='warn')?(vi?' · Né đòn!':' · Dodge!'):'')+(!s.ready?' · '+s.status:''):'';
+  el('caveStatus').textContent=s?(vi?'HP ':'HP ')+s.hp+' / 100 · '+(vi?'Hạ quái ':'Defeated ')+s.defeated+'/4 · '+(vi?'Chiến lợi phẩm ':'Trophies ')+s.trophies+'/4'+(s.enemies.some(e=>e.phase==='warn')?(vi?' · Né đòn!':' · Dodge!'):s.enemies.some(e=>e.phase==='chase')?(vi?' · Đang bị truy đuổi':' · Pursued'):'')+(!s.ready?' · '+s.status:''):'';
  }
  function caveAction(kind){
   if(!walking||!contextGate.ready()||!caveEncounter)return;
