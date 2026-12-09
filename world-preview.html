@@ -9,6 +9,7 @@
 import {WORLD_MAPS} from './assets/world-map.mjs';
 import {createWorldScene} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
+import {createVillageResidentReview} from './assets/world-residents.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
 const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status'),walkButton=el('walk'),routeButton=el('route'),pad=el('pad');
@@ -22,7 +23,7 @@ try{
  renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.toneMapping=T.ACESFilmicToneMapping;stage.append(renderer.domElement);
  scene=new T.Scene();scene.background=new T.Color(0x263b39);scene.add(new T.HemisphereLight(0xf4ead5,0x40524a,2.0));const key=new T.DirectionalLight(0xffe1b0,2.2);key.position.set(-36,70,28);scene.add(key);
  const camera=new T.PerspectiveCamera(48,1,.1,400);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.maxDistance=180;controls.minDistance=12;controls.maxPolarAngle=Math.PI*.47;
- let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false;
+ let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false,residents=null;
  const held=new Set(),touch=new Map(),keys={w:'up',arrowup:'up',a:'left',arrowleft:'left',s:'down',arrowdown:'down',d:'right',arrowright:'right'};
  const clear=()=>{held.clear();touch.clear();last=null;};
  const bodyGeometry=new T.CapsuleGeometry(.35,.9,4,8),bodyMaterial=new T.MeshStandardMaterial({color:0xbcd9be,roughness:.65});
@@ -33,7 +34,7 @@ try{
  function reset(){if(!lease)return;if(walking){player={...lease.layout.spawn,y:worldSurfaceHeight(lease.layout,lease.layout.spawn.x,lease.layout.spawn.z)};clearRoute();place();draw();return;}const b=lease.layout.bounds,z=(b.minZ+b.maxZ)/2;controls.target.set(0,0,z);camera.position.set(65,85,z+80);controls.update();draw();}
  function animate(time){frame=0;if(!walking||document.hidden||!lease)return;const dt=last===null?0:Math.min(.1,(time-last)/1000);last=time;
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()])),dx=Number(directions.has('left'))-Number(directions.has('right')),dz=Number(directions.has('up'))-Number(directions.has('down'));
-  player=moveWorldActor(lease.layout,player,dx,dz,dt);blocked=player.blocked;place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked};frame=requestAnimationFrame(animate);
+  player=moveWorldActor(lease.layout,player,dx,dz,dt);blocked=player.blocked;residents?.step(dt);place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked,residents:residents?.stats()??null};frame=requestAnimationFrame(animate);
  }
  function setWalk(value){
   walking=!!value;clear();cancelAnimationFrame(frame);frame=0;clearRoute();controls.enabled=!walking;actor.visible=walking;pad.hidden=!walking;routeButton.hidden=!walking;walkButton.setAttribute('aria-pressed',String(walking));walkButton.textContent=walking?(vi?'Thoát đi bộ':'Exit walk'):(vi?'Đi bộ thử nghiệm':'Walk review');reset();
@@ -49,10 +50,11 @@ try{
  stage.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(!walking)return;if(k==='escape'){e.preventDefault();setWalk(false);}else if(keys[k]){e.preventDefault();held.add(k);}});
  window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));window.addEventListener('blur',clear);
  for(const b of pad.querySelectorAll('button')){b.onpointerdown=e=>{if(!walking||e.button!==0)return;e.preventDefault();stage.focus({preventScroll:true});b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.dir);};for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>touch.delete(e.pointerId));}
- cleanup=()=>{walking=false;cancelAnimationFrame(frame);clearRoute();bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
+ cleanup=()=>{walking=false;cancelAnimationFrame(frame);clearRoute();residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
  function load(){
-  if(walking)setWalk(false);lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
-  reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s};
+  if(walking)setWalk(false);residents?.dispose();residents=null;lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
+  residents=createVillageResidentReview(T,scene,lease.layout);
+  reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residents:residents?.stats()??null};
  }
  function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();draw();}
  controls.addEventListener('change',draw);select.onchange=()=>{try{load();}catch(e){status.textContent=String(e);}};el('reset').onclick=reset;

@@ -2260,3 +2260,17 @@ test('generated world navigation prevents footprint crossing and keeps paths wit
   for(let j=1;j<path.points.length;j++){const a=path.points[j-1],b=path.points[j],n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.2));for(let k=0;k<=n;k++)assert.ok(worldWalkable(c,a.x+(b.x-a.x)*k/n,a.z+(b.z-a.z)*k/n));}
  }
 });
+
+test('village resident review has stable local identities and bounded scheduled navigation',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents,villageSchedule,VILLAGE_REVIEW_RESIDENTS}=await import('../assets/world-residents.mjs');
+ const {worldWalkable}=await import('../assets/world-navigation.mjs');
+ const layout=generateWorldLayout('village-01'),sim=createVillageResidents(layout);
+ assert.equal(sim.stats().count,VILLAGE_REVIEW_RESIDENTS);assert.equal(new Set(sim.snapshot().map(a=>a.id)).size,24);
+ assert.deepEqual(sim.snapshot(),createVillageResidents(layout).snapshot());
+ assert.equal(villageSchedule(120,0),'rest');assert.equal(villageSchedule(600,0),'work');assert.equal(villageSchedule(750,0),'market');assert.equal(villageSchedule(1100,0),'social');
+ for(let i=0;i<150;i++)sim.step(.1);
+ assert.ok(sim.stats().plans>0&&sim.stats().plans<=126);
+ assert.ok(sim.snapshot().every(a=>worldWalkable(layout,a.x,a.z)&&a.id.startsWith('preview:village-01:')));
+ assert.equal(createVillageResidents(generateWorldLayout('cave-01')),null);
+});

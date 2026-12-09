@@ -1,0 +1,63 @@
+import {worldWalkable,worldSurfaceHeight,worldFindPath,moveWorldActor} from './world-navigation.mjs';
+// Local preview identities are deliberately not server population addresses.
+export const VILLAGE_REVIEW_RESIDENTS=24;
+const roles=['resident','artisan','merchant','healer','guard'];
+const roleFor=kind=>({workshop:'artisan',market:'merchant',clinic:'healer',storehouse:'guard'}[kind]??'resident');
+function door(layout,p,index){
+ const side=Math.sign(p.x)||1,x=p.x-side*(p.width/2+1.15),z=p.z+(index%3-1)*.6;
+ return worldWalkable(layout,x,z)?{x,z}:{x:0,z:p.z};
+}
+export function villageSchedule(minute,index){
+ const hour=((minute%1440+1440)%1440)/60,offset=(index%4)*.25;
+ return hour<6+offset||hour>=21+offset?'rest':hour<8+offset?'market':hour<12+offset?'work':hour<13+offset?'market':hour<17+offset?'work':'social';
+}
+export function createVillageResidents(layout){
+ if(layout?.kind!=='village')return null;
+ const houses=layout.plots.filter(p=>p.kind==='house'),workplaces=layout.plots.filter(p=>p.kind!=='house'),markets=layout.plots.filter(p=>p.kind==='market');
+ const actors=Array.from({length:VILLAGE_REVIEW_RESIDENTS},(_,i)=>{
+  const home=houses[i%houses.length],work=workplaces[i%workplaces.length],market=markets[i%markets.length],spawn=door(layout,home,Math.floor(i/houses.length));
+  return {id:'preview:'+layout.id+':'+String(i+1).padStart(2,'0'),index:i,role:roleFor(work.kind),home:door(layout,home,Math.floor(i/houses.length)),work:door(layout,work,i),market:door(layout,market,i),social:{x:(i%4-1.5)*1.2,z:(Math.floor(i/4)-2.5)*1.2},x:spawn.x,z:spawn.z,y:worldSurfaceHeight(layout,spawn.x,spawn.z),yaw:0,activity:'rest',path:[],cursor:0,requested:null,retry:0};
+ });
+ let minute=360,elapsed=0,planCursor=0,plans=0,failed=0;
+ function step(dt){
+  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));minute+=h*3;elapsed+=h;
+  // Limit expensive path searches to one per 120 ms, round-robin.
+  if(elapsed>=.12){
+   elapsed-=.12;
+   for(let n=0;n<actors.length;n++){
+    const a=actors[planCursor++%actors.length],activity=villageSchedule(minute,a.index);
+    if(a.requested===activity&&(a.path.length||a.retry>0))continue;
+    a.requested=activity;a.activity=activity;
+    const target=activity==='rest'?a.home:a[activity],path=worldFindPath(layout,a,target,{maxExpanded:4000});
+    plans++;a.path=path?.points??[];a.cursor=1;a.retry=path?0:4;if(!path)failed++;break;
+   }
+  }
+  for(const a of actors){
+   a.retry=Math.max(0,a.retry-h);
+   const target=a.path[a.cursor];if(!target)continue;
+   const dx=target.x-a.x,dz=target.z-a.z,d=Math.hypot(dx,dz);
+   if(d<.12){a.cursor++;continue;}
+   const speed=Math.min(1.45/4.5,d/Math.max(.00001,4.5*h)),next=moveWorldActor(layout,a,dx/d*speed,dz/d*speed,h);
+   if(next.blocked&&Math.hypot(next.x-a.x,next.z-a.z)<.001){a.path=[];a.cursor=0;a.retry=2;continue;}
+   a.yaw=Math.atan2(next.x-a.x,next.z-a.z);a.x=next.x;a.z=next.z;a.y=next.y;
+  }
+ }
+ function snapshot(){return actors.map(a=>({id:a.id,role:a.role,x:a.x,y:a.y,z:a.z,yaw:a.yaw,activity:a.activity,moving:a.cursor<a.path.length}));}
+ function stats(){return {count:actors.length,minute,plans,failed,moving:actors.filter(a=>a.cursor<a.path.length).length,activities:Object.fromEntries(['rest','work','market','social'].map(k=>[k,actors.filter(a=>a.activity===k).length]))};}
+ return {step,snapshot,stats};
+}
+export function createVillageResidentReview(T,scene,layout){
+ const sim=createVillageResidents(layout);if(!sim)return null;
+ const root=new T.Group();root.name='Village resident review proxies';scene.add(root);
+ const count=VILLAGE_REVIEW_RESIDENTS,bodyGeometry=new T.CapsuleGeometry(.23,.65,3,6),headGeometry=new T.SphereGeometry(.17,8,6),bodyMaterial=new T.MeshStandardMaterial({roughness:.9}),headMaterial=new T.MeshStandardMaterial({color:0xbba38b,roughness:.8});
+ const bodies=new T.InstancedMesh(bodyGeometry,bodyMaterial,count),heads=new T.InstancedMesh(headGeometry,headMaterial,count);
+ bodies.frustumCulled=heads.frustumCulled=false;root.add(bodies,heads);
+ const colors={resident:0x6b8a75,artisan:0x94704f,merchant:0xc0a05f,healer:0x9ab5a9,guard:0x647287},temp=new T.Object3D(),color=new T.Color();
+ function sync(){
+  const actors=sim.snapshot();
+  actors.forEach((a,i)=>{temp.position.set(a.x,a.y+.65,a.z);temp.rotation.set(0,a.yaw,0);temp.updateMatrix();bodies.setMatrixAt(i,temp.matrix);bodies.setColorAt(i,color.setHex(colors[a.role]));temp.position.y=a.y+1.32;temp.updateMatrix();heads.setMatrixAt(i,temp.matrix);});
+  bodies.instanceMatrix.needsUpdate=heads.instanceMatrix.needsUpdate=true;if(bodies.instanceColor)bodies.instanceColor.needsUpdate=true;
+ }
+ sync();let disposed=false;
+ return {step(dt){if(disposed)return;sim.step(dt);sync();},stats:sim.stats,dispose(){if(disposed)return;disposed=true;scene.remove(root);bodies.dispose();heads.dispose();bodyGeometry.dispose();headGeometry.dispose();bodyMaterial.dispose();headMaterial.dispose();}};
+}
