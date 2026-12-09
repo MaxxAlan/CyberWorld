@@ -1481,3 +1481,25 @@ test('directional dodge cannot bypass mission gates or move beyond its remaining
  r.dodge=.55;r.choice='offer';rules.moveDodge(r,{x:0,z:1},.1);
  assert.ok(Math.abs(r.z-10.18)<1e-8);
 });
+
+test('visual gait uses actual speed, hysteresis and immediate blocked reset',()=>{
+ let g=rules.gaitPresentation({moving:false,speed:0},.2,.016);
+ assert.deepEqual(g,{moving:false,speed:0});
+ g=rules.gaitPresentation(g,6,.016);
+ assert.equal(g.moving,true);assert.ok(g.speed>0&&g.speed<6);
+ for(let i=0;i<120;i++)g=rules.gaitPresentation(g,6,.016);
+ assert.ok(g.speed>5.99&&g.speed<=6);
+ g=rules.gaitPresentation(g,.2,.016);assert.equal(g.moving,true);
+ g=rules.gaitPresentation(g,.1,.016);assert.deepEqual(g,{moving:false,speed:0});
+ assert.deepEqual(rules.gaitPresentation({moving:true,speed:6},6,.016,true),{moving:false,speed:0});
+ assert.deepEqual(rules.gaitPresentation(null,NaN,.016),{moving:false,speed:0});
+});
+test('visual heading follows the shortest arc and is stable over frame subdivisions',()=>{
+ const from=Math.PI-.05,to=-Math.PI+.05;
+ const next=rules.turnHeading(from,to,.05);
+ assert.ok(next>from&&next<from+.1);
+ assert.equal(rules.turnHeading(from,to,0),from);
+ const whole=rules.turnHeading(0,1,.08);
+ let split=0;for(let i=0;i<4;i++)split=rules.turnHeading(split,1,.02);
+ assert.ok(Math.abs(whole-split)<1e-12);
+});

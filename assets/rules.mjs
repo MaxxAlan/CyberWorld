@@ -121,6 +121,24 @@ export function locomotionVelocity(previous,input,dt,blocked=false){
  if(!active&&Math.hypot(vx,vz)<.015)return {x:0,z:0};
  return {x:vx,z:vz};
 }
+// Presentation-only locomotion, driven by actual displacement rather than
+// requested input. Hysteresis avoids repeated Idle/Run restarts at low speed.
+export function gaitPresentation(previous,speed,dt,blocked=false){
+ if(blocked)return {moving:false,speed:0};
+ const target=Math.max(0,Math.min(6,Number.isFinite(speed)?speed:0));
+ const prior=Math.max(0,Math.min(6,Number.isFinite(previous?.speed)?previous.speed:0));
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ const moving=target>=(previous?.moving?.12:.28);
+ const blend=1-Math.exp(-(target>prior?16:24)*step);
+ return {moving,speed:moving?prior+(target-prior)*blend:0};
+}
+// Shortest angular turn, stable across refresh rates and the +/-pi seam.
+export function turnHeading(current,target,dt){
+ const from=Number.isFinite(current)?current:0,to=Number.isFinite(target)?target:from;
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ const delta=Math.atan2(Math.sin(to-from),Math.cos(to-from));
+ return from+delta*(1-Math.exp(-15*step));
+}
 // Capture a normalized world-space roll direction at dodge initiation.
 // Neutral input keeps the existing in-place evade.
 export function dodgeDirection(input){

@@ -1423,3 +1423,7 @@ Warning and exposed-core meters are derived from the existing fight timer, not a
 ### V1.44 — Directional dodge
 
 Hold a movement direction on keyboard or touch while activating dodge to capture a world-space roll direction. The direction is locked for the existing 0.55-second evade and uses 1.2 times walk speed through the same route collision rules, split into small substeps. Neutral dodge stays in place. Ordinary steering is suspended during the roll; loss of input focus cancels displacement without extending the evade timer. The save schema and combat hit timing remain unchanged. Regression tests are staged for the consolidated V2.0 acceptance only; no CI has been requested.
+
+### V1.45 — Locomotion presentation
+
+The default avatar run playback now follows measured displacement speed, filtered in simulation time. A 0.28 m/s start and 0.12 m/s stop threshold prevent Idle/Run flicker from tiny displacements. Direction changes use a shortest-arc exponential turn rather than a frame-dependent linear blend. Dodge remains authoritative, and blocked or recovered movement clears the presentation state. Actual movement, foot IK inputs, collision limits and mission rules are unchanged; the existing optional inertial movement remains independent. The new contracts are staged without CI under the owner-approved V2.0 hold. No new authored animation clips or visual acceptance are claimed.

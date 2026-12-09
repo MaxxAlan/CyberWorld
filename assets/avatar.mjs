@@ -1701,9 +1701,9 @@ export async function loadAvatar(T,GLTFLoader){
   if(name==='Run'&&speed!==null)next.setEffectiveTimeScale(locomotionRate(speed));
   mixer.update(dt);
  }
- function step(time,dt,moving,run,terrain,speed=null,comboIndex=0,swingId=null){
+ function step(time,dt,moving,run,terrain,speed=null,comboIndex=0,swingId=null,animationMoving=moving){
   restoreRagdoll();handIK?.restore();fullBodyCombat?.restore();combatReview?.restore();footIK?.restore();
-  const motion=avatarMotion(run,moving);
+  const motion=avatarMotion(run,animationMoving);
   const restart=motion.name==='Roll'?run.dodge>lastDodge:motion.name==='Run_swordAttack'&&(swingId===null?run.attack>lastAttack:swingId!==lastSwing);
   strikeSamples=[];
   weapon.visible=run.blade;
