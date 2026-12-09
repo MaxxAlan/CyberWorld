@@ -2774,3 +2774,9 @@ test('village session regional clearing round trips all supported assets and ret
  for(const g of ['coins','food','wood','medicine']){assert.equal(session.transferRegional('entry','village',g,1).ok,true);assert.equal(session.transferRegional('village','entry',g,1).ok,true);}
  assert.equal(session.player().wallet,100);assert.ok(Object.values(session.player().inventory).every(n=>n===0));assert.equal(u.history().length,8);
 });
+
+test('preview portal travel connects all 59 local links with walkable arrivals',async()=>{
+ const {WORLD_MAPS}=await import('../assets/world-map.mjs'),{generateWorldLayout}=await import('../assets/world-generation.mjs'),{previewPortalNearby,previewPortalArrival,worldWalkable,worldFindPath}=await import('../assets/world-navigation.mjs');
+ let count=0;for(const node of WORLD_MAPS.filter(m=>m.kind!=='entry')){const l=generateWorldLayout(node.id);for(const p of l.portals){if(!p.previewTravel)continue;const a=l.kind==='cave'?{x:0,z:5}:{x:p.x-Math.sign(p.x)*3,z:p.z-Math.sign(p.z)*3};assert.equal(previewPortalNearby(l,a)?.id,p.id);const t=generateWorldLayout(p.to),arrival=previewPortalArrival(l,a,t);assert.ok(arrival&&worldWalkable(t,arrival.x,arrival.z));assert.ok(worldFindPath(l,l.spawn,a));count++;}}
+ assert.equal(count,118);
+});

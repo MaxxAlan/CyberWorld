@@ -81,3 +81,32 @@ export function worldFindPath(layout,start,goal,{radius=.35,spacing=1.5,maxExpan
  }
  return null;
 }
+
+export function previewPortalNearby(layout,player){
+ if(!finite(player)||!worldWalkable(layout,player.x,player.z))return null;
+ return layout.portals.filter(p=>p.previewTravel===true&&Math.hypot(p.x-player.x,p.z-player.z)<=3.5).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z)||a.id.localeCompare(b.id))[0]??null;
+}
+export function previewPortalArrival(source,player,target){
+ const p=previewPortalNearby(source,player);
+ if(!p||p.to!==target?.id)return null;
+ const back=target.portals.find(q=>q.previewTravel===true&&q.id===p.id&&q.to===source.id);
+ if(!back)return null;
+ const inward=target.kind==='cave'?{x:0,z:1}:Math.abs(back.x)>Math.abs(back.z)?{x:-Math.sign(back.x),z:0}:{x:0,z:-Math.sign(back.z)};
+ const x=back.x+inward.x*5,z=back.z+inward.z*5;
+ return worldWalkable(target,x,z)?{x,z,y:worldSurfaceHeight(target,x,z)}:null;
+}
+export const PREVIEW_POSITION_KEY='cyberworld-preview-position-v1';
+export function readPreviewPosition(storage,generate){
+ try{
+  const raw=storage.getItem(PREVIEW_POSITION_KEY);if(typeof raw!=='string'||raw.length>512)return null;
+  const s=JSON.parse(raw),layout=generate(s?.map);
+  if(s?.version!==1||!layout||s.layoutVersion!==layout.version||s.seed!==layout.seed||!worldWalkable(layout,s.x,s.z))return null;
+  return {map:layout.id,x:s.x,z:s.z,y:worldSurfaceHeight(layout,s.x,s.z)};
+ }catch{return null;}
+}
+export function savePreviewPosition(storage,layout,player){
+ if(!finite(player)||!worldWalkable(layout,player.x,player.z))return false;
+ const raw=JSON.stringify({version:1,map:layout.id,layoutVersion:layout.version,seed:layout.seed,x:player.x,z:player.z});
+ try{storage.setItem(PREVIEW_POSITION_KEY,raw);}catch{}
+ try{return storage.getItem(PREVIEW_POSITION_KEY)===raw;}catch{return false;}
+}

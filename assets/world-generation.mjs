@@ -27,7 +27,7 @@ function village(node,seed,random){
  }
  const portals=worldMapNeighbors(node.id).map(edge=>{
   const target=worldMap(edge.to),p=target.kind==='cave'?[44,0]:target.kind==='entry'||target.id<node.id?[0,-44]:[0,44];
-  return {id:edge.id,to:edge.to,x:p[0],z:p[1],y:villageHeight(seed,...p),status:edge.status};
+  return {id:edge.id,to:edge.to,x:p[0],z:p[1],y:villageHeight(seed,...p),status:edge.status,previewTravel:edge.kind!=='white-gate'};
  });
  return {kind:'village',bounds,terrain:{grid,spacing:3,heights},roads,plots,portals,spawn:{x:0,z:-36,y:villageHeight(seed,0,-36)},biome:WORLD_BIOMES[Number(node.region.slice(-2))-1]};
 }
@@ -36,7 +36,7 @@ function cave(node,seed,random){
  const rooms=[{id:'entrance',x:0,z:8,radius:6,ceiling:5,kind:'entrance'}];
  for(let i=1;i<=4;i++)rooms.push({id:'chamber-'+i,x:round((random()-.5)*20),z:8+i*22,radius:round(6+random()*3),ceiling:round(5+random()*4),kind:i===4?'sanctum':i%2?'encounter':'resource'});
  const tunnels=rooms.slice(1).map((room,i)=>({id:'tunnel-'+i,from:rooms[i].id,to:room.id,width:round(3.5+random()*1.5),points:[[rooms[i].x,rooms[i].z],[room.x,room.z]]}));
- const portals=worldMapNeighbors(node.id).map(edge=>({id:edge.id,to:edge.to,x:0,z:3,y:0,status:edge.status}));
+ const portals=worldMapNeighbors(node.id).map(edge=>({id:edge.id,to:edge.to,x:0,z:3,y:0,status:edge.status,previewTravel:true}));
  return {kind:'cave',bounds,rooms,tunnels,portals,spawn:{x:0,z:8,y:0},biome:WORLD_BIOMES[Number(node.region.slice(-2))-1],floor:0};
 }
 export function generateWorldLayout(id){

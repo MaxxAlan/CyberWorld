@@ -98,8 +98,9 @@ export function createWorldScene(T,scene,id){
  }
  const piers=[],lintels=[];
  for(const p of layout.portals){for(const dx of [-1.7,1.7])piers.push(box(p.x+dx,p.y+1.6,p.z,.55,3.2,.55));lintels.push(box(p.x,p.y+3.3,p.z,4,.5,.65));}
- batch('Closed portal piers',cube,stone,piers);batch('Closed portal lintels',cube,rune,lintels);
- batch('Closed portal barriers',cube,wood,layout.portals.map(p=>box(p.x,p.y+1.45,p.z,4.5,2.9,.8)));
+ batch('Portal piers',cube,stone,piers);batch('Portal lintels',cube,rune,lintels);
+ batch('Closed portal barriers',cube,wood,layout.portals.filter(p=>!p.previewTravel).map(p=>box(p.x,p.y+1.45,p.z,4.5,2.9,.8)));
+ batch('Preview travel thresholds',cube,rune,layout.portals.filter(p=>p.previewTravel).map(p=>box(p.x,p.y+.15,p.z,4.5,.3,.8)));
  batch('Spawn marker',cylinder,rune,[box(layout.spawn.x,layout.spawn.y+.2,layout.spawn.z,.7,.4,.7)]);
  const counter=createWorldRenderCounter(root);
  let disposed=false;
