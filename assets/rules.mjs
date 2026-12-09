@@ -852,15 +852,26 @@ const ENTRY_HUNT_REWARDS=Object.freeze({
  'grove-stalker':Object.freeze({xp:45,item:'hide'}),
  'gate-stalker':Object.freeze({xp:60,item:'beast-core'})
 });
+export const ENTRY_EQUIPMENT=Object.freeze({
+ 'fang-blade':Object.freeze({slot:'weapon',rarity:'uncommon',attack:4,defense:0,cost:Object.freeze({fang:1})}),
+ 'hide-armor':Object.freeze({slot:'armor',rarity:'uncommon',attack:0,defense:3,cost:Object.freeze({hide:1})}),
+ 'core-blade':Object.freeze({slot:'weapon',rarity:'rare',attack:8,defense:0,cost:Object.freeze({'beast-core':1}),requires:'fang-blade'})
+});
+function entryCraftInventory(records,crafted){
+ const materials={fang:0,hide:0,'beast-core':0};
+ for(const row of records.values())if(row.collected)materials[ENTRY_HUNT_REWARDS[row.id].item]++;
+ for(const id of crafted)for(const [item,amount] of Object.entries(ENTRY_EQUIPMENT[id].cost))materials[item]-=amount;
+ return materials;
+}
 // First clear of each authored habitat grants a permanent reward. Respawns
 // remain practice opponents until a server-backed reward economy is available.
 export function createEntryCharacter(){
- const records=new Map();
+ const records=new Map(),crafted=new Set();let equipped={weapon:null,armor:null};
  function stats(){
-  const inventory={fang:0,hide:0,'beast-core':0};let xp=0;
-  for(const row of records.values()){const reward=ENTRY_HUNT_REWARDS[row.id];xp+=reward.xp;if(row.collected)inventory[reward.item]++;}
+  const inventory=entryCraftInventory(records,crafted);let xp=0;
+  for(const row of records.values())xp+=ENTRY_HUNT_REWARDS[row.id].xp;
   const level=1+Math.floor(xp/50);
-  return {xp,level,nextXP:level*50,attack:20+(level-1)*2,inventory,cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
+  return {xp,level,nextXP:level*50,attack:20+(level-1)*2+(ENTRY_EQUIPMENT[equipped.weapon]?.attack??0),defense:ENTRY_EQUIPMENT[equipped.armor]?.defense??0,inventory,equipped:{...equipped},crafted:[...crafted].sort(),cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
  }
  function defeat(id,x,z){
   const home=ENTRY_HABITATS.find(h=>h.id===id);
@@ -873,21 +884,38 @@ export function createEntryCharacter(){
   return stats().drops.filter(d=>ENTRY_HABITATS.find(h=>h.id===d.id).z<=limit&&Math.hypot(d.x-run.x,d.z-run.z)<=2.2).sort((a,b)=>Math.hypot(a.x-run.x,a.z-run.z)-Math.hypot(b.x-run.x,b.z-run.z)||a.id.localeCompare(b.id))[0]??null;
  }
  function collect(run){if(run.fight||run.lesson||run.choice||run.complete||run.open)return null;const drop=nearby(run);if(!drop)return null;records.get(drop.id).collected=true;return drop.item;}
- function snapshot(){return {version:1,records:[...records.values()].map(r=>({...r})).sort((a,b)=>a.id.localeCompare(b.id))};}
+ function canCraft(id){
+  const recipe=Object.hasOwn(ENTRY_EQUIPMENT,id)?ENTRY_EQUIPMENT[id]:null;
+  if(!recipe||crafted.has(id)||recipe.requires&&!crafted.has(recipe.requires))return false;
+  const materials=entryCraftInventory(records,crafted);
+  return Object.entries(recipe.cost).every(([item,amount])=>materials[item]>=amount);
+ }
+ function craft(id){if(!canCraft(id))return false;crafted.add(id);equipped[ENTRY_EQUIPMENT[id].slot]=id;return true;}
+ function equip(id){
+  if(!crafted.has(id))return false;
+  equipped[ENTRY_EQUIPMENT[id].slot]=id;return true;
+ }
+ function unequip(slot){if(!Object.hasOwn(equipped,slot)||!equipped[slot])return false;equipped[slot]=null;return true;}
+ function snapshot(){return {version:2,records:[...records.values()].map(r=>({...r})).sort((a,b)=>a.id.localeCompare(b.id)),crafted:[...crafted].sort(),equipped:{...equipped}};}
  function restore(raw){
   if(typeof raw!=='string'||raw.length>4096)return false;
   try{
-   const data=JSON.parse(raw);if(data?.version!==1||!Array.isArray(data.records)||data.records.length>ENTRY_HABITATS.length)return false;
+   const data=JSON.parse(raw);if(![1,2].includes(data?.version)||!Array.isArray(data.records)||data.records.length>ENTRY_HABITATS.length)return false;
    const next=new Map();
    for(const row of data.records){
     const home=ENTRY_HABITATS.find(h=>h.id===row?.id);
     if(!home||next.has(row.id)||typeof row.collected!=='boolean'||!Number.isFinite(row.x)||!Number.isFinite(row.z)||Math.abs(row.x)>3.5||Math.abs(row.z-home.z)>home.radius)return false;
     next.set(row.id,{id:row.id,x:row.x,z:row.z,collected:row.collected});
    }
-   records.clear();for(const [id,row] of next)records.set(id,row);return true;
+   const items=data.version===2?data.crafted:[],slots=data.version===2?data.equipped:{weapon:null,armor:null};
+   if(!Array.isArray(items)||items.length>Object.keys(ENTRY_EQUIPMENT).length||new Set(items).size!==items.length||items.some(id=>typeof id!=='string'||!Object.hasOwn(ENTRY_EQUIPMENT,id)))return false;
+   const owned=new Set(items);
+   if(items.some(id=>ENTRY_EQUIPMENT[id].requires&&!owned.has(ENTRY_EQUIPMENT[id].requires))||Object.values(entryCraftInventory(next,owned)).some(n=>n<0))return false;
+   if(!slots||Object.keys(slots).length!==2||!['weapon','armor'].every(slot=>Object.hasOwn(slots,slot)&&(slots[slot]===null||owned.has(slots[slot])&&ENTRY_EQUIPMENT[slots[slot]].slot===slot)))return false;
+   records.clear();for(const [id,row] of next)records.set(id,row);crafted.clear();for(const id of items)crafted.add(id);equipped={weapon:slots.weapon,armor:slots.armor};return true;
   }catch{return false;}
  }
- return {defeat,nearby,collect,stats,snapshot,restore};
+ return {defeat,nearby,collect,canCraft,craft,equip,unequip,stats,snapshot,restore};
 }
 export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
  const creatures=ENTRY_HABITATS.map((home,slot)=>({home,slot,x:home.x,z:home.z,yaw:0,hp:home.hp,phase:'patrol',timer:0,patrol:0}));
@@ -938,7 +966,7 @@ export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
   const limit=route[run.step]?.limit??0;
   const hit=creatures.filter(e=>e.phase!=='dead'&&e.home.z<=limit).map(e=>{const dx=e.x-run.x,dz=e.z-run.z,d=Math.hypot(dx,dz);return {e,d,front:d<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/d};}).filter(x=>x.d<=2.8&&x.front>=.15).sort((a,b)=>a.d-b.d||a.e.slot-b.e.slot)[0];
   if(!hit)return false;
-  const e=hit.e,amount=damage();e.hp=Math.max(0,e.hp-Math.max(20,Math.min(30,Number.isFinite(amount)?amount:20)));
+  const e=hit.e,amount=damage();e.hp=Math.max(0,e.hp-Math.max(20,Math.min(40,Number.isFinite(amount)?amount:20)));
   if(e.hp===0){e.phase='dead';e.timer=30;defeated++;onDefeat(e.home.id,e.x,e.z);}
   else{e.phase='recover';e.timer=.55;}
   return true;
@@ -950,11 +978,12 @@ export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
  }
  return {step,strike,retreat,stats};
 }
-export function applyEntryWildlifeImpact(run,hit){
+export function applyEntryWildlifeImpact(run,hit,defense=0){
  if(!hit||!Number.isFinite(hit.damage)||hit.damage<=0||run.fight||run.lesson||run.choice||run.complete||run.open)return false;
- run.hp=Math.max(0,run.hp-hit.damage);const lethal=run.hp===0;
+ const damage=Math.max(1,hit.damage-Math.max(0,Math.min(8,Number.isFinite(defense)?defense:0)));
+ run.hp=Math.max(0,run.hp-damage);const lethal=run.hp===0;
  if(lethal){recover(run);run.notes='retry';}
- run.impact={damage:hit.damage,guarded:!!hit.guarded,lethal};
+ run.impact={damage,guarded:!!hit.guarded,lethal};
  return true;
 }
 export function entryTerritoryStatus(graph,quests=[]){

@@ -2023,3 +2023,28 @@ test('wildlife first-clear callback fires only on defeat, character attack does 
  assert.equal(character.stats().xp,35);assert.equal(wild.strike(run,0),false);
  assert.equal(character.stats().drops.length,1);
 });
+
+test('crafting consumes finite hunt materials, validates prerequisites and equipment slots',()=>{
+ const c=rules.createEntryCharacter(),run=rules.makeRun();run.step=8;run.blade=true;
+ for(const h of rules.ENTRY_HABITATS){assert.equal(c.defeat(h.id,h.x,h.z),true);run.x=h.x;run.z=h.z;assert.ok(c.collect(run));}
+ assert.equal(c.craft('core-blade'),false);assert.equal(c.craft('fang-blade'),true);
+ assert.equal(c.craft('fang-blade'),false);assert.equal(c.stats().inventory.fang,0);
+ assert.equal(c.craft('hide-armor'),true);assert.equal(c.stats().defense,3);
+ assert.equal(c.craft('core-blade'),true);assert.equal(c.stats().equipped.weapon,'core-blade');
+ assert.equal(c.stats().attack,32);assert.equal(c.equip('fang-blade'),true);assert.equal(c.stats().attack,28);
+ assert.equal(c.unequip('weapon'),true);assert.equal(c.stats().attack,24);
+ const raw=JSON.stringify(c.snapshot()),fresh=rules.createEntryCharacter();
+ assert.equal(fresh.restore(raw),true);assert.deepEqual(fresh.stats(),c.stats());
+ const bad=JSON.parse(raw);bad.equipped.weapon='hide-armor';assert.equal(fresh.restore(JSON.stringify(bad)),false);
+ assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ bad.equipped.weapon=null;bad.records.find(row=>row.id==='ravine-stalker').collected=false;
+ assert.equal(fresh.restore(JSON.stringify(bad)),false);
+ const legacy=JSON.parse(raw);legacy.version=1;delete legacy.crafted;delete legacy.equipped;
+ assert.equal(fresh.restore(JSON.stringify(legacy)),true);assert.equal(fresh.stats().inventory.fang,1);assert.equal(fresh.stats().crafted.length,0);
+});
+test('armor reduces wildlife damage without altering story damage',()=>{
+ const run=rules.makeRun();run.step=4;run.blade=true;
+ assert.equal(rules.applyEntryWildlifeImpact(run,{damage:12},3),true);assert.equal(run.hp,91);assert.equal(run.impact.damage,9);
+ assert.equal(rules.applyEntryWildlifeImpact(run,{damage:4,guarded:true},3),true);assert.equal(run.hp,90);
+});
+

@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,createEntryWildlife,createEntryCharacter,ENTRY_CHARACTER_SAVE_KEY,applyEntryWildlifeImpact,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,createEntryWildlife,createEntryCharacter,ENTRY_CHARACTER_SAVE_KEY,ENTRY_EQUIPMENT,applyEntryWildlifeImpact,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -222,6 +222,25 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const characterText=document.createElement('span'),lootButton=document.createElement('button');lootButton.type='button';lootButton.hidden=true;lootButton.textContent=locale==='vi'?'Nhặt vật phẩm':'Collect loot';characterPanel.append(characterText,lootButton);
  function collectLoot(){const item=character?.collect(run);if(item){saveCharacter();sound.sfx('reward');return true;}return false;}
  lootButton.onclick=()=>collectLoot();
+ const craftPanel=document.createElement('div'),craftToggle=document.createElement('button');craftToggle.type='button';craftToggle.textContent=locale==='vi'?'Chế tạo / Trang bị':'Craft / Gear';craftToggle.hidden=!character;craftPanel.hidden=true;characterPanel.append(craftToggle,craftPanel);
+ const gearNames=locale==='vi'?{'fang-blade':'Kiếm nanh','hide-armor':'Giáp da','core-blade':'Kiếm lõi'}:{'fang-blade':'Fang blade','hide-armor':'Hide armor','core-blade':'Core blade'};
+ const materialNames=locale==='vi'?{fang:'nanh',hide:'da','beast-core':'lõi'}:{fang:'fang',hide:'hide','beast-core':'core'};
+ const rarityNames=locale==='vi'?{uncommon:'Không phổ biến',rare:'Hiếm'}:{uncommon:'Uncommon',rare:'Rare'};
+ const gearButtons=new Map();
+ function gearAllowed(){return !!character&&run.blade&&!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&!crowd?.escortStats()?.active&&!wildlife?.stats(run).creatures.some(e=>['chase','warn','recover'].includes(e.phase));}
+ for(const [id,recipe] of Object.entries(ENTRY_EQUIPMENT)){
+  const button=document.createElement('button');button.type='button';button.onclick=()=>{if(!gearAllowed())return;const state=character.stats(),ok=state.crafted.includes(id)?state.equipped[recipe.slot]===id?character.unequip(recipe.slot):character.equip(id):character.craft(id);if(ok){saveCharacter();sound.sfx('reward');}};craftPanel.append(button);gearButtons.set(id,button);
+ }
+ craftToggle.onclick=()=>{craftPanel.hidden=!craftPanel.hidden;};
+ function refreshGear(state){
+  craftToggle.disabled=!gearAllowed();if(craftToggle.disabled)craftPanel.hidden=true;
+  for(const [id,button] of gearButtons){
+   const recipe=ENTRY_EQUIPMENT[id],owned=state.crafted.includes(id),active=state.equipped[recipe.slot]===id;
+   const label=owned?(active?(locale==='vi'?'Tháo':'Unequip'):(locale==='vi'?'Trang bị':'Equip')):(locale==='vi'?'Chế tạo':'Craft');
+   button.textContent=label+' '+gearNames[id]+' · '+rarityNames[recipe.rarity]+' · '+(recipe.attack?'ATK +'+recipe.attack:'DEF +'+recipe.defense)+(owned?'':' · '+Object.entries(recipe.cost).map(([item,n])=>n+' '+materialNames[item]).join(', ')+(recipe.requires?' + '+gearNames[recipe.requires]:''));
+   button.disabled=!gearAllowed()||!owned&&!character.canCraft(id);
+  }
+ }
  const wildlifeEligible=()=>!!wildlife&&run.blade&&!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&!crowd?.escortStats()?.active;
  const wildlifePanel=document.createElement('aside');wildlifePanel.className='cwNpcQuest';wildlifePanel.hidden=true;wildlifePanel.style.top='auto';wildlifePanel.style.bottom='10.5rem';hud.append(wildlifePanel);
  const escortPanel=document.createElement('aside');escortPanel.className='cwNpcQuest';escortPanel.hidden=true;escortPanel.style.top='auto';escortPanel.style.bottom='7.5rem';hud.append(escortPanel);
@@ -353,7 +372,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(rolling){if(!blocked)moveDodge(run,rollDirection,dt);}
   else move(run,velocity.x,velocity.z,dt);
   tick(run,dt);if(run.dodge<=0)rollDirection=null;
-  if(wildlife){const hit=wildlife.step(run,dt,wildlifeEligible());if(applyEntryWildlifeImpact(run,hit)&&run.impact.lethal)wildlife.retreat();}
+  if(wildlife){const hit=wildlife.step(run,dt,wildlifeEligible());if(applyEntryWildlifeImpact(run,hit,character?.stats().defense??0)&&run.impact.lethal)wildlife.retreat();}
   update();
   const impact=run.impact!==previousImpact?run.impact:null;
   if(impact?.lethal){rollDirection=null;hitStop.reset();impactCamera.reset();destruction?.reset();softBody?.reset();if(ragdoll)ragdoll.spawn(avatar.ragdollPose(RAGDOLL_JOINTS),[-Math.sin(orient)*2.2,.5,-Math.cos(orient)*2.2]);velocity={x:0,z:0};snap=true;walkDistance=0;resetCombo(combo);avatar.resetCloth?.();}
@@ -372,8 +391,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(!crowd)localMinute=entryClock(localMinute,realDt);
   if(character){const s=character.stats(),vi=locale==='vi',limit=route[run.step]?.limit??0;const drops=run.blade?s.drops.filter(d=>d.z<=limit):[];
    for(let i=0;i<lootMeshes.length;i++){const mesh=lootMeshes[i],d=drops[i];mesh.visible=!!d;if(d){mesh.position.set(d.x,missionTerrainHeight(d.x,d.z)+.4+.08*Math.sin(time*.003),d.z);mesh.rotation.y=time*.0015;}}
-   characterText.textContent=(vi?'Cấp ':'Lv ')+s.level+' · XP '+s.xp+'/'+s.nextXP+' · '+(vi?'Công ':'ATK ')+s.attack+' · '+(vi?'Nanh/Da/Lõi ':'Fang/Hide/Core ')+[s.inventory.fang,s.inventory.hide,s.inventory['beast-core']].join('/');
+   characterText.textContent=(vi?'Cấp ':'Lv ')+s.level+' · XP '+s.xp+'/'+s.nextXP+' · '+(vi?'Công ':'ATK ')+s.attack+' · DEF '+s.defense+' · '+(vi?'Nanh/Da/Lõi ':'Fang/Hide/Core ')+[s.inventory.fang,s.inventory.hide,s.inventory['beast-core']].join('/');
    lootButton.hidden=!character.nearby(run)||!!run.fight||!!run.lesson||!!run.choice||run.complete||run.open;
+   refreshGear(s);
   }
   if(wildlife){const state=wildlife.stats(run);wildlifeReview.step(state.creatures.filter(e=>e.phase!=='dead'),time/1000);const threat=state.creatures.filter(e=>['chase','warn','recover'].includes(e.phase)).sort((a,b)=>Math.hypot(a.x-run.x,a.z-run.z)-Math.hypot(b.x-run.x,b.z-run.z))[0];wildlifePanel.hidden=!threat;wildlifePanel.textContent=threat?(locale==='vi'?'Quái hoang dã':'Wild beast')+' · HP '+threat.hp+'/'+threat.maxHP+(threat.phase==='warn'?(locale==='vi'?' · Né hoặc đỡ!':' · Dodge or guard!'):''):'';}
   const escortState=crowd?.escortStats(),escortAllowed=!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0&&run.blade,escortOffer=escortAllowed?crowd?.escortOffer(run):null;
