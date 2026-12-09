@@ -1724,3 +1724,29 @@ test('economy save v2 restores player goods, currency and clock without replay',
  assert.equal(restored.stats().player.inventory.food,0);
  assert.equal(restored.step(660),0);
 });
+
+test('NPC survival needs are bounded and food, rest and medicine improve recovery',()=>{
+ const base={hunger:80,energy:15,health:40};
+ const hungry=rules.entryNeedsStep(base,'work');
+ assert.ok(hungry.hunger>base.hunger&&hungry.energy<base.energy);
+ const recovered=rules.entryNeedsStep(base,'rest',true,true);
+ assert.ok(recovered.hunger<base.hunger&&recovered.energy>base.energy&&recovered.health>base.health);
+ assert.equal(rules.entryNeedsRest(base),true);
+ assert.equal(rules.entryNeedsRest(rules.ENTRY_NEEDS_DEFAULT),false);
+ let state=base;for(let i=0;i<500;i++)state=rules.entryNeedsStep(state,'work');
+ assert.deepEqual(state,{hunger:100,energy:0,health:0});
+});
+test('NPC needs persist with the economy, reject invalid values and migrate old saves',()=>{
+ const actors=Array.from({length:8},(_,i)=>({id:'needs-'+i,role:'resident',x:8,z:25+i}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630);
+ eco.step(660);eco.step(690);eco.step(720);
+ const snap=eco.snapshot(),fresh=rules.createEntryEconomy(actors,graph,720);
+ assert.equal(fresh.restore(snap,720),true);assert.deepEqual(fresh.stats(),eco.stats());
+ assert.equal(fresh.stats().money.total,eco.stats().money.initial);
+ const invalid=JSON.parse(JSON.stringify(snap));invalid.needs['needs-0'].energy=101;
+ assert.equal(fresh.restore(invalid,720),false);assert.deepEqual(fresh.snapshot(),snap);
+ const legacy=JSON.parse(JSON.stringify(snap));legacy.version=1;delete legacy.needs;
+ assert.equal(fresh.restore(legacy,720),true);assert.deepEqual(fresh.needsFor('needs-0'),rules.ENTRY_NEEDS_DEFAULT);
+ const context=graph.context('needs-0',720);
+ assert.equal(rules.decideEntryNPC(context,actors[0],null,720,{needsFor:()=>({energy:10,health:90,hunger:50})}).action,'recover');
+});

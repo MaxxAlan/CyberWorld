@@ -48,7 +48,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(graph){graphElapsed+=dt;if(graphElapsed>=.5){graphElapsed=0;const minute=Math.floor(worldMinute),prior=stats.knowledge;let nearest=null,distance=3;
    for(const a of actors){if(nav&&!a.navActive)continue;const r=player?Math.hypot(a.x-player.x,a.z-player.z):Infinity;
     if(r<distance){distance=r;nearest=a.id;}if(r<2.5&&minute-(encounters.get(a.id)??-100)>=15){graph.remember(a.id,{kind:'encounter',subject:'player:local',minute});encounters.set(a.id,minute);}}
-   if(decisionEngine){if(weather.retreat&&time>=shelterRefresh){shelters=assignEntryShelters(actors,graph,minute,shelterSlots,nav,shelters);shelterRefresh=time+3;}const result=updateEntryDecisions(graph,actors,player,minute,{...weather,shelters});stats.decisions={...result,ticks:stats.decisions.ticks+1,changed:stats.decisions.changed+result.changed};}
+   if(decisionEngine){if(weather.retreat&&time>=shelterRefresh){shelters=assignEntryShelters(actors,graph,minute,shelterSlots,nav,shelters);shelterRefresh=time+3;}const result=updateEntryDecisions(graph,actors,player,minute,{...weather,shelters,needsFor:economy?.needsFor});stats.decisions={...result,ticks:stats.decisions.ticks+1,changed:stats.decisions.changed+result.changed};}
    stats.knowledge={...graph.stats(),ticks:prior.ticks+1,minute,nearest:nearest?graph.context(nearest,minute):null};
    if(globalGraph){const id=globalIds.get(nearest);stats.globalGraph={...globalGraph.router.stats(),nearest:id?globalGraph.router.resolve(id,minute).address:null};}
   }}

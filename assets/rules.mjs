@@ -398,6 +398,7 @@ export function decideEntryNPC(context,actor,player,minute,weather=null){
  const workShift={herbalist:.6,smith:-.6,merchant:.8,carpenter:-.8,farmer:1,scribe:-.4,cook:.4,weaver:-1};
  let action=schedule,target=[x,z],moving=true;
  if(distance<1.6){action='give-way';target=[x,z];}
+ else if(entryNeedsRest(weather?.needsFor?.(actor.id))){action='recover';target=[x,z];}
  else if(weather?.retreat&&profile.occupation!=='guard'&&schedule!=='rest'){const slot=weather.shelters?.get(actor.id);action=slot?'rain-shelter':'rain-retreat';target=slot?[slot.x,slot.z]:[x,z];}
  else if(distance<3&&recent&&schedule!=='rest'){action='acknowledge';target=[actor.x,actor.z];moving=false;}
  else if(schedule==='patrol'||schedule==='watch'){target=[x+side*.15,z+(schedule==='watch'?.4:1.3)*Math.sin(minute*.15+phase)];}
@@ -443,6 +444,7 @@ export function entryNPCDialogue(context,topic='greet',locale='en',decision=null
  if(topic==='work')line=vi?'Tôi là '+occupation+'. Hiện tôi đang '+(schedules[context.schedule]??'chờ')+'.':'I am a '+occupation+'. My current duty is '+context.schedule+'.';
  if(topic==='work'&&decision?.action==='rain-retreat')line=vi?'Trời đang mưa lớn. Tôi đang quay về khu vực nhà mình.':'It is raining heavily. I am returning to my home area.';
  if(topic==='work'&&decision?.action==='rain-shelter')line=vi?'Tôi đang tới mái che ven đường cho đến khi mưa ngớt.':'I am heading to a covered bay until the rain eases.';
+ if(topic==='work'&&decision?.action==='recover')line=vi?'Tôi cần nghỉ ngơi để hồi phục.':'I need some rest to recover.';
  if(topic==='place')line=vi?'Tôi sống ở khu '+district+'.':'I live in the '+district+' district.';
  if(topic==='memory')line=vi?(known?'Tôi nhớ chúng ta từng trò chuyện.':'Chúng ta chưa từng trò chuyện trước đây.'):(known?'I remember our earlier conversation.':'We have not spoken before.');
  return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};
@@ -463,12 +465,22 @@ const ENTRY_RECIPES=Object.freeze({
  cook:{input:'grain',out:'food',amount:2},smith:{input:'wood',out:'tools',amount:1},
  scribe:{input:'cloth',out:'records',amount:1}
 });
+// Bounded survival simulation. No death, disease or combat damage is implied.
+export const ENTRY_NEEDS_DEFAULT=Object.freeze({hunger:20,energy:85,health:100});
+export function entryNeedsStep(previous,schedule,fed=false,treated=false){
+ const p=previous??ENTRY_NEEDS_DEFAULT,clamp=v=>Math.max(0,Math.min(100,v));
+ const hunger=clamp(p.hunger+3-(fed?42:0));
+ const energy=clamp(p.energy+(schedule==='rest'?14:schedule==='work'||schedule==='patrol'||schedule==='watch'?-6:-2));
+ const health=clamp(p.health+(treated?18:0)+(hunger>=85?-4:energy<=10?-2:schedule==='rest'&&hunger<50?2:0));
+ return {hunger,energy,health};
+}
+export function entryNeedsRest(needs){return !!needs&&(needs.energy<=20||needs.health<=35);}
 export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
- const interval=30,cap=1000,stock=new Map(),profiles=[],wallets=new Map(),treasuries=new Map(),ledger=[];
+ const interval=30,cap=1000,stock=new Map(),profiles=[],wallets=new Map(),treasuries=new Map(),ledger=[],needs=new Map();
  for(const actor of actors){
   const p=graph.context(actor.id,minute)?.profile;
   if(!p||actor.navActive===false)continue;
-  profiles.push(p);wallets.set(p.id,20);
+  profiles.push(p);wallets.set(p.id,20);needs.set(p.id,{...ENTRY_NEEDS_DEFAULT});
   if(!stock.has(p.district)){
    stock.set(p.district,Object.fromEntries(ENTRY_GOODS.map(g=>[g,g==='food'?20:g==='grain'?12:4])));
    treasuries.set(p.district,500);
@@ -488,12 +500,18 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   last=next;ticks++;
   const at=next*interval;
   for(const p of profiles){
-   const s=stock.get(p.district),schedule=graph.schedule(p.id,at);
-   if(at%1440===420||at%1440===720||at%1440===1140){
+   const s=stock.get(p.district),planned=graph.schedule(p.id,at),prior=needs.get(p.id),schedule=entryNeedsRest(prior)?'rest':planned;
+   let fed=false,treated=false;
+   if(at%1440===420||at%1440===720||at%1440===1140||prior.hunger>=75){
     const price=entryGoodsPrice('food',s.food),cash=wallets.get(p.id);
-    if(s.food>0&&cash>=price){s.food--;used++;wallets.set(p.id,cash-price);treasuries.set(p.district,treasuries.get(p.district)+price);record({kind:'meal',minute:at,npc:p.id,district:p.district,amount:price});}
+    if(s.food>0&&cash>=price){fed=true;s.food--;used++;wallets.set(p.id,cash-price);treasuries.set(p.district,treasuries.get(p.district)+price);record({kind:'meal',minute:at,npc:p.id,district:p.district,amount:price});}
     else{unmet++;if(s.food>0)unaffordable++;}
    }
+   if(prior.health<=50&&s.medicine>0){
+    const price=entryGoodsPrice('medicine',s.medicine),cash=wallets.get(p.id);
+    if(cash>=price){s.medicine--;used++;treated=true;wallets.set(p.id,cash-price);treasuries.set(p.district,treasuries.get(p.district)+price);record({kind:'treatment',minute:at,npc:p.id,district:p.district,amount:price});}
+   }
+   needs.set(p.id,entryNeedsStep(prior,schedule,fed,treated));
    if(p.occupation==='guard'&&(schedule==='patrol'||schedule==='watch'))pay(p,2,at,'guard-wage');
    if(schedule!=='work'||weather?.retreat)continue;
    const recipe=ENTRY_RECIPES[p.occupation];
@@ -505,7 +523,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   // Each working merchant can transfer at most two food units from a
   // surplus district to a deficit district. No goods are minted by trade.
   for(const p of profiles){
-   if(p.occupation!=='merchant'||graph.schedule(p.id,at)!=='work'||weather?.retreat)continue;
+   if(p.occupation!=='merchant'||graph.schedule(p.id,at)!=='work'||weather?.retreat||entryNeedsRest(needs.get(p.id)))continue;
    const target=stock.get(p.district);
    if(target.food>=12)continue;
    const donor=[...stock.entries()].filter(([id,s])=>id!==p.district&&s.food>20).sort((a,b)=>b[1].food-a[1].food||a[0].localeCompare(b[0]))[0];
@@ -524,7 +542,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
  }
  function shop(id,now,weather=null){
   const p=profiles.find(p=>p.id===id&&p.occupation==='merchant');
-  if(!p||graph.schedule(id,now)!=='work'||weather?.retreat)return null;
+  if(!p||graph.schedule(id,now)!=='work'||weather?.retreat||entryNeedsRest(needs.get(id)))return null;
   const s=stock.get(p.district);
   return {id,district:p.district,coins:playerCoins,capacity:inventoryCap,carried:Object.values(inventory).reduce((a,b)=>a+b,0),
    items:ENTRY_GOODS.map(g=>({good:g,stock:s[g],owned:inventory[g],buy:entryGoodsPrice(g,s[g]),sell:Math.max(1,Math.floor(entryGoodsPrice(g,s[g])*.6))}))};
@@ -551,12 +569,12 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
  function stats(){return {ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable,player:{coins:playerCoins,inventory:{...inventory},capacity:inventoryCap},
   money:{initial:initialMoney,total:moneyTotal(),wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries)},
   prices:Object.fromEntries([...stock].map(([id,s])=>[id,Object.fromEntries(ENTRY_GOODS.map(g=>[g,entryGoodsPrice(g,s[g])]))])),
-  recentTransactions:ledger.map(e=>({...e})),districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
+  needs:Object.fromEntries([...needs].map(([id,n])=>[id,{...n}])),recentTransactions:ledger.map(e=>({...e})),districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
  function snapshot(){
-  return {version:1,last,counters:{ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable},
+  return {version:2,last,counters:{ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable},
    wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries),
    districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}])),
-   player:{coins:playerCoins,inventory:{...inventory}},ledger:ledger.map(e=>({...e}))};
+   player:{coins:playerCoins,inventory:{...inventory}},needs:Object.fromEntries([...needs].map(([id,n])=>[id,{...n}])),ledger:ledger.map(e=>({...e}))};
  }
  function restore(data,minute){
   const integer=(v,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
@@ -564,18 +582,19 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   const quantities=(v,keys,max)=>shape(v,keys)&&keys.every(k=>integer(v[k],max));
   const npcIds=[...wallets.keys()],districtIds=[...stock.keys()];
   const counters=['ticks','produced','used','unmet','traded','wages','tradeValue','unaffordable'];
-  if(!data||data.version!==1||!Number.isSafeInteger(minute)||minute<480||minute>1e9||data.last!==Math.floor(minute/interval))return false;
+  if(!data||![1,2].includes(data.version)||!Number.isSafeInteger(minute)||minute<480||minute>1e9||data.last!==Math.floor(minute/interval))return false;
   if(!quantities(data.counters,counters,Number.MAX_SAFE_INTEGER)||data.counters.ticks>data.last||data.counters.unaffordable>data.counters.unmet)return false;
   if(!quantities(data.wallets,npcIds,initialMoney)||!quantities(data.treasuries,districtIds,initialMoney)||!shape(data.districts,districtIds))return false;
   if(!districtIds.every(id=>quantities(data.districts[id],ENTRY_GOODS,cap)))return false;
   if(!data.player||!integer(data.player.coins,initialMoney)||!quantities(data.player.inventory,ENTRY_GOODS,inventoryCap)||Object.values(data.player.inventory).reduce((a,b)=>a+b,0)>inventoryCap)return false;
   if([...Object.values(data.wallets),...Object.values(data.treasuries),data.player.coins].reduce((a,b)=>a+b,0)!==initialMoney)return false;
+  if(data.version===2&&(!shape(data.needs,npcIds)||!npcIds.every(id=>quantities(data.needs[id],['hunger','energy','health'],100))))return false;
   if(!Array.isArray(data.ledger)||data.ledger.length>128)return false;
   let prior=480;
   for(const e of data.ledger){
    if(!e||!Number.isSafeInteger(e.minute)||e.minute<prior||e.minute>minute||!wallets.has(e.npc))return false;
    const p=profiles.find(p=>p.id===e.npc);
-   if(['meal','guard-wage','production-wage'].includes(e.kind)){
+   if(['meal','guard-wage','production-wage','treatment'].includes(e.kind)){
     if(!shape(e,['kind','minute','npc','district','amount'])||e.district!==p.district||!integer(e.amount,initialMoney)||e.amount<1)return false;
    }else if(e.kind==='trade'){
     if(!shape(e,['kind','minute','npc','from','to','good','quantity','value','commission'])||p.occupation!=='merchant'||!stock.has(e.from)||e.to!==p.district||e.from===e.to||e.good!=='food'||!integer(e.quantity,2)||e.quantity<1||!integer(e.value,initialMoney)||e.value<1||e.commission!==e.quantity)return false;
@@ -589,10 +608,11 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   for(const id of npcIds)wallets.set(id,data.wallets[id]);
   for(const id of districtIds){treasuries.set(id,data.treasuries[id]);stock.set(id,{...data.districts[id]});}
   playerCoins=data.player.coins;Object.assign(inventory,data.player.inventory);
+  for(const id of npcIds)needs.set(id,data.version===2?{...data.needs[id]}:{...ENTRY_NEEDS_DEFAULT});
   ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
   return true;
  }
- return {step,stats,shop,transact,snapshot,restore};
+ return {step,stats,shop,transact,snapshot,restore,needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
