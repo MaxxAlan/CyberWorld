@@ -2199,3 +2199,15 @@ test('map guidance tracks selected unlocked markers and reports straight-line di
  assert.equal(rules.entryMapGuide(run,data.markers,'objective').id,'story-4');
  run.x=3;run.z=68;assert.equal(rules.entryMapGuide(run,data.markers,JSON.stringify(['merchant','m'])).arrived,true);
 });
+
+test('world registry has stable 30 village and 30 cave addresses, but planned portals cannot be traversed',async()=>{
+ const {WORLD_MAPS,WORLD_LINKS,worldMap,worldMapNeighbors,worldMapRoute,worldPortalAccess,worldMapStats}=await import('../assets/world-map.mjs');
+ assert.deepEqual(worldMapStats(),{regions:6,villages:30,caves:30,playable:1,planned:60,connections:60,openConnections:0});
+ assert.equal(new Set(WORLD_MAPS.map(n=>n.id)).size,61);
+ for(const l of WORLD_LINKS){assert.ok(worldMap(l.a));assert.ok(worldMap(l.b));assert.ok(worldMapNeighbors(l.b).some(n=>n.to===l.a));}
+ for(const n of WORLD_MAPS){assert.ok(worldMapRoute('entry',n.id,{planning:true}));if(n.id!=='entry')assert.equal(worldMapRoute('entry',n.id),null);}
+ assert.deepEqual(worldMapRoute('entry','cave-01',{planning:true}),['entry','village-01','cave-01']);
+ assert.deepEqual(worldPortalAccess('entry','village-01',true),{ok:false,reason:'not-built'});
+ assert.deepEqual(worldPortalAccess('entry','cave-30',true),{ok:false,reason:'not-connected'});
+ assert.equal(worldMap('missing'),null);
+});

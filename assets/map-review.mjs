@@ -1,4 +1,5 @@
 import {entryMapProjection,entryMapGuide} from './rules.mjs';
+import {WORLD_REGIONS,WORLD_MAPS,worldMap,worldMapNeighbors,worldMapRoute,worldMapStats} from './world-map.mjs';
 const districtNames={awakening:['Khởi nguyên','Awakening'],training:['Luyện võ','Training'],ravine:['Khe núi','Ravine'],instructor:['Giáo quan','Instructor'],garden:['Vườn sương','Mist garden'],gate:['Cổng Trắng','White Gate']};
 const colors={waypoint:'#f4d394',district:'#a9b6a2',checkpoint:'#8dafa3',objective:'#ffd37c',npc:'#a5b9b0',merchant:'#e8b16c',caravan:'#e4a765',habitat:'#d97979',quest:'#a9e28b',loot:'#b8a0f0',player:'#e8f7ff'};
 export function createEntryMapReview(hud,locale){
@@ -7,6 +8,7 @@ export function createEntryMapReview(hud,locale){
  const toggle=document.createElement('button');toggle.type='button';toggle.textContent=vi?'M · Bản đồ':'M · Map';toggle.setAttribute('aria-expanded','false');const guideText=document.createElement('span');guideText.className='cwMapGuide';guideText.hidden=true;wrap.append(mini,toggle,guideText);hud.append(wrap);
  const panel=document.createElement('aside');panel.className='cwWorldMap';panel.hidden=true;panel.setAttribute('role','region');panel.setAttribute('aria-label',vi?'Bản đồ khu vực':'Area map');hud.append(panel);
  const head=document.createElement('header'),title=document.createElement('strong'),close=document.createElement('button');title.textContent=vi?'Hành trình Cổng Trắng':'White Gate route';close.type='button';close.textContent=vi?'Đóng · M':'Close · M';head.append(title,close);panel.append(head);
+ const tabs=document.createElement('nav'),localTab=document.createElement('button'),worldTab=document.createElement('button');localTab.type=worldTab.type='button';localTab.textContent=vi?'Khu vực':'Area';worldTab.textContent=vi?'Thế giới':'World';tabs.className='cwMapTabs';tabs.append(localTab,worldTab);panel.append(tabs);
  const full=document.createElement('canvas');full.width=360;full.height=520;full.setAttribute('role','img');full.setAttribute('aria-label',vi?'Sơ đồ tuyến đường đã mở':'Unlocked route schematic');panel.append(full);
  const legend=document.createElement('div');legend.className='cwMapLegend';
  for(const [kind,label] of Object.entries(vi?{player:'Người chơi',objective:'Mục tiêu chính',quest:'Nhiệm vụ NPC',merchant:'Thương nhân / xe',habitat:'Lãnh địa quái',loot:'Vật phẩm'}:{player:'Player',objective:'Story objective',quest:'NPC quest',merchant:'Merchant / caravan',habitat:'Monster habitat',loot:'Loot'})){
@@ -15,6 +17,25 @@ export function createEntryMapReview(hud,locale){
  const controls=document.createElement('div');controls.className='cwMapControls';
  const label=document.createElement('label'),select=document.createElement('select');label.textContent=vi?'Theo dõi điểm đến':'Track destination';label.append(select);controls.append(label);
  const reset=document.createElement('button');reset.type='button';reset.textContent=vi?'Mục tiêu chính':'Story objective';controls.append(reset);panel.append(controls);
+ const atlas=document.createElement('section');atlas.className='cwWorldRegistry';atlas.hidden=true;panel.append(atlas);
+ const worldSummary=document.createElement('p'),regionSelect=document.createElement('select'),mapSelect=document.createElement('select'),detail=document.createElement('div');regionSelect.setAttribute('aria-label',vi?'Vùng quy hoạch':'Planned region');mapSelect.setAttribute('aria-label',vi?'Bản đồ quy hoạch':'Planned map');atlas.append(worldSummary,regionSelect,mapSelect,detail);
+ const stats=worldMapStats();worldSummary.textContent=vi?'6 vùng · 30 làng · 30 hang động · 1 khu vực chơi được.':'6 regions · 30 villages · 30 caves · 1 playable area.';
+ const mapName=node=>node.kind==='entry'?(vi?'Entry Mission – Cổng Trắng':'Entry Mission – White Gate'):(node.kind==='village'?(vi?'Làng ':'Village '):(vi?'Hang động ':'Cave '))+node.id.slice(-2);
+ for(const region of [{id:'entry',index:0},...WORLD_REGIONS]){const o=document.createElement('option');o.value=region.id;o.textContent=region.index?(vi?'Vùng quy hoạch ':'Planned region ')+region.index:mapName(WORLD_MAPS[0]);regionSelect.append(o);}
+ function showDetail(){
+  const node=worldMap(mapSelect.value);if(!node)return;
+  const status=document.createElement('strong');status.textContent=mapName(node)+' · '+(node.status==='playable'?(vi?'Có thể chơi':'Playable'):(vi?'Chưa xây dựng':'Not built'));
+  const adjacent=document.createElement('p');adjacent.textContent=(vi?'Kết nối quy hoạch: ':'Planned connections: ')+worldMapNeighbors(node.id).map(l=>mapName(worldMap(l.to))).join(' · ');
+  const path=document.createElement('p'),route=worldMapRoute('entry',node.id,{planning:true});
+  path.textContent=(vi?'Tuyến dự kiến: ':'Planned route: ')+(route?.map(id=>mapName(worldMap(id))).join(' → ')??'—');
+  const note=document.createElement('p');note.textContent=vi?'Chỉ xem quy hoạch; cổng chưa được mở.':'Planning preview only; portals are not open.';
+  detail.replaceChildren(status,adjacent,path,note);
+ }
+ function showRegion(){mapSelect.replaceChildren();for(const node of WORLD_MAPS.filter(n=>regionSelect.value==='entry'?n.id==='entry':n.region===regionSelect.value)){const o=document.createElement('option');o.value=node.id;o.textContent=mapName(node);mapSelect.append(o);}showDetail();}
+ regionSelect.onchange=showRegion;mapSelect.onchange=showDetail;showRegion();
+ let worldMode=false;
+ function showTab(world){worldMode=world;atlas.hidden=!world;full.hidden=world;legend.hidden=world;controls.hidden=world;localTab.setAttribute('aria-pressed',String(!world));worldTab.setAttribute('aria-pressed',String(world));}
+ localTab.onclick=()=>showTab(false);worldTab.onclick=()=>showTab(true);showTab(false);
  let selection='objective',optionsSignature='';
  let open=false,elapsed=1,callback=null,report={open:false,markers:0,updates:0,limit:0,guide:null,selection};
  const kinds={quest:vi?'Nhiệm vụ NPC':'NPC quest',district:vi?'Khu vực':'District',merchant:vi?'Thương nhân':'Merchant',caravan:vi?'Đoàn xe':'Caravan',habitat:vi?'Lãnh địa quái':'Monster habitat',loot:vi?'Vật phẩm':'Loot',checkpoint:vi?'Điểm nhiệm vụ':'Checkpoint'};
@@ -59,7 +80,7 @@ export function createEntryMapReview(hud,locale){
  function step(dt,read,run,yaw){
   elapsed+=Math.max(0,Math.min(.1,dt));if(elapsed<.15)return;elapsed=0;
   const data=read(),z=run.z,x=run.x;
-  if(open)updateOptions(data);
+  if(open&&!worldMode)updateOptions(data);
   const guide=entryMapGuide(run,data.markers,selection,yaw);
   // A lost tracked target never silently changes to a different quest or NPC.
   if(!guide&&selection!=='objective'&&selection!=='none'){selection='none';if(open)select.value=selection;}
@@ -67,8 +88,8 @@ export function createEntryMapReview(hud,locale){
   const direction=guide?Math.abs(guide.relative)<Math.PI/4?(vi?'Trước':'Ahead'):Math.abs(guide.relative)>Math.PI*3/4?(vi?'Sau':'Behind'):guide.relative>0?(vi?'Trái theo hướng mặt':'Left of facing'):(vi?'Phải theo hướng mặt':'Right of facing'):'';
   if(guide)guideText.textContent=guide.arrived?(vi?'Đã đến gần':'Nearby'):(Math.round(guide.distance)+' m · '+direction);
   draw(mini,{minX:x-13,maxX:x+13,minZ:z-13,maxZ:z+13},data,yaw,false,guide);
-  if(open)draw(full,{minX:-21,maxX:21,minZ:4,maxZ:153},data,yaw,true,guide);
-  report={open,markers:data.markers.length,updates:report.updates+1,limit:data.limit,selection,guide};
+  if(open&&!worldMode)draw(full,{minX:-21,maxX:21,minZ:4,maxZ:153},data,yaw,true,guide);
+  report={open,worldMode,world:stats,markers:data.markers.length,updates:report.updates+1,limit:data.limit,selection,guide};
  }
  return {step,setOpen(value){open=value;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));elapsed=1;report.open=open;},setAllowed(value){toggle.disabled=!value;},onToggle(fn){callback=fn;},focus(){close.focus({preventScroll:true});},stats:()=>({...report}),dispose(){wrap.remove();panel.remove();callback=null;}};
 }
