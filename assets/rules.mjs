@@ -643,6 +643,10 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   record({kind:'escort-reward',minute:now,npc:s.npc,district:s.to,amount});
   return amount;
  }
+ function consume(good,now){
+  if(!['food','medicine','herbs'].includes(good)||!Number.isSafeInteger(now)||Math.floor(now/interval)!==last||inventory[good]<1)return false;
+  inventory[good]--;used++;record({kind:'player-consume',minute:now,good,quantity:1});return true;
+ }
  function donate(id,good,now){
   const p=profiles.find(p=>p.id===id),s=p&&stock.get(p.district);
   const threshold=good==='food'?12:good==='medicine'?2:0;
@@ -690,7 +694,9 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   if(!Array.isArray(data.ledger)||data.ledger.length>128)return false;
   let prior=480;
   for(const e of data.ledger){
-   if(!e||!Number.isSafeInteger(e.minute)||e.minute<prior||e.minute>minute||!wallets.has(e.npc))return false;
+   if(!e||!Number.isSafeInteger(e.minute)||e.minute<prior||e.minute>minute)return false;
+   if(e.kind==='player-consume'){if(!shape(e,['kind','minute','good','quantity'])||!['food','medicine','herbs'].includes(e.good)||e.quantity!==1)return false;prior=e.minute;continue;}
+   if(!wallets.has(e.npc))return false;
    const p=profiles.find(p=>p.id===e.npc);
    if(['meal','guard-wage','production-wage','treatment'].includes(e.kind)){
     if(!shape(e,['kind','minute','npc','district','amount'])||e.district!==p.district||!integer(e.amount,initialMoney)||e.amount<1)return false;
@@ -717,7 +723,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
   return true;
  }
- return {step,stats,shop,transact,donate,rewardEscort,snapshot,restore,events,cargo,arrivals:()=>arrivals.map(s=>({...s})),needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
+ return {step,stats,shop,transact,donate,consume,inventory:()=>({...inventory}),rewardEscort,snapshot,restore,events,cargo,arrivals:()=>arrivals.map(s=>({...s})),needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
@@ -945,9 +951,42 @@ export function createEntryCombatResources(){
   mana=Math.min(100,mana+h*(active?3:7));
   if(regenerationDelay===0)stamina=Math.min(100,stamina+h*(exhausted>0?8:active?14:25));
  }
+ function restoreStamina(amount){stamina=Math.min(100,stamina+Math.max(0,Math.min(30,Number.isFinite(amount)?amount:0)));}
  function attackMultiplier(){return exhausted>0?.8:focus>0?1.15:1;}
  function stats(){return {mana,stamina,maxMana:100,maxStamina:100,exhausted,focus,regenerationDelay,attackMultiplier:attackMultiplier()};}
- return {canSpend,spend,step,attackMultiplier,stats};
+ return {canSpend,spend,step,restoreStamina,attackMultiplier,stats};
+}
+export const ENTRY_CONSUMABLES=Object.freeze({food:Object.freeze({stamina:30}),medicine:Object.freeze({heal:25,cleanse:'bleed'}),herbs:Object.freeze({cleanse:'poison'})});
+// Effects refresh duration without stacking. Periodic damage uses active
+// simulation seconds; story fights and escort mode pause it.
+export function createEntryAilments(){
+ const effects=new Map();let cooldown=0;
+ function inflict(id,resistance=0){
+  if(!['poison','bleed'].includes(id))return false;
+  const duration=(id==='poison'?6:4)*(1-Math.max(0,Math.min(.5,Number.isFinite(resistance)?resistance:0)));
+  const prior=effects.get(id);effects.set(id,{remaining:Math.max(prior?.remaining??0,duration),untilTick:prior?.untilTick??1});return true;
+ }
+ function step(dt,eligible=true){
+  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));cooldown=Math.max(0,cooldown-h);
+  if(!eligible)return null;
+  let damage=0;
+  for(const [id,e] of effects){
+   const elapsed=Math.min(e.remaining,h);e.remaining=Math.max(0,e.remaining-elapsed);e.untilTick-=elapsed;
+   if(e.untilTick<=1e-8){damage+=id==='poison'?2:3;e.untilTick+=1;}
+   if(e.remaining<=1e-8)effects.delete(id);
+  }
+  return damage?{damage,guarded:false,periodic:true}:null;
+ }
+ function canUse(good,run,resources){
+  if(cooldown>0||!run?.blade||run.fight||run.lesson||run.choice||run.complete||run.open||run.hp<=0||run.attack>0||run.dodge>0||run.guard>0)return false;
+  return good==='food'?resources.stats().stamina<100:good==='medicine'?run.hp<100||effects.has('bleed'):good==='herbs'?effects.has('poison'):false;
+ }
+ function use(good,run,resources,consume){
+  if(!canUse(good,run,resources)||typeof consume!=='function'||!consume(good))return false;
+  const item=ENTRY_CONSUMABLES[good];if(item.heal)run.hp=Math.min(100,run.hp+item.heal);if(item.stamina)resources.restoreStamina(item.stamina);if(item.cleanse)effects.delete(item.cleanse);cooldown=2;return true;
+ }
+ function clear(){effects.clear();}
+ return {inflict,step,canUse,use,clear,stats:()=>({cooldown,effects:Object.fromEntries([...effects].map(([id,e])=>[id,e.remaining]))})};
 }
 // Runtime cooldown is session-local and is not cleared by checkpoint recovery.
 export function createEntrySkillRuntime(character,resources=null){
@@ -975,7 +1014,7 @@ export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
  function step(run,dt,eligible=true){
   const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
   const limit=route[run.step]?.limit??0;
-  let damage=0,guarded=false;
+  let damage=0,guarded=false,status=null;
   for(const e of creatures){
    if(e.home.z>limit||!run.blade)continue;
    if(e.phase==='dead'){
@@ -998,13 +1037,13 @@ export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
     else moveToward(e,run.x,run.z,3.6,h,1.4);
    }else if(e.phase==='warn'){
     e.timer-=h;if(e.timer>0)continue;
-    if(eligible&&distance(e,run)<=2.25&&run.dodge<=0&&damage===0){guarded=run.guard>0;damage=guarded?4:12;}
+    if(eligible&&distance(e,run)<=2.25&&run.dodge<=0&&damage===0){guarded=run.guard>0;damage=guarded?4:12;if(!guarded)status=e.home.id==='grove-stalker'?'poison':e.home.id==='gate-stalker'?'bleed':null;}
     e.phase='recover';e.timer=1;
    }else if(e.phase==='recover'){
     e.timer-=h;if(e.timer<=0)e.phase='chase';
    }
   }
-  return damage?{damage,guarded}:null;
+  return damage?{damage,guarded,status}:null;
  }
  function strike(run,yaw,eligible=true,skill=false){
   if(!eligible||!run.blade||!Number.isFinite(yaw))return false;

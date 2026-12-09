@@ -2119,3 +2119,29 @@ test('skill runtime requires mana and spends only on successful cast',()=>{
  for(let i=0;i<3;i++)resources.spend('crescent');
  assert.equal(runtime.cast(run,true,()=>true),false);assert.equal(resources.stats().mana,0);
 });
+
+test('wildlife ailments refresh, resist, pause and consume only useful owned items',()=>{
+ const ailments=rules.createEntryAilments(),resources=rules.createEntryCombatResources(),run=rules.makeRun();run.blade=true;
+ assert.equal(ailments.inflict('poison',.25),true);assert.equal(ailments.stats().effects.poison,4.5);
+ assert.equal(ailments.inflict('unknown'),false);
+ for(let i=0;i<20;i++)assert.equal(ailments.step(.1,false),null);
+ assert.equal(ailments.stats().effects.poison,4.5);
+ let total=0;for(let i=0;i<10;i++)total+=ailments.step(.1,true)?.damage??0;
+ assert.equal(total,2);
+ assert.equal(ailments.use('herbs',run,resources,()=>false),false);
+ assert.equal(ailments.use('herbs',run,resources,()=>true),true);assert.equal(ailments.stats().effects.poison,undefined);
+ ailments.inflict('bleed');run.hp=60;
+ assert.equal(ailments.use('medicine',run,resources,()=>true),false);
+ for(let i=0;i<21;i++)ailments.step(.1,false);
+ assert.equal(ailments.use('medicine',run,resources,()=>true),true);assert.equal(run.hp,85);assert.equal(ailments.stats().effects.bleed,undefined);
+});
+test('consuming an owned economic item persists inventory reduction and rejects forged ledger rows',()=>{
+ const actors=Array.from({length:8},(_,i)=>({id:'consume-'+i,role:'resident',x:8,z:25}));
+ const graph=rules.createEntryKnowledgeGraph(actors),eco=rules.createEntryEconomy(actors,graph,630),state=eco.snapshot();
+ state.player.inventory.medicine=1;assert.equal(eco.restore(state,630),true);
+ assert.equal(eco.consume('medicine',630),true);assert.equal(eco.consume('medicine',630),false);
+ assert.equal(eco.consume('wood',630),false);assert.equal(eco.inventory().medicine,0);
+ const saved=eco.snapshot(),fresh=rules.createEntryEconomy(actors,graph,630);
+ assert.equal(fresh.restore(saved,630),true);assert.equal(fresh.inventory().medicine,0);
+ const bad=JSON.parse(JSON.stringify(saved));bad.ledger.at(-1).quantity=2;assert.equal(fresh.restore(bad,630),false);
+});
