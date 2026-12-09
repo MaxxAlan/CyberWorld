@@ -1700,3 +1700,27 @@ test('merchant shop validates stock, quoted prices, funds and conserves currency
  assert.equal(eco.stats().districts.awakening.food,before.districts.awakening.food);
  assert.equal(eco.transact('shop-2','food','buy',food.buy,630,{retreat:true}).ok,false);
 });
+
+test('economy save v2 restores player goods, currency and clock without replay',()=>{
+ const actors=Array.from({length:8},(_,i)=>({id:'save-'+i,role:'resident',x:8,z:25+i}));
+ const graph=rules.createEntryKnowledgeGraph(actors),quests=rules.createEntryQuestEngine(graph),eco=rules.createEntryEconomy(actors,graph,630);
+ eco.step(660);
+ const item=eco.shop('save-2',660).items.find(i=>i.good==='food');
+ assert.equal(eco.transact('save-2','food','buy',item.buy,660).ok,true);
+ const raw=rules.encodeEntryWorld(graph,quests,660,eco);
+ assert.equal(JSON.parse(raw).version,2);
+ const fresh=rules.createEntryKnowledgeGraph(actors),ledger=rules.createEntryQuestEngine(fresh),restored=rules.createEntryEconomy(actors,fresh,630);
+ assert.equal(rules.restoreEntryWorld(raw,actors,fresh,ledger,restored),660);
+ assert.deepEqual(restored.stats(),eco.stats());
+ assert.equal(restored.step(660),0);
+ assert.equal(rules.encodeEntryWorld(fresh,ledger,660,restored),raw);
+ const broken=JSON.parse(raw);broken.economy.player.coins++;
+ assert.equal(rules.restoreEntryWorld(JSON.stringify(broken),actors,fresh,ledger,restored),null);
+ assert.equal(rules.encodeEntryWorld(fresh,ledger,660,restored),raw);
+ assert.equal(rules.restoreEntryWorld(raw,actors,fresh,ledger),null);
+ const legacy=rules.encodeEntryWorld(graph,quests,660);
+ assert.equal(rules.restoreEntryWorld(legacy,actors,fresh,ledger,restored),660);
+ assert.equal(restored.stats().player.coins,60);
+ assert.equal(restored.stats().player.inventory.food,0);
+ assert.equal(restored.step(660),0);
+});

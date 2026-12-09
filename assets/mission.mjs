@@ -25,16 +25,16 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   mesh.setColorAt(c*16+i,color);
  }
  let worldMinute=ENTRY_START_MINUTE,saveElapsed=0,lastSaved=null;
- const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
- if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
+ const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
+ if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests,economy);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
  let time=0,elapsed=.2,navElapsed=0,previous=null,correction=new Float32Array(count*64),session=null,pending=false,disposed=false,generation=0;
  const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,globalGraph:globalGraph?{...globalGraph.router.stats(),nearest:null}:null,persistence,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:worldMinute,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
  function saveWorld(){
-  if(!persistence)return;
-  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute));if(data===lastSaved)return;localStorage.setItem(ENTRY_WORLD_SAVE_KEY,data);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
+  if(!persistence||persistence.status==='invalid')return;
+  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return;localStorage.setItem(ENTRY_WORLD_SAVE_KEY,data);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
  }
  function step(dt,player,environment){
   if(disposed)return;
@@ -88,6 +88,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(topic==='shop'||topic==='trade'){
    const base=entryNPCDialogue(graph.context(a.id,minute),'greet',locale);
    const result=topic==='trade'&&trade?economy?.transact(a.id,trade.good,trade.direction,trade.price,minute,weather):null;
+   if(result?.ok)saveWorld();
    const shop=economy?.shop(a.id,minute,weather)??null;
    const reasons={closed:['Cửa hàng đã đóng.','The shop is closed.'],'price-changed':['Giá đã đổi, hãy xem lại.','Price changed; review the new quote.'],'out-of-stock':['Hết hàng.','Out of stock.'],'inventory-full':['Túi đồ đã đầy.','Inventory full.'],'insufficient-coins':['Không đủ tiền.','Not enough coins.'],'not-owned':['Không có vật phẩm.','Item not owned.'],'warehouse-full':['Kho đã đầy.','Warehouse full.'],'merchant-funds':['Ngân quỹ không đủ.','Insufficient shop funds.']};
    const vi=locale==='vi',message=result?.ok?(vi?'Giao dịch thành công.':'Trade complete.'):result?(reasons[result.reason]??reasons.closed)[vi?0:1]:shop?(vi?'Mời xem hàng.':'Browse my goods.'):(vi?'Cửa hàng hiện đóng.':'The shop is closed.');
@@ -104,7 +105,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
- return {step,nearby,talk,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;
@@ -290,7 +291,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(started)return;started=true;hud.hidden=false;
   window.addEventListener('keydown',sound.unlock,{passive:true});stage.addEventListener('pointerdown',sound.unlock,{passive:true});
   addEventListener('keydown',key);addEventListener('keyup',up);addEventListener('blur',clear);
-  document.addEventListener('visibilitychange',()=>{last=null;if(document.hidden){clear();sound.setWeather(0);}});
+  document.addEventListener('visibilitychange',()=>{last=null;if(document.hidden){clear();sound.setWeather(0);crowd?.save();}});
   stage.addEventListener('focusout',e=>{if(!stage.contains(e.relatedTarget))clear();});
   for(const b of document.querySelectorAll('[data-cw-dir]')){
    b.onpointerdown=e=>{if(e.button!==0||run.choice||run.complete||run.hp<=0)return;e.preventDefault();go();b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.cwDir);};

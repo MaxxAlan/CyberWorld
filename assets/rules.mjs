@@ -552,7 +552,47 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   money:{initial:initialMoney,total:moneyTotal(),wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries)},
   prices:Object.fromEntries([...stock].map(([id,s])=>[id,Object.fromEntries(ENTRY_GOODS.map(g=>[g,entryGoodsPrice(g,s[g])]))])),
   recentTransactions:ledger.map(e=>({...e})),districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}]))};}
- return {step,stats,shop,transact};
+ function snapshot(){
+  return {version:1,last,counters:{ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable},
+   wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries),
+   districts:Object.fromEntries([...stock].map(([id,s])=>[id,{...s}])),
+   player:{coins:playerCoins,inventory:{...inventory}},ledger:ledger.map(e=>({...e}))};
+ }
+ function restore(data,minute){
+  const integer=(v,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
+  const shape=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+  const quantities=(v,keys,max)=>shape(v,keys)&&keys.every(k=>integer(v[k],max));
+  const npcIds=[...wallets.keys()],districtIds=[...stock.keys()];
+  const counters=['ticks','produced','used','unmet','traded','wages','tradeValue','unaffordable'];
+  if(!data||data.version!==1||!Number.isSafeInteger(minute)||minute<480||minute>1e9||data.last!==Math.floor(minute/interval))return false;
+  if(!quantities(data.counters,counters,Number.MAX_SAFE_INTEGER)||data.counters.ticks>data.last||data.counters.unaffordable>data.counters.unmet)return false;
+  if(!quantities(data.wallets,npcIds,initialMoney)||!quantities(data.treasuries,districtIds,initialMoney)||!shape(data.districts,districtIds))return false;
+  if(!districtIds.every(id=>quantities(data.districts[id],ENTRY_GOODS,cap)))return false;
+  if(!data.player||!integer(data.player.coins,initialMoney)||!quantities(data.player.inventory,ENTRY_GOODS,inventoryCap)||Object.values(data.player.inventory).reduce((a,b)=>a+b,0)>inventoryCap)return false;
+  if([...Object.values(data.wallets),...Object.values(data.treasuries),data.player.coins].reduce((a,b)=>a+b,0)!==initialMoney)return false;
+  if(!Array.isArray(data.ledger)||data.ledger.length>128)return false;
+  let prior=480;
+  for(const e of data.ledger){
+   if(!e||!Number.isSafeInteger(e.minute)||e.minute<prior||e.minute>minute||!wallets.has(e.npc))return false;
+   const p=profiles.find(p=>p.id===e.npc);
+   if(['meal','guard-wage','production-wage'].includes(e.kind)){
+    if(!shape(e,['kind','minute','npc','district','amount'])||e.district!==p.district||!integer(e.amount,initialMoney)||e.amount<1)return false;
+   }else if(e.kind==='trade'){
+    if(!shape(e,['kind','minute','npc','from','to','good','quantity','value','commission'])||p.occupation!=='merchant'||!stock.has(e.from)||e.to!==p.district||e.from===e.to||e.good!=='food'||!integer(e.quantity,2)||e.quantity<1||!integer(e.value,initialMoney)||e.value<1||e.commission!==e.quantity)return false;
+   }else if(['player-buy','player-sell'].includes(e.kind)){
+    if(!shape(e,['kind','minute','npc','district','good','quantity','value'])||p.occupation!=='merchant'||e.district!==p.district||!ENTRY_GOODS.includes(e.good)||e.quantity!==1||!integer(e.value,initialMoney)||e.value<1)return false;
+   }else return false;
+   prior=e.minute;
+  }
+  // Commit only after every field passes. No state mutation on rejection.
+  last=data.last;({ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable}=data.counters);
+  for(const id of npcIds)wallets.set(id,data.wallets[id]);
+  for(const id of districtIds){treasuries.set(id,data.treasuries[id]);stock.set(id,{...data.districts[id]});}
+  playerCoins=data.player.coins;Object.assign(inventory,data.player.inventory);
+  ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
+  return true;
+ }
+ return {step,stats,shop,transact,snapshot,restore};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
@@ -618,19 +658,25 @@ export function entryQuestLine(quest,locale='en'){
 // Versioned local save; derived profiles and reward totals are rebuilt.
 // Entire snapshot is validated against independent scratch state first.
 export const ENTRY_WORLD_SAVE_KEY='cyberworld-entry-world-v1';
-export function encodeEntryWorld(graph,quests,minute){
+export function encodeEntryWorld(graph,quests,minute,economy=null){
  if(!Number.isSafeInteger(minute)||minute<480||minute>1e9)throw Error('invalid world minute');
- return JSON.stringify({version:1,minute,memories:graph.snapshot(),quests:quests.snapshot()});
+ const data={version:economy?2:1,minute,memories:graph.snapshot(),quests:quests.snapshot()};
+ if(economy)data.economy=economy.snapshot();
+ return JSON.stringify(data);
 }
-export function restoreEntryWorld(raw,actors,graph,quests){
+export function restoreEntryWorld(raw,actors,graph,quests,economy=null){
  if(typeof raw!=='string'||raw.length>512000)return null;
  try{
   const data=JSON.parse(raw);
-  if(data?.version!==1||!Number.isSafeInteger(data.minute)||data.minute<480||data.minute>1e9)return null;
+  if(![1,2].includes(data?.version)||!Number.isSafeInteger(data.minute)||data.minute<480||data.minute>1e9||data.version===2&&!economy)return null;
   const scratch=createEntryKnowledgeGraph(actors,{memoryLimit:graph.stats().memoryLimit}),ledger=createEntryQuestEngine(scratch);
   if(!scratch.restore(data.memories,data.minute)||!ledger.restore(data.quests))return null;
-  // Both use the same deterministic identity and profile definitions.
+  const scratchEconomy=economy?createEntryEconomy(actors,scratch,data.minute):null;
+  const economicState=data.version===2?data.economy:scratchEconomy?.snapshot();
+  if(scratchEconomy&&!scratchEconomy.restore(economicState,data.minute))return null;
+  // Validate all subsystems before replacing the live state.
   if(!graph.restore(data.memories,data.minute)||!quests.restore(data.quests))return null;
+  if(economy&&!economy.restore(economicState,data.minute))return null;
   return data.minute;
  }catch{return null;}
 }
