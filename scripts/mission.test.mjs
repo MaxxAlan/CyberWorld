@@ -2764,3 +2764,13 @@ test('canonical regional transfer updates native world and village saves togethe
  assert.equal(u.transfer(actors,'entry','village','coins',10,rev).ok,false);assert.equal(u.transfer(actors,'entry','village','food',1,u.stats().revision).ok,false);
  assert.equal(r.restoreEntryWorld(u.getItem(r.ENTRY_WORLD_SAVE_KEY),actors,graph,quests,entry),r.ENTRY_START_MINUTE);assert.equal(entry.playerState().coins,50);
 });
+
+test('village session regional clearing round trips all supported assets and retains bounded history',async()=>{
+ const r=await import('../assets/rules.mjs'),k=await import('../assets/world-knowledge.mjs');
+ const actors=[{id:'a',role:'guard',x:6,z:24},{id:'b',role:'resident',x:8,z:30}],graph=r.createEntryKnowledgeGraph(actors),quests=r.createEntryQuestEngine(graph),entry=r.createEntryEconomy(actors,graph);
+ const e=JSON.parse(r.encodeEntryWorld(graph,quests,r.ENTRY_START_MINUTE,entry));e.clearingRoster=k.captureEntryClearingRoster(actors);const d=Object.keys(e.economy.districts)[0];for(const g of ['food','wood','medicine']){e.economy.districts[d][g]-=2;e.economy.player.inventory[g]=2;}
+ const m=new Map(),u=k.createAdventureWorldStorage({getItem:key=>m.get(key)??null,setItem:(key,v)=>m.set(key,v)},()=>true);r.writeRedundantSave(u,r.ENTRY_WORLD_SAVE_KEY,JSON.stringify(e),512000);
+ const session=k.createVillageEconomySession(u,()=>1000000);assert.equal(session.update(),true);
+ for(const g of ['coins','food','wood','medicine']){assert.equal(session.transferRegional('entry','village',g,1).ok,true);assert.equal(session.transferRegional('village','entry',g,1).ok,true);}
+ assert.equal(session.player().wallet,100);assert.ok(Object.values(session.player().inventory).every(n=>n===0));assert.equal(u.history().length,8);
+});

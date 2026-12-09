@@ -132,6 +132,15 @@ export function createVillageEconomySession(storage,clock=()=>Date.now(),canWrit
   try{writeRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,JSON.stringify({savedAt:anchor,state:economy.snapshot()}),65536);dirty=false;writes++;status='saved';return true;}
   catch{status='unavailable';return false;}
  }
+ function transferRegional(from,to,asset,amount){
+  if(!canWrite()||typeof storage.transfer!=='function'||!update())return {ok:false,reason:'save-unavailable'};
+  const result=storage.transfer(null,from,to,asset,amount,storage.stats().revision);
+  if(result.ok){
+   if(!economy.restore(JSON.stringify(result.village))){status='reload-required';return {ok:false,reason:'reload-required'};}
+   anchor=result.villageSavedAt;dirty=false;status='saved';
+  }
+  return result;
+ }
  function trade(id,merchant,direction,quantity,price,depart,nearby){
   if(!canWrite())return {ok:false,reason:'read-only'};
   if(!update())return {ok:false,reason:'storage'};
@@ -142,7 +151,7 @@ export function createVillageEconomySession(storage,clock=()=>Date.now(),canWrit
   if(update())return result;
   economy.restore(before);dirty=true;return {ok:false,reason:'storage'};
  }
- return {update,trade,canWrite,player:economy.player,playerQuote:economy.playerQuote,visualHour(){const hour=economy.hour(),now=clock();return hour+(canWrite()&&Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
+ return {update,trade,transferRegional,canWrite,player:economy.player,playerQuote:economy.playerQuote,visualHour(){const hour=economy.hour(),now=clock();return hour+(canWrite()&&Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }
 
 // Full village economy validation before exposing its read-only wallet.
@@ -161,7 +170,7 @@ export function adventureProfileText(entry,village,locale='en'){
  (vi?'Chiến binh: ':'Warrior: ')+(c?(vi?'Cấp ':'Lv ')+c.level+' · '+(vi?'Trang bị: ':'Gear: ')+Object.values(c.equipped).filter(Boolean).join(', ')+' · '+(vi?'Kỹ năng: ':'Skills: ')+(c.learned.join(', ')||'—'):label),
  line(vi?'Ví Entry (tham khảo)':'Entry wallet (reference)',entry.entryWallet?.coins,entry.entryWallet?.inventory),
  line(vi?'Ví World Preview':'World Preview wallet',village.player?.wallet,village.player?.inventory),
- vi?'Hai ví độc lập; thanh toán liên vùng chỉ khả dụng trong Entry khi đủ điều kiện.':'Separate wallets; regional clearing is available only in eligible Entry sessions.'].join('\n');
+ vi?'Hai ví độc lập; thanh toán qua ngân quỹ và kho liên vùng khi đủ điều kiện.':'Separate wallets; eligible sessions clear transfers through regional reserves.'].join('\n');
 }
 
 export function createNativeRegionalClearingReview(storage,actors){
@@ -188,6 +197,10 @@ export function createAdventureWorldStorage(storage,canWrite=()=>false){
   if(typeof raw!=='string'||raw.length>unifiedLimit)throw Error('Invalid adventure world store');
   const s=JSON.parse(raw);
   if(s?.version!==1||!Number.isSafeInteger(s.revision)||s.revision<0||!s.records||Object.keys(s.records).length!==unifiedKeys.length||!unifiedKeys.every(k=>Object.hasOwn(s.records,k)&&(s.records[k]===null||typeof s.records[k]==='string')))throw Error('Invalid adventure world store');
+  const history=s.transfers??(s.lastTransfer?[s.lastTransfer]:[]);
+  if(!Array.isArray(history)||history.length>32)throw Error('Invalid transfer history');
+  let prior=0;for(const r of history){const rev=Number(typeof r?.id==='string'&&r.id.startsWith('cw-world-transfer:')?r.id.slice(18):NaN);
+   if(!Number.isSafeInteger(rev)||rev<=prior||rev>s.revision||r.id!=='cw-world-transfer:'+rev||!['entry','village'].includes(r.from)||!['entry','village'].includes(r.to)||r.from===r.to||!['coins','food','wood','medicine'].includes(r.asset)||!Number.isSafeInteger(r.amount)||r.amount<1||r.amount>(r.asset==='coins'?1000000:40))throw Error('Invalid transfer receipt');prior=rev;}
   return s;
  }
  function commit(s){
@@ -222,6 +235,8 @@ export function createAdventureWorldStorage(storage,canWrite=()=>false){
    const entryRaw=s.records[ENTRY_WORLD_SAVE_KEY],villageRaw=s.records[VILLAGE_ECONOMY_SAVE_KEY];
    if(typeof entryRaw!=='string'||typeof villageRaw!=='string')return {ok:false,reason:'missing-save'};
    const entry=JSON.parse(entryRaw),village=JSON.parse(villageRaw);
+   if(actors===null)actors=captureEntryClearingRoster(entry.clearingRoster);
+   if(!actors)return {ok:false,reason:'missing-roster'};
    const graph=createEntryKnowledgeGraph(actors),quests=createEntryQuestEngine(graph),entryModel=createEntryEconomy(actors,graph);
    if(entry.version!==2||entry.economy?.version!==3||restoreEntryWorld(entryRaw,actors,graph,quests,entryModel)===null||!Number.isSafeInteger(village.savedAt)||village.savedAt<=0||village.state?.version!==5)return {ok:false,reason:'invalid-save'};
    const scratch=new Map(),temp={getItem:k=>scratch.get(k)??null,setItem:(k,v)=>scratch.set(k,v)};
@@ -235,9 +250,24 @@ export function createAdventureWorldStorage(storage,canWrite=()=>false){
    if(restoreEntryWorld(e,actors,graph,quests,entryModel)===null)return {ok:false,reason:'invalid-settlement'};
    const receipt={id:'cw-world-transfer:'+(s.revision+1),from,to,asset,amount};
    const records={...s.records,[ENTRY_WORLD_SAVE_KEY]:e,[ENTRY_WORLD_SAVE_KEY+'.backup']:redundantSaveEnvelope(e),[VILLAGE_ECONOMY_SAVE_KEY]:v,[VILLAGE_ECONOMY_SAVE_KEY+'.backup']:redundantSaveEnvelope(v)};
-   commit({...s,revision:s.revision+1,records,lastTransfer:receipt});
-   return {ok:true,receipt,entry:settled.entry,entryRaw:e,minute:entry.minute};
+   const history=(s.transfers??(s.lastTransfer?[s.lastTransfer]:[])).slice(-31);
+   commit({...s,revision:s.revision+1,records,lastTransfer:receipt,transfers:[...history,receipt]});
+   return {ok:true,receipt,entry:settled.entry,entryRaw:e,minute:entry.minute,village:settled.village,villageSavedAt:village.savedAt};
   }catch{return {ok:false,reason:blocked?'commit-unconfirmed':'invalid-save'};}
  }
- return {getItem,writeRedundant,migrate,transfer,stats(){try{const s=load();return {status:s?'canonical':'legacy',revision:s?.revision??null};}catch{return {status:'unavailable',revision:null};}},setItem(key,value){if(unifiedKeys.includes(key))throw Error('Use atomic redundant write');if(!canWrite())throw Error('Adventure world store is read-only');storage.setItem(key,value);},removeItem(key){if(unifiedKeys.includes(key))throw Error('Unified world deletion not supported');if(!canWrite())throw Error('Adventure world store is read-only');storage.removeItem(key);}};
+ return {getItem,writeRedundant,migrate,transfer,history(){try{const s=load();return s?.transfers??(s?.lastTransfer?[s.lastTransfer]:[]);}catch{return [];}},stats(){try{const s=load();return {status:s?'canonical':'legacy',revision:s?.revision??null};}catch{return {status:'unavailable',revision:null};}},setItem(key,value){if(unifiedKeys.includes(key))throw Error('Use atomic redundant write');if(!canWrite())throw Error('Adventure world store is read-only');storage.setItem(key,value);},removeItem(key){if(unifiedKeys.includes(key))throw Error('Unified world deletion not supported');if(!canWrite())throw Error('Adventure world store is read-only');storage.removeItem(key);}};
+}
+
+export function captureEntryClearingRoster(actors){
+ if(!Array.isArray(actors)||actors.length<1||actors.length>200)return null;
+ const seen=new Set(),result=[];
+ for(const a of actors){
+  if(typeof a?.id!=='string'||!a.id||a.id.length>128||seen.has(a.id)||typeof a.role!=='string'||a.role.length>64||![a.x,a.z].every(n=>Number.isFinite(n)&&Math.abs(n)<=10000))return null;
+  seen.add(a.id);result.push({id:a.id,role:a.role,x:a.x,z:a.z,navActive:a.navActive!==false});
+ }
+ return result;
+}
+export function regionalHistoryText(storage,locale='en'){
+ const vi=locale==='vi',rows=storage.history?.()??[];
+ return (vi?'Giao dịch gần đây:':'Recent transfers:')+'\n'+(rows.length?rows.slice().reverse().map(r=>r.id+' · '+r.from+' → '+r.to+' · '+r.amount+' '+r.asset).join('\n'):(vi?'Chưa có giao dịch':'No transfers'));
 }

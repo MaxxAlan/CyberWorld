@@ -8,7 +8,7 @@ import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,pr
 import {createSoftBodyReview} from './softbody.mjs';
 import {createCargoReview,createCargoThreatReview,createCargoGuardReview} from './cargo.mjs';
 import {createEntryMapReview} from './map-review.mjs';
-import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage,createAdventureWorldStorage} from './world-knowledge.mjs';
+import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage,createAdventureWorldStorage,captureEntryClearingRoster,regionalHistoryText} from './world-knowledge.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
 function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[],canWrite=()=>true,worldStorage=localStorage){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
@@ -19,6 +19,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   for(let i=0;i<(o.isInstancedMesh?o.count:1);i++){if(o.isInstancedMesh){o.getMatrixAt(i,mat);mat.premultiply(o.matrixWorld);}else mat.copy(o.matrixWorld);const b=local.clone().applyMatrix4(mat);if(b.max.x>=-12&&b.min.x<=12&&b.max.z>=20&&b.min.z<=139)boxes.push({minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z});}
  });}
  const nav=pathfinding?createCrowdNavGrid(boxes):null,placement=nav?placeCrowdOnGrid(actors,nav):null;
+ const clearingRoster=captureEntryClearingRoster(actors);
  const graph=knowledge?createEntryKnowledgeGraph(actors):null,quests=graph&&questEnabled?createEntryQuestEngine(graph):null,encounters=new Map();let graphElapsed=0;
  const mapOccupations=new Map(actors.map(a=>[a.id,graph?.context(a.id,ENTRY_START_MINUTE)?.profile?.occupation??a.role]));
  const globalGraph=graph?mountEntryWorldGraph(actors,graph):null,globalIds=new Map(globalGraph?.entries.map(e=>[e.alias,e.id])??[]);
@@ -42,11 +43,11 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  function saveWorld(){
   if(!persistence||['invalid','unavailable'].includes(persistence.source))return false;
   if(!canWrite()){persistence.status='read-only';return false;}
-  try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return true;writeRedundantSave(worldStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';return true;}catch{persistence.failures++;persistence.status='unavailable';return false;}
+  try{const data=JSON.stringify({...JSON.parse(encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy)),clearingRoster});if(data===lastSaved)return true;writeRedundantSave(worldStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';return true;}catch{persistence.failures++;persistence.status='unavailable';return false;}
  }
  function transferRegional(from,to,asset,amount){
   if(!economy||!persistence||!canWrite()||typeof worldStorage.transfer!=='function'||!saveWorld())return {ok:false,reason:'save-unavailable'};
-  const result=worldStorage.transfer(actors,from,to,asset,amount,worldStorage.stats().revision);
+  const result=worldStorage.transfer(clearingRoster,from,to,asset,amount,worldStorage.stats().revision);
   if(result.ok){
    if(!economy.restore(result.entry,result.minute)){persistence.source='invalid';return {ok:false,reason:'reload-required'};}
    lastSaved=result.entryRaw;
@@ -313,7 +314,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  function refreshCrossProfile(){
   const storage=worldStorage,entry=readEntryAdventureProfile(storage);
   entry.checkpoint=saveData(run);if(character)entry.character=character.stats();entry.entryWallet=crowd?.playerState()??entry.entryWallet;
-  const village=readVillageAdventureProfile(storage);profileText.textContent=adventureProfileText(entry,village,locale);
+  const village=readVillageAdventureProfile(storage);profileText.textContent=adventureProfileText(entry,village,locale)+'\n'+regionalHistoryText(storage,locale);
   clearing.hidden=!canWrite()||!crowd?.playerState()||!village.player||params.get('crowdPersist')!=='1';
  }
  profileDetails.addEventListener('toggle',()=>{if(profileDetails.open)refreshCrossProfile();});

@@ -12,7 +12,7 @@ import {createWorldQuality,createWorldContextGate} from './assets/world-streamin
 import {createWorldScene,stageWorldReview,createVillageCargoReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
-import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage} from './assets/world-knowledge.mjs';
+import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage,regionalHistoryText} from './assets/world-knowledge.mjs';
 import {readEntryAdventureProfile} from './assets/rules.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
@@ -37,13 +37,29 @@ try{
  economyWriter=await acquireVillageEconomyWriter(navigator.locks);
  const storage=createAdventureWorldStorage(rawStorage,economyWriter.canWrite);
  const economySession=createVillageEconomySession(storage,()=>Date.now(),economyWriter.canWrite);
+ const profilePanel=el('adventureProfile'),clearing=document.createElement('section'),assetSelect=document.createElement('select'),amountInput=document.createElement('input'),send=document.createElement('button'),receive=document.createElement('button'),resultText=document.createElement('p');
+ assetSelect.setAttribute('aria-label',vi?'Tài sản chuyển':'Transfer asset');for(const id of ['coins','food','wood','medicine']){const o=document.createElement('option');o.value=id;o.textContent=vi?{coins:'Xu',food:'Thực phẩm',wood:'Gỗ',medicine:'Thuốc'}[id]:id;assetSelect.append(o);}
+ amountInput.type='number';amountInput.min='1';amountInput.max='1000000';amountInput.step='1';amountInput.value='1';amountInput.setAttribute('aria-label',vi?'Số lượng':'Amount');
+ send.type=receive.type='button';send.textContent=vi?'Làng → Entry':'Village → Entry';receive.textContent=vi?'Entry → Làng':'Entry → Village';resultText.setAttribute('role','status');clearing.append(assetSelect,amountInput,send,receive,resultText);profilePanel.append(clearing);
+ let transferBlocked=false;
+ function transfer(from,to){
+  if(transferBlocked||!economyWriter.canWrite()||!contextGate.ready())return;
+  const amount=Number(amountInput.value),asset=assetSelect.value;if(!Number.isSafeInteger(amount)||amount<1)return;
+  if(!window.confirm((vi?'Xác nhận chuyển ':'Confirm transfer ')+amount+' '+asset+' · '+from+' → '+to+'?'))return;
+  const r=economySession.transferRegional(from,to,asset,amount);
+  resultText.textContent=r.ok?(vi?'Đã chuyển: ':'Transferred: ')+r.receipt.id:(vi?'Không thể chuyển: ':'Transfer failed: ')+r.reason;
+  if(['commit-unconfirmed','reload-required'].includes(r.reason)){transferBlocked=true;send.disabled=receive.disabled=true;return;}
+  refreshProfile(true);refreshMarket();
+ }
+ send.onclick=()=>transfer('village','entry');receive.onclick=()=>transfer('entry','village');
  const writerNotice=()=>economyWriter.canWrite()?'':economyWriter.reason==='busy'?(vi?' · Chỉ xem: tab khác đang giữ quyền ghi kinh tế':' · Read only: another tab holds the economy lock'):(vi?' · Chỉ xem: chưa có quyền ghi an toàn':' · Read only: safe write lock unavailable');
- el('profileTitle').textContent=vi?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';
+ el('profileTitle').textContent=vi?'Hồ sơ và thanh toán liên vùng':'Cross-map profile and clearing';
  let entryProfile=null;
  function refreshProfile(reload=false){
   if(!el('adventureProfile').open)return;
   if(reload||!entryProfile)entryProfile=readEntryAdventureProfile(storage);
-  el('profileText').textContent=adventureProfileText(entryProfile,{player:economySession.player()},vi?'vi':'en');
+  el('profileText').textContent=adventureProfileText(entryProfile,{player:economySession.player()},vi?'vi':'en')+'\n'+regionalHistoryText(storage,vi?'vi':'en');
+  send.disabled=receive.disabled=transferBlocked||!economyWriter.canWrite()||!entryProfile.entryWallet;
  }
  el('adventureProfile').addEventListener('toggle',()=>refreshProfile(true));
  window.addEventListener('storage',()=>refreshProfile(true));
