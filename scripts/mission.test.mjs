@@ -1819,3 +1819,24 @@ test('territory reports derive from unique quest claims and preserve authored ad
  assert.equal(rules.restoreEntryWorld(JSON.stringify(broken),actors,fresh,ledger),null);
  assert.deepEqual(ledger.territories(),state);
 });
+
+test('district alerts follow current stock and weather; accepted event surveys persist',()=>{
+ const actors=[{id:'a',role:'resident',x:8,z:30},{id:'b',role:'guard',x:8,z:31}];
+ const graph=rules.createEntryKnowledgeGraph(actors),quests=rules.createEntryQuestEngine(graph);
+ const alerts=rules.entryDistrictEvents({awakening:{food:3,medicine:1}},{retreat:true});
+ assert.equal(alerts.length,3);assert.equal(alerts[0].severity,'critical');
+ assert.match(rules.entryEventLine(alerts,'awakening','en'),/Food shortage/);
+ assert.deepEqual(rules.entryDistrictEvents({awakening:{food:12,medicine:2}}),[]);
+ assert.equal(quests.offer('a',630,'event',[]),null);
+ assert.equal(quests.offer('a',630,'event',alerts).type,'event-food-shortage');
+ assert.equal(quests.accept('a',630,'event',alerts,'event-medicine-shortage'),null);
+ const q=quests.accept('a',630,'event',alerts,'event-food-shortage');
+ assert.equal(q.type,'event-food-shortage');assert.deepEqual(q.target,[0,30]);
+ assert.equal(quests.observe({x:0,z:30}),true);
+ assert.ok(quests.claim('a',631));assert.equal(quests.accept('a',632,'standard'),null);
+ const raw=rules.encodeEntryWorld(graph,quests,632),fresh=rules.createEntryKnowledgeGraph(actors),ledger=rules.createEntryQuestEngine(fresh);
+ assert.equal(rules.restoreEntryWorld(raw,actors,fresh,ledger),632);
+ assert.deepEqual(ledger.snapshot(),quests.snapshot());
+ const broken=JSON.parse(raw);broken.quests[0].type='event-unknown';
+ assert.equal(rules.restoreEntryWorld(JSON.stringify(broken),actors,fresh,ledger),null);
+});

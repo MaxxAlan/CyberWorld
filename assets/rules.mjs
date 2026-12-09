@@ -616,6 +616,9 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   record({kind:'player-'+direction,minute:Math.floor(now),npc:id,district,good,quantity:1,value:price});
   return {ok:true,price};
  }
+ function events(weather=null){
+  return entryDistrictEvents(Object.fromEntries(stock),weather);
+ }
  function stats(){return {ticks,produced,used,unmet,traded,wages,tradeValue,unaffordable,player:{coins:playerCoins,inventory:{...inventory},capacity:inventoryCap},
   money:{initial:initialMoney,total:moneyTotal(),wallets:Object.fromEntries(wallets),treasuries:Object.fromEntries(treasuries)},
   prices:Object.fromEntries([...stock].map(([id,s])=>[id,Object.fromEntries(ENTRY_GOODS.map(g=>[g,entryGoodsPrice(g,s[g])]))])),
@@ -662,7 +665,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
   return true;
  }
- return {step,stats,shop,transact,snapshot,restore,needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
+ return {step,stats,shop,transact,snapshot,restore,events,needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
@@ -697,6 +700,28 @@ function factionErrand(profile){
  const d=ENTRY_TERRITORIES.find(d=>d.id===profile.district);
  return {type:profile.faction==='faction:guard'?'faction-watch-report':'faction-supply-report',target:[0,d.z]};
 }
+// Events are derived from current resources; no synthetic stock is created.
+export function entryDistrictEvents(stocks,weather=null){
+ const events=[];
+ for(const d of ENTRY_TERRITORIES){
+  const s=stocks?.[d.id];if(!s)continue;
+  if(Number.isFinite(s.food)&&s.food<12)events.push({id:d.id+':food-shortage',district:d.id,type:'food-shortage',severity:s.food<4?'critical':'warning',quantity:s.food});
+  if(Number.isFinite(s.medicine)&&s.medicine<2)events.push({id:d.id+':medicine-shortage',district:d.id,type:'medicine-shortage',severity:s.medicine===0?'critical':'warning',quantity:s.medicine});
+  if(weather?.retreat)events.push({id:d.id+':storm-disruption',district:d.id,type:'storm-disruption',severity:'warning'});
+ }
+ return events;
+}
+export function entryEventLine(events,district,locale='en'){
+ const vi=locale==='vi',local=events.filter(e=>e.district===district);
+ if(!local.length)return vi?'Hiện không có cảnh báo tại khu vực.':'No current district alerts.';
+ const labels=vi?{'food-shortage':'Thiếu thực phẩm','medicine-shortage':'Thiếu thuốc','storm-disruption':'Gián đoạn do mưa lớn'}:{'food-shortage':'Food shortage','medicine-shortage':'Medicine shortage','storm-disruption':'Storm disruption'};
+ return local.map(e=>labels[e.type]+(e.quantity===undefined?'':' ('+e.quantity+')')+(e.severity==='critical'?(vi?' — nghiêm trọng':' — critical'):'')).join(' | ');
+}
+function eventErrand(profile,type){
+ const d=ENTRY_TERRITORIES.find(d=>d.id===profile.district);
+ if(!d||!['food-shortage','medicine-shortage','storm-disruption'].includes(type))return null;
+ return {type:'event-'+type,target:[0,d.z]};
+}
 export function entryFactionStanding(graph,claimed=[]){
  const points=Object.fromEntries(Object.keys(ENTRY_FACTIONS).map(id=>[id,0])),seen=new Set();
  for(const q of claimed){
@@ -716,19 +741,21 @@ export function entryFactionLine(id,standing,locale='en'){
 export function createEntryQuestEngine(graph){
  const ledger=new Map();let active=null,reputation=0;
  const view=q=>q?{...q,target:[...q.target]}:null;
- function offer(id,minute,kind='standard'){
+ function offer(id,minute,kind='standard',events=[]){
   const context=graph.context(id,minute);if(!context)return null;
   const p=context.profile;
   if(ledger.has(id))return view(ledger.get(id));
   const type=p.occupation==='guard'?'route-inspection':p.occupation==='merchant'||p.occupation==='cook'?'supply-check':'district-survey';
   // Keep the target on the existing main route rather than inventing props.
   const z=Math.max(22,Math.min(138,Math.round(p.home[1])));
-  const task=kind==='faction'?factionErrand(p):{type,target:[0,z]};
+  const event=kind==='event'?events.find(e=>e.district===p.district):null;
+  const task=kind==='event'?eventErrand(p,event?.type):kind==='faction'?factionErrand(p):{type,target:[0,z]};
+  if(!task)return null;
   return {id:'entry-errand:'+id,issuer:id,...task,status:'offered',reward:1};
  }
- function accept(id,minute,kind='standard'){
+ function accept(id,minute,kind='standard',events=[],expectedType=null){
   if(active||ledger.has(id))return null;
-  const q=offer(id,minute,kind);if(!q||q.status!=='offered')return null;
+  const q=offer(id,minute,kind,events);if(expectedType!==null&&q?.type!==expectedType)return null;if(!q||q.status!=='offered')return null;
   q.status='active';ledger.set(id,q);active=q;return view(q);
  }
  function observe(player){
@@ -756,7 +783,7 @@ export function createEntryQuestEngine(graph){
    if(!row||next.has(row.issuer)||!['active','ready','claimed'].includes(row.status))return false;
    const p=graph.context(row.issuer,480)?.profile;if(!p)return false;
    const type=p.occupation==='guard'?'route-inspection':p.occupation==='merchant'||p.occupation==='cook'?'supply-check':'district-survey';
-   const standard={type,target:[0,Math.max(22,Math.min(138,Math.round(p.home[1])))]},variant=factionErrand(p),task=row.type===variant.type?variant:standard;
+   const standard={type,target:[0,Math.max(22,Math.min(138,Math.round(p.home[1])))]},variant=factionErrand(p),event=typeof row.type==='string'&&row.type.startsWith('event-')?eventErrand(p,row.type.slice(6)):null,task=event??(row.type===variant.type?variant:standard);
    const target=task.target;
    if(row.id!=='entry-errand:'+row.issuer||row.type!==task.type||row.reward!==1||!Array.isArray(row.target)||row.target.length!==2||row.target.some((v,i)=>v!==target[i]))return false;
    const entry={id:row.id,issuer:row.issuer,type:task.type,target,status:row.status,reward:1};
@@ -770,7 +797,7 @@ export function createEntryQuestEngine(graph){
 }
 export function entryQuestLine(quest,locale='en'){
  if(!quest)return locale==='vi'?'Chưa có việc phù hợp.':'No errand available.';
- const vi=locale==='vi',names=vi?{'route-inspection':'Kiểm tra tuyến đường','supply-check':'Kiểm tra đường tiếp tế','district-survey':'Khảo sát khu vực','faction-watch-report':'Báo cáo an ninh khu vực','faction-supply-report':'Báo cáo tiếp tế khu vực'}:{'route-inspection':'Route inspection','supply-check':'Supply route check','district-survey':'District survey','faction-watch-report':'District watch report','faction-supply-report':'District supply report'};
+ const vi=locale==='vi',names=vi?{'route-inspection':'Kiểm tra tuyến đường','supply-check':'Kiểm tra đường tiếp tế','district-survey':'Khảo sát khu vực','faction-watch-report':'Báo cáo an ninh khu vực','faction-supply-report':'Báo cáo tiếp tế khu vực','event-food-shortage':'Khảo sát thiếu thực phẩm','event-medicine-shortage':'Khảo sát thiếu thuốc','event-storm-disruption':'Khảo sát ảnh hưởng mưa lớn'}:{'route-inspection':'Route inspection','supply-check':'Supply route check','district-survey':'District survey','faction-watch-report':'District watch report','faction-supply-report':'District supply report','event-food-shortage':'Food shortage survey','event-medicine-shortage':'Medicine shortage survey','event-storm-disruption':'Storm disruption survey'};
  if(quest.status==='claimed')return vi?'Đã hoàn thành. Danh vọng +1.':'Completed. Reputation +1.';
  if(quest.status==='ready')return vi?'Đã khảo sát. Hãy báo cáo với người giao việc.':'Survey complete. Report to the issuer.';
  return names[quest.type]+(vi?': đến điểm trên đường chính, tọa độ Z = ':': visit the main route at Z = ')+quest.target[1]+(vi?' m, sau đó quay lại.':' m, then return.');
