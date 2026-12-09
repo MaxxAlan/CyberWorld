@@ -65,3 +65,25 @@ export function createCargoReview(T,scene,terrainHeight,limit=12){
  }
  return {step,stats:()=>({...report,poses:report.poses.map(p=>({...p}))}),dispose(){for(const mesh of parts){scene.remove(mesh);mesh.dispose?.();mesh.geometry.dispose();mesh.material.dispose();}poses.clear();lanes.clear();}};
 }
+
+// One reusable ambush proxy and its attack warning. No physics collider.
+export function createCargoThreatReview(T,scene,terrainHeight){
+ const root=new T.Group();root.name='Caravan ambush | enemy proxy';scene.add(root);
+ const dark=new T.MeshStandardMaterial({color:0x343e40,roughness:.9});
+ const eyes=new T.MeshBasicMaterial({color:0xe49b52});
+ const bodyGeometry=new T.SphereGeometry(1,10,8),legGeometry=new T.BoxGeometry(1,1,1);
+ function part(geometry,material,x,y,z,sx,sy,sz){const mesh=new T.Mesh(geometry,material);mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);root.add(mesh);return mesh;}
+ part(bodyGeometry,dark,0,.62,0,.46,.46,.73);
+ part(bodyGeometry,dark,0,.82,.59,.31,.32,.34);
+ for(const x of [-.17,.17])part(bodyGeometry,eyes,x,.91,.85,.065,.065,.065);
+ const legs=[];for(const x of [-.28,.28])for(const z of [-.39,.39])legs.push(part(legGeometry,dark,x,.24,z,.16,.48,.16));
+ const ring=new T.Mesh(new T.RingGeometry(1.32,1.43,32),new T.MeshBasicMaterial({color:0xff9344,transparent:true,opacity:.65,side:T.DoubleSide,depthWrite:false}));
+ ring.rotation.x=-Math.PI/2;ring.position.y=.05;root.add(ring);root.visible=false;
+ function step(enemy,seconds){
+  root.visible=!!enemy;if(!enemy)return;
+  root.position.set(enemy.x,terrainHeight(enemy.x,enemy.z),enemy.z);root.rotation.y=enemy.yaw;
+  ring.visible=enemy.phase==='warn';
+  legs.forEach((leg,i)=>{leg.rotation.x=enemy.phase==='chase'?Math.sin(seconds*10+i*Math.PI*.75)*.42:0;});
+ }
+ return {step,dispose(){scene.remove(root);bodyGeometry.dispose();legGeometry.dispose();ring.geometry.dispose();ring.material.dispose();dark.dispose();eyes.dispose();}};
+}

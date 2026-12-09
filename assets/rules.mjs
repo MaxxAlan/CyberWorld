@@ -737,29 +737,60 @@ export function entryCargoAvoidance(p,player,previous=p.x,dt=.016){
  const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
  return previous+(target-previous)*(1-Math.exp(-5*step));
 }
-export function createEntryEscort(){
- let active=null,completed=0,failed=0,lastResult=null;
- const view=()=>({active:active?{...active}:null,completed,failed,lastResult});
+export function createEntryEscort({ambush=false}={}){
+ let active=null,completed=0,failed=0,lastResult=null,enemy=null,integrity=100,spawned=false,elapsed=0,defeated=0;
+ const view=()=>({active:active?{...active}:null,completed,failed,lastResult,enemy:enemy?{...enemy}:null,integrity,defeated});
+ function finish(result){if(result==='complete')completed++;else if(result!=='cancelled')failed++;lastResult=result;active=null;enemy=null;}
+ function advanceThreat(pose,dt){
+  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+  elapsed+=h;
+  if(!spawned&&elapsed>=1.5&&pose.progress<.97){
+   spawned=true;enemy={x:0,z:pose.z-2.6,hp:60,phase:'chase',timer:0,yaw:0};
+  }
+  if(!enemy)return;
+  const e=enemy,dx=pose.x-e.x,dz=pose.z-e.z,distance=Math.hypot(dx,dz);
+  e.yaw=Math.atan2(dx,dz);
+  if(e.phase==='chase'){
+   if(distance<=1.65){e.phase='warn';e.timer=.85;return;}
+   const advance=Math.min(Math.max(0,distance-1.45),3.8*h);
+   if(distance>0){e.x+=dx/distance*advance;e.z+=dz/distance*advance;}
+  }else{
+   e.timer-=h;if(e.timer>0)return;
+   if(e.phase==='warn'){if(distance<=2.5)integrity=Math.max(0,integrity-25);e.phase='recover';e.timer=.85;}
+   else{e.phase='chase';e.timer=0;}
+  }
+  if(integrity<=0)finish('cargo-unprotected');
+ }
+ // Called only on a newly accepted player strike; separate from story bosses.
+ function strike(player,yaw){
+  if(!active||!enemy||!player||!Number.isFinite(yaw)||!Number.isFinite(player.x)||!Number.isFinite(player.z))return false;
+  const dx=enemy.x-player.x,dz=enemy.z-player.z,distance=Math.hypot(dx,dz);
+  if(distance>2.8||(distance>.25&&(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/distance<.15))return false;
+  enemy.hp=Math.max(0,enemy.hp-20);
+  if(!enemy.hp){enemy=null;defeated++;}else{enemy.phase='recover';enemy.timer=.55;}
+  return true;
+ }
  function accept(pose,player,minute){
   if(active||!pose||!player||pose.remaining<=0||pose.progress>.8||!Number.isFinite(minute)||Math.hypot(pose.x-player.x,pose.z-player.z)>4)return false;
-  active={id:pose.id,progress:pose.progress,followed:0,required:Math.max(.15,(1-pose.progress)*.5),lastMinute:minute};lastResult=null;return true;
+  active={id:pose.id,progress:pose.progress,followed:0,required:Math.max(.15,(1-pose.progress)*.5),lastMinute:minute};lastResult=null;enemy=null;integrity=100;spawned=false;elapsed=0;return true;
  }
- function step(poses,arrivals,player,minute){
+ function step(poses,arrivals,player,minute,dt=0,eligible=true){
   if(!active)return;
   const arrived=arrivals.some(s=>entryCargoKey(s)===active.id);
   const pose=poses.find(p=>p.id===active.id);
   if(arrived){
    const cargo=arrivals.find(s=>entryCargoKey(s)===active.id),dest=ENTRY_TERRITORIES.find(d=>d.id===cargo.to);
    const close=player&&dest&&Math.hypot(player.x,player.z-dest.z)<=6;
-   if(close&&active.followed>=active.required){completed++;lastResult='complete';}else{failed++;lastResult='missed';}
-   active=null;return;
+   finish(close&&active.followed>=active.required&&(!ambush||spawned&&!enemy)?'complete':enemy?'cargo-unprotected':'missed');return;
   }
-  if(!pose){failed++;lastResult='lost';active=null;return;}
+  if(!pose){finish('lost');return;}
+  if(ambush&&eligible)advanceThreat(pose,dt);
+  if(!active)return;
   if(player&&Math.hypot(player.x-pose.x,player.z-pose.z)<=5&&!pose.paused)active.followed+=Math.max(0,pose.progress-active.progress);
   active.progress=Math.max(active.progress,pose.progress);active.lastMinute=minute;
  }
- function cancel(){if(!active)return false;active=null;lastResult='cancelled';return true;}
- return {accept,step,cancel,stats:view};
+ function cancel(){if(!active)return false;finish('cancelled');return true;}
+ return {accept,step,cancel,strike,stats:view};
 }
 export function entryTerritoryStatus(graph,quests=[]){
  const districts=ENTRY_TERRITORIES.map(d=>({...d,guardReports:0,residentReports:0})),seen=new Set();

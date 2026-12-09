@@ -6,7 +6,7 @@ import {createDestruction,materialProfile,contactMaterial} from './destruction.m
 import {missionTerrainHeight,missionBaseTerrainHeight} from './physics-worker-client.mjs';
 import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,probeAngularSolverGPU,probeResidentGPU,probeCCD_GPU,probeSpatialGPU,probeClothGPU,probeRagdollGPU,probeSoftBodyGPU,probeDestructionGPU,gameplayGPUStats,getGameplayGPUManager,makeCrowdActors,makeCrowdNavigation,advanceCrowdNavigation,createCrowdNavGrid,placeCrowdOnGrid,crowdActorPose,packCrowdActors,armorCrowdReference,createCrowdPhysicsSession,compareGPUResult} from './physics-webgpu.mjs';
 import {createSoftBodyReview} from './softbody.mjs';
-import {createCargoReview} from './cargo.mjs';
+import {createCargoReview,createCargoThreatReview} from './cargo.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
 function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[]){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
@@ -27,7 +27,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  }
  let worldMinute=ENTRY_START_MINUTE,saveElapsed=0,lastSaved=null;
  const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
- const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null,escort=cargoReview?createEntryEscort():null;
+ const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null,escort=cargoReview?createEntryEscort({ambush:true}):null,threatReview=escort?createCargoThreatReview(T,scene,missionTerrainHeight):null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
  if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests,economy);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
@@ -44,7 +44,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(!weather.retreat){shelters.clear();shelterRefresh=0;}
   worldMinute=entryClock(worldMinute,environment?.clockDt??dt);
   economy?.step(worldMinute,weather);
-  if(cargoReview){cargoReview.step(economy.cargo(),worldMinute,weather,player,environment?.clockDt??dt,escort.stats().active?.id);escort.step(cargoReview.stats().poses,economy.arrivals(),player,worldMinute);}
+  if(cargoReview){cargoReview.step(economy.cargo(),worldMinute,weather,player,environment?.clockDt??dt,escort.stats().active?.id);escort.step(cargoReview.stats().poses,economy.arrivals(),player,worldMinute,dt,environment?.escortEligible!==false);threatReview?.step(escort.stats().enemy,worldMinute/2);}
   time+=dt;elapsed+=dt;
   if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
   if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
@@ -116,7 +116,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  }
  function escortOffer(player){return !escort?.stats().active?cargoReview?.stats().poses.filter(p=>p.remaining>0&&p.progress<=.8&&Math.hypot(p.x-player.x,p.z-player.z)<=4).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z))[0]??null:null;}
  function escortAccept(player){const offer=escortOffer(player);return !!offer&&escort.accept(offer,player,worldMinute);}
- return {step,nearby,talk,escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStats:()=>escort?.stats()??null,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStrike:(player,yaw)=>escort?.strike(player,yaw),escortStats:()=>escort?.stats()??null,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();threatReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;
@@ -213,7 +213,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const glow=new THREE.Mesh(new THREE.TorusGeometry(1.7,.04,10,68),new THREE.MeshBasicMaterial({color:0xffd99a}));glow.position.set(0,2.25,145);scene.add(glow);
  const escortPanel=document.createElement('aside');escortPanel.className='cwNpcQuest';escortPanel.hidden=true;escortPanel.style.top='auto';escortPanel.style.bottom='7.5rem';hud.append(escortPanel);
  const escortText=document.createElement('span'),escortButton=document.createElement('button');escortButton.type='button';escortPanel.append(escortText,escortButton);
- escortButton.onclick=()=>{if(crowd?.escortStats()?.active)crowd.escortCancel();else if(!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0)crowd?.escortAccept(run);};
+ escortButton.onclick=()=>{if(crowd?.escortStats()?.active)crowd.escortCancel();else if(!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0&&run.blade)crowd?.escortAccept(run);};
  const questTracker=document.createElement('aside');questTracker.className='cwNpcQuest';questTracker.hidden=true;hud.append(questTracker);let questSignature='';
  let dialogue=null;
  const dialoguePanel=document.createElement('section');dialoguePanel.className='cwNpcDialogue';dialoguePanel.hidden=true;dialoguePanel.setAttribute('aria-label',locale==='vi'?'Hội thoại NPC':'NPC dialogue');hud.append(dialoguePanel);
@@ -298,8 +298,8 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const dx=Number(directions.has('right'))-Number(directions.has('left')),dz=Number(directions.has('up'))-Number(directions.has('down'));
   return cameraVector(dx,dz,view);
  }
- function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){rollDirection=dodgeDirection(currentMovement());velocity={x:0,z:0};if(Math.hypot(rollDirection.x,rollDirection.z)>.001)orient=headingFor(rollDirection.x,rollDirection.z);hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());}}
- function recoverHere(){closeDialogue();if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;zoom=CAMERA_HOME;snap=true;damageFeedback.reset();effects.reset();clear();update();go();}
+ function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){rollDirection=dodgeDirection(currentMovement());velocity={x:0,z:0};if(Math.hypot(rollDirection.x,rollDirection.z)>.001)orient=headingFor(rollDirection.x,rollDirection.z);hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){if(!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&crowd?.escortStrike(run,orient))sound.sfx('interact');qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());}}
+ function recoverHere(){closeDialogue();crowd?.escortCancel();if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;zoom=CAMERA_HOME;snap=true;damageFeedback.reset();effects.reset();clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;rollDirection=null;gait={moving:false,speed:0};velocity={x:0,z:0};resetCombo(combo);hitStop.reset();impactCamera.reset();weaponTrail?.reset();weaponContact?.reset();};
  function start(){
   if(started)return;started=true;hud.hidden=false;
@@ -353,15 +353,15 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   physicsBudget?.setBoost('fluid',Math.hypot(run.x-9.6,run.z-111)<8?1:-2);
   worldArt?.stepWater(dt,run.x,run.z,dist,adaptivePhysics?averageFrameMs:null);
   worldArt?.stepVerge?.(dt);
-  crowd?.step(dt,{x:run.x,z:run.z},{...crowdEnvironment,clockDt:realDt});
+  crowd?.step(dt,{x:run.x,z:run.z},{...crowdEnvironment,clockDt:realDt,escortEligible:!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0&&run.blade});
   if(!crowd)localMinute=entryClock(localMinute,realDt);
-  const escortState=crowd?.escortStats(),escortAllowed=!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0,escortOffer=escortAllowed?crowd?.escortOffer(run):null;
+  const escortState=crowd?.escortStats(),escortAllowed=!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0&&run.blade,escortOffer=escortAllowed?crowd?.escortOffer(run):null;
   escortPanel.hidden=!escortState?.active&&!escortOffer&&!escortState?.lastResult;
   escortButton.hidden=!escortState?.active&&!escortOffer;
   escortButton.disabled=!escortAllowed&&!escortState?.active;
   escortButton.textContent=escortState?.active?(locale==='vi'?'Hủy hộ tống':'Cancel escort'):(locale==='vi'?'Hộ tống':'Escort');
-  const escortLabels=locale==='vi'?{complete:'Hộ tống thành công',missed:'Hộ tống chưa đạt',lost:'Mất dấu đoàn xe',cancelled:'Đã hủy hộ tống'}:{complete:'Escort complete',missed:'Escort incomplete',lost:'Caravan lost',cancelled:'Escort cancelled'};
-  escortText.textContent=escortState?.active?(locale==='vi'?'Đi cùng đoàn xe: ':'Follow caravan: ')+Math.min(100,Math.floor(100*escortState.active.followed/escortState.active.required))+'% ':escortOffer?(locale==='vi'?'Đoàn xe cần hộ tống ':'Caravan escort available '):escortLabels[escortState?.lastResult]??'';
+  const escortLabels=locale==='vi'?{complete:'Hộ tống thành công',missed:'Hộ tống chưa đạt',lost:'Mất dấu đoàn xe','cargo-unprotected':'Không bảo vệ được đoàn xe',cancelled:'Đã hủy hộ tống'}:{complete:'Escort complete',missed:'Escort incomplete',lost:'Caravan lost','cargo-unprotected':'Caravan unprotected',cancelled:'Escort cancelled'};
+  escortText.textContent=escortState?.active?(locale==='vi'?'Đi cùng đoàn xe: ':'Follow caravan: ')+Math.min(100,Math.floor(100*escortState.active.followed/escortState.active.required))+'% | '+(locale==='vi'?'Bảo vệ: ':'Integrity: ')+escortState.integrity+'% '+(escortState.enemy?(locale==='vi'?'| Quái: ':'| Enemy: ')+escortState.enemy.hp+'/60 '+(escortState.enemy.phase==='warn'?(locale==='vi'?'Sắp tấn công! ':'Attack incoming! '):''):''):escortOffer?(locale==='vi'?'Đoàn xe cần hộ tống ':'Caravan escort available '):escortLabels[escortState?.lastResult]??'';
   const quest=crowd?.stats().quests?.active,key=quest?quest.id+':'+quest.status:'';
   if(key!==questSignature){questSignature=key;questTracker.hidden=!quest;questTracker.textContent=quest?entryQuestLine(quest,locale):'';}
   const moving=dist>.001;

@@ -1896,3 +1896,23 @@ test('caravan avoidance stays bounded and escort requires observed travel plus r
  assert.equal(escort.accept(pose,player,690),true);
  escort.step([],[shipment],{x:0,z:50},720);assert.equal(escort.stats().failed,1);
 });
+
+test('escort ambush requires an actual defeat and directional strikes do not affect story combat',()=>{
+ const cargo={npc:'merchant',from:'awakening',to:'training',remaining:30,quantity:2,good:'food'};
+ const id=rules.entryCargoKey(cargo),pose={...rules.entryCargoPose(cargo,660),id,remaining:30};
+ const escort=rules.createEntryEscort({ambush:true}),player={x:pose.x,z:pose.z};
+ assert.equal(escort.accept(pose,player,660),true);
+ for(let i=0;i<16;i++)escort.step([pose],[],player,660+i*.2,.1);
+ const enemy=escort.stats().enemy;assert.ok(enemy);assert.equal(enemy.hp,60);
+ assert.equal(escort.strike({x:enemy.x,z:enemy.z+1},0),false);
+ for(let i=0;i<3;i++)assert.equal(escort.strike({x:enemy.x,z:enemy.z-1},0),true);
+ assert.equal(escort.stats().enemy,null);assert.equal(escort.stats().defeated,1);
+ const mid={...rules.entryCargoPose(cargo,678),id,remaining:30};
+ escort.step([mid],[],{x:mid.x,z:mid.z},678,.1);
+ escort.step([],[{...cargo,remaining:0}],{x:0,z:50},690,.1);
+ assert.equal(escort.stats().completed,1);
+ const abandoned=rules.createEntryEscort({ambush:true});
+ abandoned.accept(pose,player,660);
+ for(let i=0;i<150;i++)abandoned.step([pose],[],player,660+i*.2,.1);
+ assert.equal(abandoned.stats().integrity,0);assert.equal(abandoned.stats().lastResult,'cargo-unprotected');
+});
