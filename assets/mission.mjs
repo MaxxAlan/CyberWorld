@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -159,7 +159,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(destructionGPUReview&&!gpuAbort.signal.aborted){const r=await probeDestructionGPU({signal:gpuAbort.signal,collision:fragmentGPUReview,coupled:coupledGPUReview,...(coupledGPUReview?{steps:24,samples:1}:{})});if(!gpuAbort.signal.aborted)gpuDestruction=r;}
  })();
  const saved=localSave();
- let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=null,view=0,signature='',started=false,drag=null,suspended=false,frameId=0;
+ let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=null,view=0,zoom=CAMERA_HOME,signature='',started=false,drag=null,suspended=false,frameId=0;
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
  const floor=new THREE.Mesh(new THREE.RingGeometry(.61,.75,48),new THREE.MeshBasicMaterial({color:0x85ffc2,side:THREE.DoubleSide,transparent:true,opacity:.9}));
  floor.rotation.x=-Math.PI/2;scene.add(floor);
@@ -221,7 +221,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(options.dataset.mode!==mode){
    options.dataset.mode=mode;options.replaceChildren();
    const choices=mode==='offer'?[['accept','accept'],['ignore','ignore']]:mode==='reward'?[['gold','gold'],['plan','plan'],['memory','memory']]:mode==='done'?[['replay','replay'],['leave','exit']]:[];
-   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();destruction?.reset();softBody?.reset();ragdoll?.reset();resetCombo(combo);hitStop.reset();impactCamera.reset();view=orient=0;snap=true;}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
+   for(const [id,label] of choices){const b=document.createElement('button');b.type='button';b.dataset.pick=id;b.textContent=words[label];b.onclick=()=>{if(id==='replay'){run=makeRun();destruction?.reset();softBody?.reset();ragdoll?.reset();resetCombo(combo);hitStop.reset();impactCamera.reset();view=orient=0;zoom=CAMERA_HOME;snap=true;}else if(id==='leave'){exit();return;}else if(choose(run,id))sound.sfx('reward');update();if(!run.choice)go();};options.append(b);}
    if(choices.length)options.firstElementChild?.focus({preventScroll:true});
   }
   if(wall)wall.visible=!run.open;
@@ -244,7 +244,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  }
  function doUse(){sound.unlock();const wasOpen=run.open;if(interact(run)){closeDialogue();sound.sfx(run.open&&!wasOpen?'gate':'interact');return;}if(!near(run)&&!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open){if(dialogue){closeDialogue();return;}const line=crowd?.talk(run,'greet',locale);if(line){showDialogue(line);sound.sfx('interact');}}}
  function doAction(kind){sound.unlock();const dodge=run.dodge,attack=run.attack;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='dodge'&&run.dodge>dodge){hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());}}
- function recoverHere(){closeDialogue();if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;snap=true;clear();update();go();}
+ function recoverHere(){closeDialogue();if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;zoom=CAMERA_HOME;snap=true;clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;velocity={x:0,z:0};resetCombo(combo);hitStop.reset();impactCamera.reset();weaponTrail?.reset();weaponContact?.reset();};
  function start(){
   if(started)return;started=true;hud.hidden=false;
@@ -256,8 +256,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
    b.onpointerdown=e=>{if(e.button!==0||run.choice||run.complete||run.hp<=0)return;e.preventDefault();go();b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.cwDir);};
    for(const name of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(name,e=>touch.delete(e.pointerId));
   }
-  stage.addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!drag)drag={id:e.pointerId,x:e.clientX};});
-  stage.addEventListener('pointermove',e=>{if(drag?.id===e.pointerId){view=Math.max(-.55,Math.min(.55,view-(e.clientX-drag.x)*.006));drag.x=e.clientX;}});
+  stage.addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!drag){e.preventDefault();go();stage.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};}});
+  stage.addEventListener('pointermove',e=>{if(drag?.id===e.pointerId){view=Math.max(-.55,Math.min(.55,view-(e.clientX-drag.x)*.006));zoom=cameraZoom(zoom,(e.clientY-drag.y)*.012);drag.x=e.clientX;drag.y=e.clientY;}});
+  stage.addEventListener('wheel',e=>{if(e.target.tagName!=='CANVAS'||e.ctrlKey||e.metaKey)return;e.preventDefault();zoom=cameraZoom(zoom,e.deltaY*(e.deltaMode===1?.12:e.deltaMode===2?1.2:.003));},{passive:false});
   for(const name of ['pointerup','pointercancel','pointerleave','lostpointercapture'])stage.addEventListener(name,e=>{if(drag?.id===e.pointerId)drag=null;});
   for(const [id,text,fn] of [['cwUse','use',doUse],['cwStrike','attack',()=>doAction('attack')],['cwDodge','dodge',()=>doAction('dodge')],['cwGuard','guard',()=>doAction('guard')],['cwSkip','skip',()=>choose(run,'skip')],['cwExit','exit',exit]]){
    const b=el(id);b.textContent=words[text];b.onclick=()=>{fn();update();if(!run.choice&&!run.complete)go();};
@@ -346,11 +347,12 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const skinRagdollStats=skinRagdoll?avatar.applyRagdoll(RAGDOLL_JOINTS,ragdoll?.pose()):null;
   shadowDisc.position.set(run.x,ground+.004,run.z);
   // Keep the follow camera on the same side of the active threshold as the player.
-  const back=run.z>145.35&&run.z<149.3?Math.min(4.1,Math.max(1.25,run.z-145.28)):4.1;
-  target.set(run.x-Math.sin(view)*back,ground+2.47,run.z-Math.cos(view)*back);
+  const {back,height,gateMinZ}=followCameraFrame(run.z,view,zoom);
+  target.set(run.x-Math.sin(view)*back,ground+height,run.z-Math.cos(view)*back);
   if(snap||firstFrame)cameraBase.copy(target);else cameraBase.lerp(target,1-Math.exp(-dt*16));snap=false;
   const shake=impactCamera.advance(realDt);
   camera.position.copy(cameraBase);camera.position.x+=Math.cos(view)*shake[0];camera.position.z-=Math.sin(view)*shake[0];camera.position.y+=shake[1];
+  if(gateMinZ!==null){cameraBase.z=Math.max(gateMinZ,cameraBase.z);camera.position.z=Math.max(gateMinZ,camera.position.z);}
   look.set(run.x+Math.sin(view)*2,ground+1.37,run.z+Math.cos(view)*2);camera.lookAt(look);signs.update(camera,run);
   cutTarget.set(run.x,ground+.94,run.z);
   cutDirection.subVectors(cutTarget,camera.position);
@@ -366,7 +368,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={crowd:crowd?.stats()??null,recoveries:qaRecoveries,ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,materialReview:avatar.materialReviewStats,headMesh:avatar.headMeshStats,jointCorrection:avatar.jointCorrection?.stats??null,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={crowd:crowd?.stats()??null,recoveries:qaRecoveries,ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,materialReview:avatar.materialReviewStats,headMesh:avatar.headMeshStats,jointCorrection:avatar.jointCorrection?.stats??null,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,cameraZoom:zoom,cameraYaw:view,cameraPosition:camera.position.toArray(),facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
