@@ -1438,3 +1438,69 @@ export function readEntryAdventureProfile(storage){
  },512000);
  return {checkpoint:checkpoint.save,character:c.result===null?null:character.stats(),quickSlots:q.result===null?null:quickbar.slots(),entryWallet:w.result,sources:{checkpoint:checkpoint.source,character:c.source,quickbar:q.source,entryWallet:w.source}};
 }
+
+ // Isolated transfer protocol for a future shared economic authority.
+ // One canonical record holds both accounts and the receipt window. Do not
+ // seed it from live balances until their existing writers are migrated.
+export const CROSS_TRANSFER_KEY='cyberworld-cross-transfer-review-v1';
+export const CROSS_TRANSFER_ASSETS=Object.freeze(['coins','food','wood','medicine']);
+const crossRegions=['entry','village'],crossReceiptLimit=32;
+const crossInt=(n,max=1000000)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
+function validCrossAccount(a){
+ return a&&typeof a==='object'&&!Array.isArray(a)&&Object.keys(a).length===CROSS_TRANSFER_ASSETS.length&&CROSS_TRANSFER_ASSETS.every(g=>crossInt(a[g],g==='coins'?1000000:40))&&CROSS_TRANSFER_ASSETS.slice(1).reduce((n,g)=>n+a[g],0)<=40;
+}
+function validCrossRequest(p){
+ return p&&crossInt(p.seq,Number.MAX_SAFE_INTEGER)&&p.seq>0&&p.id==='cw-transfer:'+p.seq&&crossRegions.includes(p.from)&&crossRegions.includes(p.to)&&p.from!==p.to&&CROSS_TRANSFER_ASSETS.includes(p.asset)&&crossInt(p.amount,p.asset==='coins'?1000000:40)&&p.amount>0;
+}
+function crossSame(a,b){return ['id','seq','from','to','asset','amount'].every(k=>a[k]===b[k]);}
+function crossTotals(accounts){return Object.fromEntries(CROSS_TRANSFER_ASSETS.map(g=>[g,accounts.entry[g]+accounts.village[g]]));}
+function parseCrossTransfer(raw){
+ if(typeof raw!=='string'||raw.length>16384)return null;
+ try{
+  const s=JSON.parse(raw);
+  if(s?.version!==1||!crossInt(s.seq,Number.MAX_SAFE_INTEGER)||!crossRegions.every(k=>validCrossAccount(s.accounts?.[k]))||!s.totals||!CROSS_TRANSFER_ASSETS.every(g=>s.totals[g]===crossTotals(s.accounts)[g])||!Array.isArray(s.receipts)||s.receipts.length!==Math.min(s.seq,crossReceiptLimit))return null;
+  for(let i=0;i<s.receipts.length;i++){const p=s.receipts[i];if(!validCrossRequest(p)||p.seq!==s.seq-s.receipts.length+i+1)return null;}
+  return s;
+ }catch{return null;}
+}
+export function createCrossTransferReview(storage){
+ function read(){
+  try{const raw=storage.getItem(CROSS_TRANSFER_KEY);return raw===null?{status:'empty'}:parseCrossTransfer(raw)?{status:'ready',state:parseCrossTransfer(raw)}:{status:'invalid'};}catch{return {status:'unavailable'};}
+ }
+ function write(next,prior){
+  const raw=JSON.stringify(next);
+  try{storage.setItem(CROSS_TRANSFER_KEY,raw);}catch{}
+  const after=read();
+  if(after.status==='ready'&&JSON.stringify(after.state)===raw)return 'committed';
+  if(prior===null?after.status==='empty':after.status==='ready'&&JSON.stringify(after.state)===JSON.stringify(prior))return 'not-committed';
+  return 'unknown';
+ }
+ function initialize(accounts){
+  const current=read();if(current.status!=='empty')return {ok:false,reason:current.status};
+  if(!crossRegions.every(k=>validCrossAccount(accounts?.[k])))return {ok:false,reason:'invalid-account'};
+  const copy=Object.fromEntries(crossRegions.map(k=>[k,Object.fromEntries(CROSS_TRANSFER_ASSETS.map(g=>[g,accounts[k][g]]))]));
+  const outcome=write({version:1,seq:0,accounts:copy,totals:crossTotals(copy),receipts:[]},null);
+  return {ok:outcome==='committed',reason:outcome};
+ }
+ function prepare(from,to,asset,amount){
+  const r=read();if(r.status!=='ready'||r.state.seq===Number.MAX_SAFE_INTEGER)return null;
+  const seq=r.state.seq+1,p={id:'cw-transfer:'+seq,seq,from,to,asset,amount};
+  return validCrossRequest(p)?p:null;
+ }
+ function commit(p){
+  if(!validCrossRequest(p))return {ok:false,reason:'invalid'};
+  const r=read();if(r.status!=='ready')return {ok:false,reason:r.status};
+  const s=r.state,previous=s.receipts.find(o=>o.seq===p.seq);
+  if(p.seq<=s.seq)return previous&&crossSame(previous,p)?{ok:true,reason:'already-committed',id:p.id}:{ok:false,reason:'stale-or-conflict'};
+  if(p.seq!==s.seq+1)return {ok:false,reason:'sequence'};
+  const accounts={entry:{...s.accounts.entry},village:{...s.accounts.village}};
+  if(accounts[p.from][p.asset]<p.amount)return {ok:false,reason:'insufficient'};
+  accounts[p.from][p.asset]-=p.amount;accounts[p.to][p.asset]+=p.amount;
+  if(!validCrossAccount(accounts[p.to]))return {ok:false,reason:'capacity'};
+  const receipt=Object.fromEntries(['id','seq','from','to','asset','amount'].map(k=>[k,p[k]]));
+  const next={...s,seq:p.seq,accounts,receipts:[...s.receipts,receipt].slice(-crossReceiptLimit)};
+  const outcome=write(next,s);
+  return {ok:outcome==='committed',reason:outcome,id:p.id};
+ }
+ return {initialize,prepare,commit,read};
+}

@@ -2691,3 +2691,17 @@ test('cross-map profile reads existing saves without transferring assets',async(
  assert.equal(entry.checkpoint.step,3);assert.equal(entry.character.level,1);assert.equal(village.player.wallet,100);
  assert.match(k.adventureProfileText(entry,village,'vi'),/Hai ví độc lập/);assert.equal(JSON.stringify([...m]),before);
 });
+
+test('isolated cross-region transfer journal rejects replay and preserves assets on write failures',async()=>{
+ const {createCrossTransferReview,CROSS_TRANSFER_KEY}=await import('../assets/rules.mjs');
+ const m=new Map();let mode='ok';const storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>{if(mode==='before')throw Error('quota');m.set(k,v);if(mode==='after')throw Error('ambiguous');}};
+ let ledger=createCrossTransferReview(storage);
+ const seed={entry:{coins:100,food:10,wood:4,medicine:1},village:{coins:30,food:2,wood:0,medicine:0}};
+ assert.equal(ledger.initialize(seed).ok,true);assert.equal(ledger.initialize(seed).ok,false);
+ const p=ledger.prepare('entry','village','coins',20);mode='before';assert.equal(ledger.commit(p).reason,'not-committed');assert.equal(ledger.read().state.accounts.entry.coins,100);
+ mode='after';assert.equal(ledger.commit(p).ok,true);mode='ok';ledger=createCrossTransferReview(storage);
+ assert.equal(ledger.commit(p).reason,'already-committed');assert.equal(ledger.commit({...p,amount:21}).ok,false);
+ for(let i=0;i<100;i++){const from=i%2?'entry':'village',to=from==='entry'?'village':'entry';assert.equal(ledger.commit(ledger.prepare(from,to,'coins',1)).ok,true);const s=ledger.read().state;assert.equal(s.accounts.entry.coins+s.accounts.village.coins,130);assert.ok(s.receipts.length<=32);}
+ assert.equal(ledger.commit(p).ok,false);
+ const raw=JSON.parse(m.get(CROSS_TRANSFER_KEY));raw.accounts.entry.coins++;m.set(CROSS_TRANSFER_KEY,JSON.stringify(raw));assert.equal(ledger.read().status,'invalid');assert.equal(ledger.initialize(seed).ok,false);
+});
