@@ -2048,3 +2048,19 @@ test('armor reduces wildlife damage without altering story damage',()=>{
  assert.equal(rules.applyEntryWildlifeImpact(run,{damage:4,guarded:true},3),true);assert.equal(run.hp,90);
 });
 
+test('equipment look profiles validate slots and preserve authored material selection',async()=>{
+ const {equipmentLook,equipmentSurface}=await import('../assets/avatar.mjs');
+ const {weaponTrailTint}=await import('../assets/feedback.mjs');
+ const fang=equipmentLook('fang-blade','weapon'),core=equipmentLook('core-blade','weapon'),armor=equipmentLook('hide-armor','armor');
+ assert.equal(fang.rarity,'uncommon');assert.equal(core.rarity,'rare');
+ assert.equal(equipmentLook('hide-armor','weapon'),null);
+ assert.equal(equipmentLook('toString','armor'),null);
+ assert.notEqual(equipmentSurface('08 / Sharpened edge',fang).color,equipmentSurface('08 / Sharpened edge',core).color);
+ assert.equal(equipmentSurface('05 / Black tea leather',armor).roughness,.83);
+ assert.equal(equipmentSurface('unknown',core),null);
+ assert.equal(equipmentSurface('07 / Gem',core).glow,.55);
+ assert.equal(weaponTrailTint(3,core.trail),0x79bfff);
+ assert.equal(weaponTrailTint(3),0xffd28b);
+ assert.equal(weaponTrailTint(2,-1),0xb4ddff);
+ fang.metal=0;assert.notEqual(equipmentLook('fang-blade','weapon').metal,0);
+});

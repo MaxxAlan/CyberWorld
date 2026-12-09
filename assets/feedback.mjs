@@ -150,6 +150,9 @@ export function trailHistory(state,time,points,active){
  }
  return {samples:samples.slice(-limit),active:true};
 }
+export function weaponTrailTint(comboIndex=0,gearTint=null){
+ return Number.isInteger(gearTint)&&gearTint>=0&&gearTint<=0xffffff?gearTint:comboIndex===3?0xffd28b:comboIndex===2?0xb4ddff:0x8affda;
+}
 export function createWeaponTrail(T,scene){
  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
  let state={samples:[],active:false};
@@ -168,8 +171,8 @@ export function createWeaponTrail(T,scene){
  });
  const mesh=new T.Mesh(geometry,material);mesh.name='Sword motion ribbon';mesh.frustumCulled=false;mesh.visible=false;scene.add(mesh);
  function reset(){state={samples:[],active:false};mesh.visible=false;geometry.setDrawRange(0,0);}
- function step(time,points,active,comboIndex=0){
-  if(active)material.uniforms.tint.value.set(comboIndex===3?0xffd28b:comboIndex===2?0xb4ddff:0x8affda);
+ function step(time,points,active,comboIndex=0,gearTint=null){
+  if(active)material.uniforms.tint.value.set(weaponTrailTint(comboIndex,gearTint));
   state=trailHistory(state,time,points,active);
   const n=state.samples.length;
   for(let i=0;i<n;i++){

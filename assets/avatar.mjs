@@ -1244,6 +1244,23 @@ export function wardrobeProfile(name){
  const p=profiles[String(name??'').slice(0,2)];
  return Array.isArray(p)?{metalness:p[0],roughness:p[1],reflection:p[2]}:null;
 }
+// Gear variants retain the calibrated blade silhouette and existing skeleton.
+const equipmentLooks=Object.freeze({
+ 'fang-blade':Object.freeze({slot:'weapon',rarity:'uncommon',metal:0xa9c0a2,trim:0x648d68,leather:0x554331,gem:0x8be1a4,emissive:0x255c38,trail:0x8ee1a1,glow:.28,roughness:.34,accent:.021}),
+ 'core-blade':Object.freeze({slot:'weapon',rarity:'rare',metal:0xc1d7ee,trim:0x526f9f,leather:0x333c50,gem:0x76baff,emissive:0x2459ad,trail:0x79bfff,glow:.55,roughness:.24,accent:.03}),
+ 'hide-armor':Object.freeze({slot:'armor',rarity:'uncommon',metal:0x73624e,trim:0x91744f,leather:0x63432e,gem:0x819b65,emissive:0x182b1b,trail:null,glow:.08,roughness:.83,accent:0})
+});
+export function equipmentLook(id,slot){
+ const p=typeof id==='string'&&Object.hasOwn(equipmentLooks,id)?equipmentLooks[id]:null;
+ return p&&p.slot===slot?{...p}:null;
+}
+export function equipmentSurface(name,look){
+ if(!look)return null;
+ const prefix=String(name??'').slice(0,2);
+ if(!['01','02','03','04','05','06','07','08','09'].includes(prefix))return null;
+ const fabric=['05','06','09'].includes(prefix),gem=prefix==='07',leather=fabric||look.slot==='armor';
+ return {color:gem?look.gem:fabric?look.leather:['02','04'].includes(prefix)?look.trim:look.metal,metalness:gem?.22:leather?.05:.76,roughness:gem?.28:leather?.83:look.roughness,emissive:gem?look.emissive:0,glow:gem?look.glow:0};
+}
 // Deterministic tiled micro-height. No external textures or network fetches.
 export function wardrobeMicroHeight(kind,u,v){
  const tau=2*Math.PI;
@@ -1655,6 +1672,63 @@ export async function loadAvatar(T,GLTFLoader){
   weapon.updateWorldMatrix(true,false);
   return {base:weapon.localToWorld(trailSocket.base.clone()).toArray(),tip:weapon.localToWorld(trailSocket.tip.clone()).toArray()};
  }
+ // Equipment changes allocate isolated materials only on a changed slot.
+ // The shared wardrobe, authored edge sockets and existing mounts are retained.
+ let equippedLook={weapon:null,armor:null},gearOverlays=[],gearAccent=null;
+ function clearGearLook(){
+  for(const {mesh,original,clones} of gearOverlays){
+   mesh.material=original;
+   for(const material of clones){reflectionMaterials.delete(material);material.dispose();}
+  }
+  gearOverlays=[];
+  if(gearAccent){weapon.remove(gearAccent);gearAccent.geometry.dispose();gearAccent.material.dispose();gearAccent=null;}
+ }
+ function paintMount(mount,look){
+  mount?.traverse(mesh=>{
+   if(!mesh.isMesh)return;
+   const original=mesh.material,clones=[];
+   const paint=source=>{
+    const p=equipmentSurface(source?.name,look);
+    if(!p||!source.isMeshStandardMaterial)return source;
+    const material=source.clone();
+    material.color.setHex(p.color);material.metalness=p.metalness;material.roughness=p.roughness;
+    material.emissive.setHex(p.emissive);material.emissiveIntensity=p.glow;
+    const factor=look.slot==='armor'?.45:1;
+    if(reflectionMaterials.has(source))reflectionMaterials.set(material,reflectionMaterials.get(source)*factor);
+    material.envMapIntensity*=factor;
+    clones.push(material);return material;
+   };
+   const changed=Array.isArray(original)?original.map(paint):paint(original);
+   if(clones.length){mesh.material=changed;gearOverlays.push({mesh,original,clones});}
+  });
+ }
+ function setGear(equipped){
+  const next={weapon:equipmentLook(equipped?.weapon,'weapon')?equipped.weapon:null,armor:equipmentLook(equipped?.armor,'armor')?equipped.armor:null};
+  if(next.weapon===equippedLook.weapon&&next.armor===equippedLook.armor)return false;
+  clearGearLook();equippedLook=next;
+  const bladeLook=equipmentLook(next.weapon,'weapon'),armorLook=equipmentLook(next.armor,'armor');
+  if(bladeLook){
+   paintMount(weapon,bladeLook);
+   if(trailSocket){
+    // A small visual ornament, not a new collision surface.
+    weapon.updateWorldMatrix(true,false);
+    const scale=weapon.getWorldScale(new T.Vector3());
+    if(Math.min(Math.abs(scale.x),Math.abs(scale.y),Math.abs(scale.z))>1e-8){
+     gearAccent=new T.Mesh(new T.OctahedronGeometry(1),new T.MeshStandardMaterial({color:bladeLook.gem,emissive:bladeLook.emissive,emissiveIntensity:bladeLook.glow,metalness:.35,roughness:.3}));
+     gearAccent.name='Equipment look | blade crystal ornament';
+     gearAccent.position.copy(trailSocket.base).lerp(trailSocket.tip,.15);
+     gearAccent.scale.set(bladeLook.accent/Math.abs(scale.x),bladeLook.accent/Math.abs(scale.y),bladeLook.accent/Math.abs(scale.z));
+     weapon.add(gearAccent);
+    }
+   }
+  }
+  if(armorLook){
+   for(const [key,mount] of mounts)if(/^(Torso|Hips|UpperArm[.LR]+|LowerArm[.LR]+|UpperLeg[.LR]+|LowerLeg[.LR]+)$/.test(key))paintMount(mount,armorLook);
+  }
+  return true;
+ }
+ function gearStats(){return {...equippedLook,materials:gearOverlays.reduce((n,row)=>n+row.clones.length,0),ornament:!!gearAccent,trail:equipmentLook(equippedLook.weapon,'weapon')?.trail??null};}
+ function disposeGear(){clearGearLook();equippedLook={weapon:null,armor:null};}
  const reviewParams=resolveCombatParams(globalThis.location?.search??''),armorReview=reviewParams.get('armorReview')==='1';
  const balanceReview=reviewParams.get('balanceReview')==='1';
  const combatReview=reviewParams.get('combatReview')==='1'?makeCombatReview(T,root,model):null;
@@ -1742,5 +1816,5 @@ export async function loadAvatar(T,GLTFLoader){
   a.needsUpdate=b.needsUpdate=true;cloak.geometry.computeVertexNormals();trim.geometry.computeVertexNormals();
  }
  function setReflection(texture){for(const [material,intensity] of reflectionMaterials){material.envMap=texture;material.envMapIntensity=texture?intensity:0;material.needsUpdate=true;}}
- return {root,step,skinned,mounts:mounts.size,weapon,setReflection,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,headMeshStats,jointCorrection,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
+ return {root,step,skinned,mounts:mounts.size,weapon,setReflection,setGear,gearStats,disposeGear,materialCount:reflectionMaterials.size,materialReviewStats,headCandidate,headMeshStats,jointCorrection,bodyReview,footIK,handIK,combatReview,fullBodyCombat,weaponTrailPoints,weaponCalibration,strikeSamples:()=>strikeSamples,clothReview,resetCloth,disposeCloth:()=>clothReview?.dispose?.(),ragdollPose,applyRagdoll,restoreRagdoll};
 }
