@@ -68,7 +68,10 @@ allow = ("index.html", "atlas.html", "play.html", "assets/landing.css", "assets/
          "assets/hero.webp", "assets/hero-mobile.webp", "assets/ragdoll.mjs",
          "assets/destruction.mjs", "assets/softbody.mjs", "assets/fracture.mjs",
          "assets/physics-worker-client.mjs", "assets/physics-worker.mjs", "assets/physics-webgpu.mjs",
-         "assets/cargo.mjs", "assets/map-review.mjs", "assets/world-map.mjs", "assets/world-generation.mjs", "assets/world-streaming.mjs")
+         "assets/cargo.mjs", "assets/map-review.mjs", "assets/world-map.mjs", "assets/world-generation.mjs", "assets/world-streaming.mjs",
+         "world-preview.html", "world-sync.html", "assets/world-render.mjs",
+         "assets/world-navigation.mjs", "assets/world-chunks.mjs", "assets/world-residents.mjs",
+         "assets/world-knowledge.mjs", "assets/world-sync.mjs", "assets/world-server-overlay.mjs")
 # Audit static and literal dynamic relative JavaScript imports, including
 # transitive module dependencies. Fail before publishing a broken site.
 allowed = set(allow)
@@ -82,6 +85,42 @@ for name in allow:
             continue
         dependency = posixpath.normpath(str(PurePosixPath(name).parent / specifier))
         assert dependency in allowed, f"Missing deployment dependency: {name} -> {dependency}"
+# Public document-relative links are separate from module-relative imports.
+class LocalLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key in ("href", "src", "poster") and value:
+                self.links.append(value)
+            elif key == "srcset" and value:
+                self.links.extend(part.strip().split()[0] for part in value.split(",") if part.strip())
+
+def check_document_link(owner, value):
+    if not value.startswith(("./", "../")):
+        return
+    path = re.split(r"[?#]", value, maxsplit=1)[0]
+    if not path or path in ("./", "../"):
+        return
+    dependency = posixpath.normpath(str(PurePosixPath(owner).parent / path))
+    assert dependency in allowed, f"Missing public link: {owner} -> {dependency}"
+
+for name in allow:
+    if name.endswith(".html"):
+        link_parser = LocalLinks()
+        link_parser.feed((ROOT / name).read_text(encoding="utf-8"))
+        for value in link_parser.links:
+            check_document_link(name, value)
+
+# These URLs are assigned from JavaScript but resolved against play.html,
+# not the importing module. Check literal destinations even with query parameters.
+for name, owner in (("assets/map-review.mjs", "play.html"), ("assets/avatar.mjs", "play.html")):
+    data = (ROOT / name).read_text(encoding="utf-8")
+    for value in re.findall(r"""['"]((?:\./|\.\./)[^'"\s<>]+?\.(?:html|glb|gltf)(?:\?[^'"\s<>]*)?)['"]""", data):
+        check_document_link(owner, value)
+
 for name in allow:
     out = OUTPUT / name
     out.parent.mkdir(parents=True, exist_ok=True)
