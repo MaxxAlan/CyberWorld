@@ -2475,3 +2475,12 @@ test('world texture budgets and cloned UV variants preserve shared source geomet
  assert.notEqual(variants.get(other),copy);assert.equal(copies,2);
  variants.dispose();variants.dispose();assert.equal(disposed,2);assert.equal(variants.stats().unique,0);assert.throws(()=>variants.get(source));
 });
+
+test('entry shader warmup falls back on unsupported, rejection and deadline',async()=>{
+ const {warmEntryShaders}=await import('../assets/world-streaming.mjs');
+ const never=new Promise(()=>{}),extensions={has:()=>true};
+ assert.equal(await warmEntryShaders({},null,null,never),'unsupported');
+ assert.equal(await warmEntryShaders({extensions,compileAsync:async()=>{}},null,null,never),'ready');
+ assert.equal(await warmEntryShaders({extensions,compileAsync:async()=>{throw Error('compile');}},null,null,never),'failed');
+ assert.equal(await warmEntryShaders({extensions,compileAsync:()=>never},null,null,Promise.resolve('timeout')),'timeout');
+});

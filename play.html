@@ -566,7 +566,7 @@ try{
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
  const stage=$('mapStage');
- const {createWorldQuality,entryQualityBudget,createStaticGeometryPool}=await import('./assets/world-streaming.mjs');
+ const {createWorldQuality,entryQualityBudget,createStaticGeometryPool,warmEntryShaders}=await import('./assets/world-streaming.mjs');
  const quality=createWorldQuality(matchMedia('(pointer:coarse)').matches?'low':'medium');
  const qualitySelect=$('cwQuality');if(currentLocale==='vi'){qualitySelect.setAttribute('aria-label','Chất lượng đồ họa');for(const option of qualitySelect.options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];}
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
@@ -1074,7 +1074,7 @@ try{
  let shadowState=null,environmentSeconds=0;
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
  const dayFog=new THREE.Color(0x2c4440),nightFog=new THREE.Color(0x182a40),mistFog=new THREE.Color(0x627877);
- let graphics=entryQualityBudget(quality.level());
+ let graphics=entryQualityBudget(quality.level()),shaderWarmup='pending';
  function applyGraphics(){
   graphics=entryQualityBudget(quality.level());
   const ratio=quality.pixelRatio(devicePixelRatio);
@@ -1100,7 +1100,7 @@ try{
   worldArt.setEnvironment(environment);
   worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
   worldArt.setVergeQuality(z,quality.level());
-  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats(),textures:worldArt.textureStats()};}
+  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats(),textures:worldArt.textureStats(),shaderWarmup};}
   if(graphics.shadows)shadowState=shadowFrame(shadowState,x,z,dt,graphics.coarseShadows);
   if(graphics.shadows&&shadowState?.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);
@@ -1115,8 +1115,13 @@ try{
  actorParts.forEach(o=>o.visible=false);
  const fit=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
  new ResizeObserver(fit).observe(stage);fit();
- renderer.domElement.addEventListener('webglcontextlost',()=>{mission.stop();$('cwHud').hidden=true;$('cwFallbackBack').hidden=false;},{once:true});
- $('cwBoot').hidden=true;mission.start();
+ let contextLost=false,bootTimer;
+ renderer.domElement.addEventListener('webglcontextlost',()=>{contextLost=true;mission.stop();$('cwBoot').hidden=true;$('cwHud').hidden=true;$('cwFallbackBack').hidden=false;},{once:true});
+ $('cwBoot').textContent=currentLocale==='vi'?'CHƯ GIỚI · ĐANG CHUẨN BỊ ĐỒ HỌA':'CHƯ GIỚI · PREPARING GRAPHICS';
+ try{
+  shaderWarmup=await warmEntryShaders(renderer,scene,mission.shaderCamera,new Promise(resolve=>{bootTimer=setTimeout(()=>resolve('timeout'),1500);}));
+ }finally{clearTimeout(bootTimer);}
+ if(!contextLost){$('cwBoot').hidden=true;mission.start();}
 }catch(e){$('cwBoot').hidden=true;$('mapFallback').style.display='flex';$('cwFallbackBack').hidden=false;console.warn('3D preview unavailable',e)}
 </script>
 </body></html>

@@ -77,3 +77,13 @@ export function createGeometryVariants(clone,transform){
  const variants=new Map();let disposed=false;
  return {get(source){if(disposed)throw Error('Geometry variants disposed');if(variants.has(source))return variants.get(source);const copy=clone(source);try{transform(copy);}catch(e){copy.dispose();throw e;}variants.set(source,copy);return copy;},stats:()=>({unique:variants.size,disposed}),dispose(){if(disposed)return;disposed=true;for(const copy of variants.values())copy.dispose();variants.clear();}};
 }
+
+// Optional parallel shader prewarm. A slow or rejected compiler never blocks
+// gameplay indefinitely. The caller owns cancellation on context loss.
+export async function warmEntryShaders(renderer,scene,camera,deadline){
+ if(typeof renderer.compileAsync!=='function'||!renderer.extensions?.has?.('KHR_parallel_shader_compile'))return 'unsupported';
+ try{
+  const work=Promise.resolve().then(()=>renderer.compileAsync(scene,camera)).then(()=> 'ready',()=> 'failed');
+  return await Promise.race([work,deadline]);
+ }catch{return 'failed';}
+}
