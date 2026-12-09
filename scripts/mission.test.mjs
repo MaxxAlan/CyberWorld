@@ -2307,3 +2307,22 @@ test('village knowledge saves restore per-map trust, clock and cooldown without 
  const seed=JSON.parse(saved);seed.seed++;assert.equal(fresh.restoreData(JSON.stringify(seed)),false);
  assert.equal(JSON.stringify(fresh.saveData()),saved);
 });
+
+test('world interest respects budgets, distance hysteresis and identity conservation',async()=>{
+ const {worldInterest,WORLD_LOD_PROFILES}=await import('../assets/world-streaming.mjs');
+ const actors=Array.from({length:200},(_,i)=>({id:'npc-'+String(i).padStart(3,'0'),x:i%10,z:Math.floor(i/10)}));
+ for(const profile of Object.keys(WORLD_LOD_PROFILES)){
+  const p=WORLD_LOD_PROFILES[profile],v=worldInterest(actors,{x:0,z:0},profile);
+  assert.ok(v.near.length<=p.nearCap&&v.far.length<=p.farCap);
+  assert.equal(v.near.length+v.far.length+v.hidden.length,200);
+  assert.equal(v.levels.size,200);
+  assert.deepEqual(v.near,worldInterest(actors.slice().reverse(),{x:0,z:0},profile).near);
+ }
+ const single=[{id:'a',x:13,z:0}];assert.equal(worldInterest(single,{x:0,z:0},'low',new Map([['a','near']])).levels.get('a'),'near');
+ assert.equal(worldInterest(single,{x:0,z:0},'low').levels.get('a'),'far');
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents}=await import('../assets/world-residents.mjs');
+ const sim=createVillageResidents(generateWorldLayout('village-01'));
+ for(let i=0;i<10;i++)sim.step(.1,{x:1000,z:1000},'low');
+ assert.equal(sim.stats().streaming.hidden,24);assert.equal(sim.stats().plans,0);assert.equal(sim.stats().streaming.motionUpdates,0);
+});

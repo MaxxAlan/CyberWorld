@@ -16,7 +16,7 @@ async function openView(){
   world=createWorldScene(T,scene,map);overlay=createServerNpcOverlay(T,scene,world.layout);if(!overlay.update(data,data.shard))throw Error('Invalid review placement');
   renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));stage.hidden=false;stage.append(renderer.domElement);
   const camera=new T.PerspectiveCamera(48,1,.1,400);camera.position.set(65,85,80);controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,0,0);controls.update();
-  const draw=()=>renderer.render(scene,camera),resize=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setSize(stage.clientWidth,stage.clientHeight,false);camera.aspect=stage.clientWidth/stage.clientHeight;camera.updateProjectionMatrix();draw();};
+  const draw=()=>{overlay.present({x:camera.position.x,z:camera.position.z},'high');renderer.render(scene,camera);},resize=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setSize(stage.clientWidth,stage.clientHeight,false);camera.aspect=stage.clientWidth/stage.clientHeight;camera.updateProjectionMatrix();draw();};
   controls.addEventListener('change',draw);observer=new ResizeObserver(resize);observer.observe(stage);resize();
   viewLease={dispose,update(next){if(next.shard!==data.shard||!overlay.update(next,next.shard))return false;draw();return true;}};
   el('viewStatus').textContent=data.entities.length+' server identities · '+map+' · illustrative positions only';
