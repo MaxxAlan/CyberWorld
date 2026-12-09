@@ -669,6 +669,34 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
 // entity; progression is observed from movement and claim requires return.
 // Standing is derived from validated, one-time claimed errands, not greetings.
 export const ENTRY_FACTIONS=Object.freeze({'faction:guard':'Jade watch','faction:residents':'Pilgrim settlement'});
+// Administrative coverage is authored, not inferred from player reputation.
+export const ENTRY_TERRITORIES=Object.freeze([
+ ['awakening',30,'faction:residents'],['training',50,'faction:guard'],
+ ['ravine',70,'faction:guard'],['instructor',90,'faction:guard'],
+ ['garden',110,'faction:residents'],['gate',136,'faction:guard']
+].map(([id,z,authority])=>Object.freeze({id,z,authority})));
+export function entryTerritoryStatus(graph,quests=[]){
+ const districts=ENTRY_TERRITORIES.map(d=>({...d,guardReports:0,residentReports:0})),seen=new Set();
+ for(const q of quests){
+  if(q?.status!=='claimed'||seen.has(q.issuer))continue;
+  const p=graph.context(q.issuer,480)?.profile,d=districts.find(d=>d.id===p?.district);
+  if(!d)continue;
+  seen.add(q.issuer);
+  if(p.faction==='faction:guard')d.guardReports++;else d.residentReports++;
+ }
+ const joint=districts.filter(d=>d.guardReports>0&&d.residentReports>0).length;
+ return {diplomacy:'cooperative',jointCoverage:joint,districts};
+}
+export function entryTerritoryLine(id,status,locale='en'){
+ const d=status?.districts.find(d=>d.id===id);if(!d)return '';
+ const vi=locale==='vi',names=vi?{awakening:'Khởi Nguyên',training:'Luyện Võ',ravine:'Khe Núi',instructor:'Giáo Quan',garden:'Vườn Sương',gate:'Cổng Trắng'}:{awakening:'Awakening',training:'Training',ravine:'Ravine',instructor:'Instructor',garden:'Garden',gate:'Gate'};
+ const owner=vi?(d.authority==='faction:guard'?'Ngọc Vệ':'Cộng đồng hành hương'):ENTRY_FACTIONS[d.authority];
+ return names[id]+' | '+(vi?'Quản lý: ':'Authority: ')+owner+' | '+(vi?'Hợp tác':'Cooperative')+' | '+(vi?'Báo cáo: ':'Reports: ')+d.guardReports+' / '+d.residentReports;
+}
+function factionErrand(profile){
+ const d=ENTRY_TERRITORIES.find(d=>d.id===profile.district);
+ return {type:profile.faction==='faction:guard'?'faction-watch-report':'faction-supply-report',target:[0,d.z]};
+}
 export function entryFactionStanding(graph,claimed=[]){
  const points=Object.fromEntries(Object.keys(ENTRY_FACTIONS).map(id=>[id,0])),seen=new Set();
  for(const q of claimed){
@@ -688,18 +716,19 @@ export function entryFactionLine(id,standing,locale='en'){
 export function createEntryQuestEngine(graph){
  const ledger=new Map();let active=null,reputation=0;
  const view=q=>q?{...q,target:[...q.target]}:null;
- function offer(id,minute){
+ function offer(id,minute,kind='standard'){
   const context=graph.context(id,minute);if(!context)return null;
   const p=context.profile;
   if(ledger.has(id))return view(ledger.get(id));
   const type=p.occupation==='guard'?'route-inspection':p.occupation==='merchant'||p.occupation==='cook'?'supply-check':'district-survey';
   // Keep the target on the existing main route rather than inventing props.
   const z=Math.max(22,Math.min(138,Math.round(p.home[1])));
-  return {id:'entry-errand:'+id,issuer:id,type,target:[0,z],status:'offered',reward:1};
+  const task=kind==='faction'?factionErrand(p):{type,target:[0,z]};
+  return {id:'entry-errand:'+id,issuer:id,...task,status:'offered',reward:1};
  }
- function accept(id,minute){
+ function accept(id,minute,kind='standard'){
   if(active||ledger.has(id))return null;
-  const q=offer(id,minute);if(!q||q.status!=='offered')return null;
+  const q=offer(id,minute,kind);if(!q||q.status!=='offered')return null;
   q.status='active';ledger.set(id,q);active=q;return view(q);
  }
  function observe(player){
@@ -715,8 +744,9 @@ export function createEntryQuestEngine(graph){
   const q=view(active);active=null;return q;
  }
  function standings(){return entryFactionStanding(graph,[...ledger.values()]);}
+ function territories(){return entryTerritoryStatus(graph,[...ledger.values()]);}
  function stats(){let claimed=0;for(const q of ledger.values())if(q.status==='claimed')claimed++;
-  return {issued:ledger.size,claimed,reputation,factions:standings(),active:view(active)};
+  return {issued:ledger.size,claimed,reputation,factions:standings(),territories:territories(),active:view(active)};
  }
  function snapshot(){return Array.from(ledger.values(),view);}
  function restore(rows){
@@ -726,20 +756,21 @@ export function createEntryQuestEngine(graph){
    if(!row||next.has(row.issuer)||!['active','ready','claimed'].includes(row.status))return false;
    const p=graph.context(row.issuer,480)?.profile;if(!p)return false;
    const type=p.occupation==='guard'?'route-inspection':p.occupation==='merchant'||p.occupation==='cook'?'supply-check':'district-survey';
-   const target=[0,Math.max(22,Math.min(138,Math.round(p.home[1])))];
-   if(row.id!=='entry-errand:'+row.issuer||row.type!==type||row.reward!==1||!Array.isArray(row.target)||row.target.length!==2||row.target.some((v,i)=>v!==target[i]))return false;
-   const entry={id:row.id,issuer:row.issuer,type,target,status:row.status,reward:1};
+   const standard={type,target:[0,Math.max(22,Math.min(138,Math.round(p.home[1])))]},variant=factionErrand(p),task=row.type===variant.type?variant:standard;
+   const target=task.target;
+   if(row.id!=='entry-errand:'+row.issuer||row.type!==task.type||row.reward!==1||!Array.isArray(row.target)||row.target.length!==2||row.target.some((v,i)=>v!==target[i]))return false;
+   const entry={id:row.id,issuer:row.issuer,type:task.type,target,status:row.status,reward:1};
    if(entry.status==='claimed')earned++;else{if(pending)return false;pending=entry;}
    next.set(entry.issuer,entry);
   }
   ledger.clear();for(const [id,row] of next)ledger.set(id,row);
   active=pending;reputation=earned;return true;
  }
- return {offer,accept,observe,claim,stats,snapshot,restore,standings};
+ return {offer,accept,observe,claim,stats,snapshot,restore,standings,territories};
 }
 export function entryQuestLine(quest,locale='en'){
  if(!quest)return locale==='vi'?'Chưa có việc phù hợp.':'No errand available.';
- const vi=locale==='vi',names=vi?{'route-inspection':'Kiểm tra tuyến đường','supply-check':'Kiểm tra đường tiếp tế','district-survey':'Khảo sát khu vực'}:{'route-inspection':'Route inspection','supply-check':'Supply route check','district-survey':'District survey'};
+ const vi=locale==='vi',names=vi?{'route-inspection':'Kiểm tra tuyến đường','supply-check':'Kiểm tra đường tiếp tế','district-survey':'Khảo sát khu vực','faction-watch-report':'Báo cáo an ninh khu vực','faction-supply-report':'Báo cáo tiếp tế khu vực'}:{'route-inspection':'Route inspection','supply-check':'Supply route check','district-survey':'District survey','faction-watch-report':'District watch report','faction-supply-report':'District supply report'};
  if(quest.status==='claimed')return vi?'Đã hoàn thành. Danh vọng +1.':'Completed. Reputation +1.';
  if(quest.status==='ready')return vi?'Đã khảo sát. Hãy báo cáo với người giao việc.':'Survey complete. Report to the issuer.';
  return names[quest.type]+(vi?': đến điểm trên đường chính, tọa độ Z = ':': visit the main route at Z = ')+quest.target[1]+(vi?' m, sau đó quay lại.':' m, then return.');

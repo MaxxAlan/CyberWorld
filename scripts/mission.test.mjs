@@ -1796,3 +1796,26 @@ test('faction standing derives only from unique claimed errands and discounts co
  assert.deepEqual(ledger.standings(),standing);
  assert.match(rules.entryFactionLine('faction:residents',standing,'en'),/Respected/);
 });
+
+test('territory reports derive from unique quest claims and preserve authored administration',()=>{
+ const actors=[{id:'guard',role:'guard',x:8,z:32},{id:'civilian',role:'resident',x:8,z:33}];
+ const graph=rules.createEntryKnowledgeGraph(actors),quests=rules.createEntryQuestEngine(graph);
+ assert.equal(quests.territories().districts.length,6);
+ assert.equal(quests.territories().jointCoverage,0);
+ for(const [id,type] of [['guard','faction-watch-report'],['civilian','faction-supply-report']]){
+  const offer=quests.offer(id,630,'faction');assert.equal(offer.type,type);assert.deepEqual(offer.target,[0,30]);
+  const q=quests.accept(id,630,'faction');assert.equal(q.type,type);
+  assert.equal(quests.observe({x:0,z:45}),false);
+  assert.equal(quests.observe({x:0,z:30}),true);
+  assert.ok(quests.claim(id,631));assert.equal(quests.accept(id,632),null);
+ }
+ const state=quests.territories();
+ assert.equal(state.diplomacy,'cooperative');assert.equal(state.jointCoverage,1);
+ assert.equal(state.districts[0].authority,'faction:residents');
+ assert.equal(state.districts[0].guardReports,1);assert.equal(state.districts[0].residentReports,1);
+ const raw=rules.encodeEntryWorld(graph,quests,632),fresh=rules.createEntryKnowledgeGraph(actors),ledger=rules.createEntryQuestEngine(fresh);
+ assert.equal(rules.restoreEntryWorld(raw,actors,fresh,ledger),632);assert.deepEqual(ledger.territories(),state);
+ const broken=JSON.parse(raw);broken.quests[0].type='faction-supply-report';
+ assert.equal(rules.restoreEntryWorld(JSON.stringify(broken),actors,fresh,ledger),null);
+ assert.deepEqual(ledger.territories(),state);
+});
