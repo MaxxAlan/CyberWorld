@@ -8,9 +8,9 @@ import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,pr
 import {createSoftBodyReview} from './softbody.mjs';
 import {createCargoReview,createCargoThreatReview,createCargoGuardReview} from './cargo.mjs';
 import {createEntryMapReview} from './map-review.mjs';
-import {readVillageAdventureProfile,adventureProfileText} from './world-knowledge.mjs';
+import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage} from './world-knowledge.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
-function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[]){
+function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[],canWrite=()=>true){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
  const boxes=[];
  if(pathfinding){scene.updateMatrixWorld(true);scene.traverse(o=>{
@@ -41,6 +41,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
  function saveWorld(){
   if(!persistence||persistence.status==='invalid')return;
+  if(!canWrite()){persistence.status='read-only';return;}
   try{const data=encodeEntryWorld(graph,quests,Math.floor(worldMinute),economy);if(data===lastSaved)return;writeRedundantSave(localStorage,ENTRY_WORLD_SAVE_KEY,data,512000);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
  }
  function step(dt,player,environment){
@@ -123,7 +124,8 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  function escortAccept(player){const offer=escortOffer(player);return !!offer&&escort.accept(offer,player,worldMinute);}
  return {step,nearby,talk,mapState:()=>({npcs:actors.filter(a=>a.navActive!==false).map(a=>({id:a.id,x:a.x,z:a.z,occupation:mapOccupations.get(a.id)})),caravans:cargoReview?.stats().poses??[],quest:quests?.stats().active??null}),escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStrike:(player,yaw)=>escort?.strike(player,yaw),escortStats:()=>escort?.stats()??null,inventory:()=>economy?.inventory()??null,playerState:()=>economy?.playerState()??null,consume:good=>{const ok=economy?.consume(good,Math.floor(worldMinute))??false;if(ok)saveWorld();return ok;},save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();threatReview?.dispose();guardReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
-export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
+export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story,canWrite=()=>true}){
+ const saveStorage=guardedAdventureStorage({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)},canWrite);
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
  const UI={
@@ -168,7 +170,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   const strikeCue=()=>combatFX&&comboReview&&combo.index>1?'strike'+combo.index:'strike';
   const hitStop=createHitStop(params.get('hitStopReview')==='1'&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
  const adaptivePhysics=params.get('adaptivePhysics')==='1',physicsBudget=params.get('physicsBudget')==='1'||adaptivePhysics?getGameplayGPUManager():null;let averageFrameMs=1000/60;physicsBudget?.enableScheduling();
- const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdQuests')==='1',params.get('crowdPersist')==='1',worldArt?.shelterSlots??[]):null;
+ const crowd=params.get('crowdReview')==='1'?createMissionCrowd(THREE,scene,200,params.get('gpuCrowd')==='1',params.get('crowdNavigation')==='1'||params.get('crowdPathfinding')==='1'||params.get('crowdDecisions')==='1',params.get('crowdPathfinding')==='1',params.get('crowdKnowledge')==='1'||params.get('crowdDecisions')==='1'||params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdDecisions')==='1',params.get('crowdDialogue')==='1'||params.get('crowdQuests')==='1',params.get('crowdQuests')==='1',params.get('crowdPersist')==='1',worldArt?.shelterSlots??[],canWrite):null;
  const gpuReview=params.get('gpuPhysicsReview')==='1',gpuAbort=new AbortController();let gpuReport=gpuReview?{status:'pending',backend:'cpu'}:null;
  const broadphaseReview=params.get('gpuBroadphaseReview')==='1';let gpuBroadphase=broadphaseReview?{status:'pending',backend:'cpu'}:null;
  const narrowphaseReview=params.get('gpuNarrowphaseReview')==='1';let gpuNarrowphase=narrowphaseReview?{status:'pending',backend:'cpu'}:null;
@@ -197,7 +199,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(destructionGPUReview&&!gpuAbort.signal.aborted){const r=await probeDestructionGPU({signal:gpuAbort.signal,collision:fragmentGPUReview,coupled:coupledGPUReview,...(coupledGPUReview?{steps:24,samples:1}:{})});if(!gpuAbort.signal.aborted)gpuDestruction=r;}
  })();
  const loadedCheckpoint=localCheckpoint(),saved=loadedCheckpoint.save;
- const checkpointWriter=createCheckpointWriter(value=>writeCheckpoint(localStorage,value),loadedCheckpoint.source==='primary'&&saved?.step?JSON.stringify(saved):null);
+ const checkpointWriter=createCheckpointWriter(value=>writeCheckpoint(saveStorage,value),loadedCheckpoint.source==='primary'&&saved?.step?JSON.stringify(saved):null);
  let run=resumeRun(saved),last=null,view=0,zoom=CAMERA_HOME,signature='',started=false,drag=null,suspended=false,contextPaused=false,frameId=0;
  let rollDirection=null,gait={moving:false,speed:0};
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
@@ -220,7 +222,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const character=params.get('wildlifeReview')==='1'?createEntryCharacter():null;
  let characterSave='empty',characterSource='empty',characterCommitted=null;
  if(character){try{const loaded=loadRedundantSave(localStorage,ENTRY_CHARACTER_SAVE_KEY,raw=>character.restore(raw),4096);characterSource=loaded.source;characterSave=loaded.result===null?loaded.source:'restored';}catch{characterSave='unavailable';}}
- function saveCharacter(){if(!character||characterSave==='invalid')return;try{const raw=JSON.stringify(character.snapshot());if(raw===characterCommitted)return;writeRedundantSave(localStorage,ENTRY_CHARACTER_SAVE_KEY,raw,4096);characterCommitted=raw;characterSave='saved';}catch{characterSave='unavailable';}}
+ function saveCharacter(){if(!character||characterSave==='invalid')return;if(!canWrite()){characterSave='read-only';return;}try{const raw=JSON.stringify(character.snapshot());if(raw===characterCommitted)return;writeRedundantSave(saveStorage,ENTRY_CHARACTER_SAVE_KEY,raw,4096);characterCommitted=raw;characterSave='saved';}catch{characterSave='unavailable';}}
  const resources=character?createEntryCombatResources():null,ailments=character?createEntryAilments():null;
  const wildlife=character?createEntryWildlife({damage:()=>Math.round(character.stats().attack*(resources?.attackMultiplier()??1)),onDefeat:(id,x,z)=>{if(character.defeat(id,x,z)){saveCharacter();sound.sfx('reward');}}}):null,wildlifeReview=wildlife?createCargoThreatReview(THREE,scene,missionTerrainHeight,3):null;
  const lootGeometry=character?new THREE.OctahedronGeometry(.18):null,lootMaterial=character?new THREE.MeshStandardMaterial({color:0xf2c476,emissive:0xc48731,emissiveIntensity:.65,roughness:.45}):null;
@@ -264,7 +266,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  function chargeResource(kind,active){if(active)resources.spend(kind);}
  const quickbar=createEntryQuickbar();let quickSave='empty',quickSource='empty',quickCommitted=null;
  if(character){try{const loaded=loadRedundantSave(localStorage,ENTRY_QUICK_SAVE_KEY,raw=>quickbar.restore(raw),512);quickSource=loaded.source;quickSave=loaded.result===null?loaded.source:'restored';}catch{quickSave='unavailable';}}
- function saveQuick(){try{const raw=JSON.stringify(quickbar.snapshot());if(raw===quickCommitted)return;writeRedundantSave(localStorage,ENTRY_QUICK_SAVE_KEY,raw,512);quickCommitted=raw;quickSave='saved';}catch{quickSave='unavailable';}}
+ function saveQuick(){if(!canWrite()){quickSave='read-only';return;}try{const raw=JSON.stringify(quickbar.snapshot());if(raw===quickCommitted)return;writeRedundantSave(saveStorage,ENTRY_QUICK_SAVE_KEY,raw,512);quickCommitted=raw;quickSave='saved';}catch{quickSave='unavailable';}}
  const consumableButtons=new Map(),consumablePanel=document.createElement('div');consumablePanel.className='cwQuickbar';characterPanel.append(consumablePanel);
  const consumableNames=locale==='vi'?{food:'Thực phẩm +30 STA',medicine:'Thuốc +25 HP / cầm máu',herbs:'Thảo dược giải độc'}:{food:'Food +30 STA',medicine:'Medicine +25 HP / stop bleed',herbs:'Herbs cleanse poison'};
  function useQuick(good){if(!ENTRY_QUICK_SLOTS.includes(good)||bagOpen||mapOpen||!wildlifeEligible()||!ailments.use(good,run,resources,item=>crowd?.consume(item)))return false;sound.unlock();sound.sfx('reward');update();return true;}
@@ -604,5 +606,5 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   sound.setWeather(environment?.rain??0);
   if(environment?.thunder)sound.sfx('thunder');
  }
- return {start,pauseContext,resumeContext,shaderCamera:camera,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){if(suspended)return;if(started)flushSession();suspended=true;closeDialogue();dialoguePanel.remove();questTracker.remove();escortPanel.remove();wildlifePanel.remove();characterPanel.remove();bag.remove();mapReview?.dispose();for(const mesh of lootMeshes)scene.remove(mesh);lootGeometry?.dispose();lootMaterial?.dispose();wildlifeReview?.dispose();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();sound.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeGear?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();worldArt?.disposeVerge?.();worldArt?.disposeWeather?.();}};
+ return {start,pauseContext,resumeContext,flushSession,shaderCamera:camera,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){if(suspended)return;if(started)flushSession();suspended=true;closeDialogue();dialoguePanel.remove();questTracker.remove();escortPanel.remove();wildlifePanel.remove();characterPanel.remove();bag.remove();mapReview?.dispose();for(const mesh of lootMeshes)scene.remove(mesh);lootGeometry?.dispose();lootMaterial?.dispose();wildlifeReview?.dispose();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();sound.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeGear?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();worldArt?.disposeVerge?.();worldArt?.disposeWeather?.();}};
 }

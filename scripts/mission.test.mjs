@@ -2731,3 +2731,13 @@ test('village economy writer lock prevents a competing review session from mutat
  assert.equal(writer.update(),true);assert.equal(writer.stats().hour,1);a.release();await queue;assert.equal(writer.update(),false);
  const c=await acquireVillageEconomyWriter(locks);assert.equal(c.canWrite(),true);assert.equal(createVillageEconomySession(storage,()=>now,c.canWrite).stats().hour,1);c.release();await queue;
 });
+
+test('shared adventure lock guards Entry and resident persistence and hands off safely',async()=>{
+ const {acquireAdventureWriter,guardedAdventureStorage,createVillageSaveSession}=await import('../assets/world-knowledge.mjs');
+ let held=false,queue;const locks={request(name,opts,fn){if(held)return Promise.resolve(fn(null));held=true;queue=Promise.resolve(fn({name})).finally(()=>{held=false});return queue;}};
+ const a=await acquireAdventureWriter(locks),b=await acquireAdventureWriter(locks),m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};
+ const sa=guardedAdventureStorage(storage,a.canWrite),sb=guardedAdventureStorage(storage,b.canWrite);sa.setItem('x','1');assert.equal(sb.getItem('x'),'1');assert.throws(()=>sb.setItem('x','2'));assert.throws(()=>sb.removeItem('x'));
+ let value=1;const residents={saveData:()=>({value}),restoreData:()=>false},s=createVillageSaveSession(storage,'village-01',residents,()=>1000000,b.canWrite);
+ value=2;assert.equal(s.flush(),false);assert.equal(s.stats().status,'read-only');assert.equal(m.size,1);
+ a.release();await queue;assert.throws(()=>sa.setItem('x','3'));const c=await acquireAdventureWriter(locks);assert.equal(c.canWrite(),true);c.release();await queue;
+});

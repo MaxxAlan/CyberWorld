@@ -35,7 +35,7 @@ export function createEntryMapReview(hud,locale){
   if(layout){
    const preview=document.createElement('canvas');preview.className='cwLayoutPreview';preview.width=340;preview.height=260;preview.setAttribute('role','img');preview.setAttribute('aria-label',vi?'Sơ đồ bố cục sinh tự động':'Generated layout schematic');
    const info=document.createElement('p');info.textContent='Seed '+summary.seed+' · '+summary.biome+' · '+(layout.kind==='village'?(vi?'24 lô công trình':'24 building plots'):(vi?'5 buồng hang · 4 đường hầm':'5 chambers · 4 tunnels'));
-   const view3d=document.createElement('a');view3d.className='cwLayout3D';view3d.href='./world-preview.html?map='+encodeURIComponent(layout.id)+'&lang='+(vi?'vi':'en');view3d.target='_blank';view3d.rel='noopener';view3d.textContent=vi?'Xem cảnh 3D (thử nghiệm)':'Open 3D layout preview';detail.append(info,preview,view3d);drawGenerated(preview,layout);
+   const view3d=document.createElement('a');view3d.className='cwLayout3D';view3d.href='./world-preview.html?map='+encodeURIComponent(layout.id)+'&lang='+(vi?'vi':'en');view3d.target='_self';view3d.textContent=vi?'Xem cảnh 3D (thử nghiệm)':'Open 3D layout preview';detail.append(info,preview,view3d);drawGenerated(preview,layout);
   }
  }
  function drawGenerated(canvas,layout){

@@ -558,8 +558,16 @@ updateFlow();
 applyLocale();
 setBeat(0);
 updateLevel();
-let renderer,scene,camera,controls,raycaster,mouse,hotspots=[];
+let renderer,scene,camera,controls,raycaster,mouse,hotspots=[],adventureWriter,flushAdventure=()=>{};
 try{
+ const {acquireAdventureWriter}=await import('./assets/world-knowledge.mjs');
+ adventureWriter=await acquireAdventureWriter(navigator.locks);
+ addEventListener('pagehide',()=>{try{flushAdventure();}finally{adventureWriter?.release();}});
+ addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
+ if(!adventureWriter.canWrite()){
+  const note=document.createElement('p');note.setAttribute('role','status');note.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9999;margin:0;padding:8px;text-align:center;background:#593d23;color:white;pointer-events:none';
+  note.textContent=currentLocale==='vi'?'Chơi thử không lưu: tab khác đang giữ quyền ghi hoặc trình duyệt không hỗ trợ khóa.':'Unsaved practice: another tab holds the save lock or locking is unavailable.';document.body.append(note);
+ }
  const THREE=await import('three');
  const [{enterMission},{dressWorld,shadowFrame,environmentFrame,stormFrame},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
  const avatarPromise=loadAvatar(THREE,GLTFLoader);
@@ -1100,7 +1108,7 @@ try{
  qualitySelect.addEventListener('change',()=>{quality.setMode(qualitySelect.value);applyGraphics();});
  qualitySelect.addEventListener('keydown',event=>event.stopPropagation());
  applyGraphics();
- const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
+ const mission=enterMission({avatar,THREE,scene,stage,worldArt,canWrite:adventureWriter.canWrite,render:(cam,frame)=>{
   const {x,z,ground,terrain,dt,minute,frameMs}=frame;
    if(!frameMs)quality.reset();else if(quality.sample(frameMs))applyGraphics();
   const previousEnvironment=environmentSeconds;
@@ -1125,6 +1133,7 @@ try{
   worldArt.update(environmentSeconds);
   renderer.render(scene,cam);return environment;
  },exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
+ flushAdventure=()=>mission.flushSession();
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);
  const fit=()=>{if(!contextGate.ready()||!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
@@ -1142,6 +1151,6 @@ try{
   finally{clearTimeout(bootTimer);}
  }
  bootReady=true;startIfReady();
-}catch(e){$('cwBoot').hidden=true;$('mapFallback').style.display='flex';$('cwFallbackBack').hidden=false;console.warn('3D preview unavailable',e)}
+}catch(e){adventureWriter?.release();$('cwBoot').hidden=true;$('mapFallback').style.display='flex';$('cwFallbackBack').hidden=false;console.warn('3D preview unavailable',e)}
 </script>
 </body></html>

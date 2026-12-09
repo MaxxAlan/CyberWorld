@@ -1,4 +1,5 @@
 import {localSave,writeCheckpoint} from './rules.mjs';
+import {acquireAdventureWriter} from './world-knowledge.mjs';
 const dict={
  en:null,
  vi:['Chương mở đầu','Bản đồ thế giới','Ngôn ngữ','KHU VỰC ĐẦU TIÊN · CHƯƠNG CHƠI THỬ MIỄN PHÍ','Bên kia','Cổng Trắng.','Thức tỉnh dưới chân núi. Đọc đòn của quái thú. Quyết định mang theo gì khi qua cổng.','Chơi','Xem chương mở đầu ↓','Chơi ngay trên trình duyệt · Không tài khoản · Không thu tiền','TRANH Ý TƯỞNG · KHÔNG PHẢI CẢNH CHƠI','Đường qua cổng.','Chín nhịp nhiệm vụ, một nghề Chiến Binh. Luyện đánh, rồi tự chọn cách bước qua cổng.','Thức tỉnh','Chọn cửa Chiến Binh, né đòn của quái và lấy vũ khí.','Đối mặt Rốn Thủ','Đọc tín hiệu, né đòn quét và đánh vào lõi khi lộ.','Bước qua cổng','Nghe Giáo Quan. Nhận đúng một phần thưởng hoặc bỏ qua; cổng vẫn mở.','Bản thử nghiệm độc lập trên trình duyệt. Game Unreal đang phát triển.'],
@@ -31,9 +32,15 @@ function apply(code){
 try{apply(localStorage.getItem('cyberworld.locale')||'en');}catch{apply('en');}
 lang.addEventListener('change',()=>{apply(lang.value);try{localStorage.setItem('cyberworld.locale',lang.value);}catch{}});
 
-newRun.onclick=()=>{
+newRun.onclick=async()=>{
  if(!window.confirm((restartText[lang.value]??restartText.en)[1]))return;
- try{writeCheckpoint(localStorage,null);}catch{window.alert(lang.value==='vi'?'Không thể xóa checkpoint. Vui lòng thử lại.':'Could not clear the checkpoint. Please try again.');return;}
+ newRun.disabled=true;
+ const writer=await acquireAdventureWriter(navigator.locks);
+ try{
+  if(!writer.canWrite())throw Error('Save lock unavailable');
+  writeCheckpoint(localStorage,null);
+ }catch{window.alert(lang.value==='vi'?'Không thể xóa checkpoint. Hãy đóng tab game khác hoặc dùng trình duyệt hỗ trợ khóa.':'Could not clear the checkpoint. Close other game tabs or use a browser with safe locking.');return;}
+ finally{writer.release();newRun.disabled=false;}
  window.location.assign('./play.html');
 };
 window.addEventListener('pageshow',()=>apply(lang.value));

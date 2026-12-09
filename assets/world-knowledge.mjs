@@ -64,7 +64,7 @@ export function villageOfflineMinutes(savedAt,now){
 }
 // One bounded save session per active village. Never evict other villages
 // to make space; the caller can keep the current map when a write fails.
-export function createVillageSaveSession(storage,id,residents,clock=()=>Date.now()){
+export function createVillageSaveSession(storage,id,residents,clock=()=>Date.now(),canWrite=()=>true){
  if(!/^village-(?:0[1-9]|[12][0-9]|30)$/.test(id)||!residents)throw Error('Invalid village save session');
  const key=VILLAGE_KNOWLEDGE_PREFIX+id;
  const loaded=loadRedundantSave(storage,key,raw=>residents.restoreData(raw),VILLAGE_SAVE_LIMIT);
@@ -76,12 +76,13 @@ export function createVillageSaveSession(storage,id,residents,clock=()=>Date.now
  }
  let lastWriteAt=null;
  function flush(force=false){
+  if(!canWrite()){status='read-only';return false;}
   const raw=JSON.stringify(residents.saveData()),dirty=raw!==committed;
   const now=clock(),timestamp=Number.isSafeInteger(now)&&now>0?now:null;
   const refresh=force&&lastWriteAt!==null&&timestamp!==null&&timestamp-lastWriteAt>=1000;
   if(!dirty&&!(force&&repair)&&!refresh)return true;
   // Never replace invalid records automatically.
-  if(loaded.source==='invalid'){status='invalid';return false;}
+  if(['invalid','unavailable'].includes(loaded.source)){status=loaded.source;return false;}
   try{
    const payload=JSON.stringify({...JSON.parse(raw),savedAt:timestamp});
    writeRedundantSave(storage,key,payload,VILLAGE_SAVE_LIMIT);committed=raw;lastWriteAt=timestamp;repair=false;writes++;status='saved';return true;
@@ -165,4 +166,11 @@ export function adventureProfileText(entry,village,locale='en'){
 
 export function createNativeRegionalClearingReview(storage,actors){
  return createRegionalClearingReview(storage,()=>createEntryEconomy(actors,createEntryKnowledgeGraph(actors)),createVillageEconomy);
+}
+
+// Keep the original lock name so V2.21 village economy writers also contend.
+export const acquireAdventureWriter=acquireVillageEconomyWriter;
+export function guardedAdventureStorage(storage,canWrite){
+ const guard=()=>{if(!canWrite())throw Error('Adventure save is read-only');};
+ return {getItem:key=>storage.getItem(key),setItem(key,value){guard();storage.setItem(key,value);},removeItem(key){guard();storage.removeItem(key);}};
 }
