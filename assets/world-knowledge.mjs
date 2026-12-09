@@ -109,5 +109,5 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
   try{writeRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,JSON.stringify({savedAt:anchor,state:economy.snapshot()}),65536);dirty=false;writes++;status='saved';return true;}
   catch{status='unavailable';return false;}
  }
- return {update,stock:economy.stock,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
+ return {update,stock:economy.stock,market:economy.market,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }

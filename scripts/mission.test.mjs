@@ -2629,3 +2629,14 @@ test('village economy conserves four goods across all villages and bounds offlin
  session=createVillageEconomySession(storage,()=>now);assert.equal(session.update(),true);assert.equal(session.stats().hour,1);now+=86400000;assert.equal(session.update(),true);assert.equal(session.stats().hour,25);
  mem.set(VILLAGE_ECONOMY_SAVE_KEY,'broken');session=createVillageEconomySession(storage,()=>now);assert.equal(session.stats().source,'backup');assert.equal(session.stats().hour,25);
 });
+
+test('village markets conserve coins and goods, price scarcity and migrate old saves',async()=>{
+ const {createVillageEconomy,VILLAGE_GOODS,villageMarketPrice}=await import('../assets/world-map.mjs');
+ const e=createVillageEconomy();
+ for(const g of VILLAGE_GOODS){assert.ok(villageMarketPrice(g,0)>villageMarketPrice(g,60));assert.ok(villageMarketPrice(g,60)>villageMarketPrice(g,240));}
+ for(let i=0;i<100;i++){assert.equal(e.advance(24),24);const s=e.stats();for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);assert.equal(s.money,36000);assert.ok(e.snapshot().coins.every(r=>r.balance>=0));}
+ const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ const bad=JSON.parse(raw);bad.coins[0].balance++;assert.equal(fresh.restore(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.snapshot()),raw);
+ const old=JSON.parse(raw);old.version=1;delete old.coins;delete old.tradeValue;delete old.tradeCount;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().money,36000);assert.equal(fresh.stats().tradeValue,0);
+ assert.ok(e.stats().tradeCount>0);assert.ok(e.stats().transferred.medicine>0);
+});

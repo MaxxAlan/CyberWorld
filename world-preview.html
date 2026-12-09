@@ -35,8 +35,8 @@ try{
  const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
  const economySession=createVillageEconomySession(storage);
  function refreshMarket(){
-  economySession.update();const market=economySession.stock(lease?.layout.id),e=economySession.stats();
-  el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n).join(' · ')+(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):'';
+  economySession.update();const market=economySession.stock(lease?.layout.id),quote=economySession.market(lease?.layout.id),e=economySession.stats();
+  el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n+' ('+quote.prices[g]+(vi?' xu':' coins')+')').join(' · ')+(vi?' · Ngân quỹ: ':' · Treasury: ')+quote.balance+(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):'';
  }
  function restoreResidents(){residentSave='none';residentSession=null;residentSaveStats=null;saveElapsed=0;if(!residents)return;residentSession=createVillageSaveSession(storage,lease.layout.id,residents);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;}
  function saveResidents(force=false){if(!residentSession)return true;const ok=residentSession.flush(force);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;if(!ok)status.textContent=vi?'Không thể lưu dữ liệu làng; dữ liệu cũ được giữ lại.':'Village save failed; existing records retained.';return ok;}
