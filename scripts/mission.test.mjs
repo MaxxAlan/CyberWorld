@@ -1442,3 +1442,21 @@ test('VFX burst pool prefers idle slots and replaces only the nearest expiry whe
  assert.equal(burstSlot([.3,.2,.1]),2);
  assert.equal(burstSlot([.1,.1,.3]),0);
 });
+
+test('combat phase meter is bounded and follows the existing warn and open durations',()=>{
+ assert.equal(rules.combatPhaseRemaining(null),null);
+ assert.equal(rules.combatPhaseRemaining({phase:'rest',timer:.7}),null);
+ assert.equal(rules.combatPhaseRemaining({phase:'warn',timer:1.35}),1);
+ assert.equal(rules.combatPhaseRemaining({phase:'open',timer:.8}),.5);
+ assert.equal(rules.combatPhaseRemaining({phase:'warn',timer:-1}),0);
+ assert.equal(rules.combatPhaseRemaining({phase:'open',timer:10}),1);
+ assert.equal(rules.combatPhaseRemaining({phase:'warn',timer:NaN}),null);
+});
+test('boss damage feedback distinguishes actual damage, victory and checkpoint recovery',()=>{
+ assert.equal(rules.bossDamageConfirmed(100,75,4,4),true);
+ assert.equal(rules.bossDamageConfirmed(25,null,4,5),true);
+ assert.equal(rules.bossDamageConfirmed(25,null,4,4),false);
+ assert.equal(rules.bossDamageConfirmed(75,100,4,4),false);
+ assert.equal(rules.bossDamageConfirmed(null,75,4,4),false);
+ assert.equal(rules.bossDamageConfirmed(75,75,4,4),false);
+});

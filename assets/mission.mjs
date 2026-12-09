@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,cameraVector,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -111,6 +111,11 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   ko:['소리 켬','소리 끔','전사의 문 진입','망령과 대면','상자 열기','훈련 시작','Rốn Thủ 도전','교관과 대화','보상 선택','연습 시작','백색 관문 열기']
  };
  const localized=labels[locale]??labels.en;
+ const phaseMeter=document.createElement('progress');
+ phaseMeter.id='cwPhaseTimer';phaseMeter.max=1;phaseMeter.hidden=true;
+ const timerLabels={en:['Incoming attack','Exposed core'],vi:['Thời gian trước đòn đánh','Thời gian lõi lộ diện'],'zh-CN':['攻击倒计时','核心暴露时间'],ja:['攻撃までの時間','コア露出時間'],ko:['공격까지 남은 시간','코어 노출 시간']};
+ const phaseLabels=timerLabels[locale]??timerLabels.en;
+ el('cwBoss').before(phaseMeter);
  let prior={step:0,hp:100,phase:null,boss:null,open:false},walkDistance=0;
  const words=UI[locale==='zh-CN'?'zh':locale]??UI.en;
  const target=new THREE.Vector3(), look=new THREE.Vector3(),cameraBase=new THREE.Vector3();
@@ -216,7 +221,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   el('cwStrike').hidden=!run.blade||!!run.choice||run.complete;
   el('cwStrike').disabled=!run.blade||!!run.choice||run.complete;
   el('cwDodge').disabled=!!run.choice||run.complete;
-  el('cwGuard').hidden=run.step!==7||!run.lesson;
+  el('cwGuard').hidden=!(f||run.step===7&&run.lesson)||!!run.choice||run.complete;
   el('cwSkip').hidden=run.step!==7||!!run.choice;
   const options=el('cwOptions');const mode=run.complete?'done':run.choice??'';
   if(options.dataset.mode!==mode){
@@ -308,7 +313,17 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   floor.visible=!run.open&&!run.fight&&!run.choice;
   floor.position.set(p.x,.26,p.z);beam.visible=floor.visible;beam.position.set(p.x,1.9,p.z);
   beam.material.opacity=.21+.1*Math.sin(time*.003);
-  danger.visible=phase==='warn';danger.position.set(run.fight?.kind==='wraith'?0:run.x,.29,run.fight?.kind==='wraith'?33.5:run.z);
+  const phaseRemaining=combatPhaseRemaining(run.fight);
+  phaseMeter.hidden=phaseRemaining===null;
+  if(phaseRemaining!==null){
+   phaseMeter.value=phaseRemaining;
+   const label=phaseLabels[phase==='warn'?0:1];
+   if(phaseMeter.getAttribute('aria-label')!==label)phaseMeter.setAttribute('aria-label',label);
+  }
+  const dangerX=run.fight?.kind==='wraith'?0:run.x,dangerZ=run.fight?.kind==='wraith'?33.5:run.z;
+  danger.visible=phase==='warn';
+  danger.position.set(dangerX,missionTerrainHeight(dangerX,dangerZ)+.04,dangerZ);
+  danger.material.opacity=phaseRemaining===null?.24:.16+.30*(1-phaseRemaining);
   shade.rotation.y=Math.sin(time*.002)*.4;shade.position.y=1.6+.2*Math.sin(time*.004);
   const terrainHeight=missionTerrainHeight;
   const walkHeight=terrainHeight;
@@ -338,11 +353,11 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(walkDistance>.96){if(moving)sound.sfx('foot');walkDistance=0;}
   const boss=run.fight?.hp;
   if(phase==='warn'&&prior.phase!=='warn')sound.sfx('warn');
-  if(impact){damageFeedback.trigger(impact);sound.sfx(impact.guarded?'guardImpact':'damage');effects.burst(impact.lethal?oldX:run.x,.8,impact.lethal?oldZ:run.z,impact.guarded?0xffd18a:0xf27558);}
-  if(prior.boss!==null&&(boss<prior.boss||run.step===5&&prior.step===4)){
-   hitStop.trigger('boss');impactCamera.trigger('boss');sound.sfx('core');effects.burst(0,2.1,84.6,0x81ffe3);
+  if(impact){damageFeedback.trigger(impact);sound.sfx(impact.guarded?'guardImpact':'damage');const hx=impact.lethal?oldX:run.x,hz=impact.lethal?oldZ:run.z,hg=walkHeight(hx,hz);effects.burst(hx,hg+.8,hz,impact.guarded?0xffd18a:0xf27558,hg);}
+  if(bossDamageConfirmed(prior.boss,boss,prior.step,run.step)){
+   hitStop.trigger('boss');impactCamera.trigger('boss');sound.sfx('core');effects.burst(0,2.1,84.6,0x81ffe3,walkHeight(0,84.6));
   }
-  if(run.open&&!prior.open)effects.burst(0,2.5,145,0xffe6af);
+  if(run.open&&!prior.open)effects.burst(0,2.5,145,0xffe6af,walkHeight(0,145));
   prior={step:run.step,hp:run.hp,phase,boss:boss??null,open:run.open};
   effects.step(dt);ragdoll?.step(dt,terrainHeight);destruction?.step(dt,terrainHeight,[run.x,ground,run.z]);softBody?.step(dt,[run.x,run.z],adaptivePhysics?averageFrameMs:null);
   const skinRagdollStats=skinRagdoll?avatar.applyRagdoll(RAGDOLL_JOINTS,ragdoll?.pose()):null;
@@ -371,10 +386,10 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(qa){
    camera.updateMatrixWorld(true);
    const center=avatar.root.position.clone().add(new THREE.Vector3(0,.92,0)).project(camera);
-   window.__cwQA={crowd:crowd?.stats()??null,recoveries:qaRecoveries,ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),damageFeedback:damageFeedback.stats(),effects:effects.stats(),hitVisual,hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,materialReview:avatar.materialReviewStats,headMesh:avatar.headMeshStats,jointCorrection:avatar.jointCorrection?.stats??null,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,cameraZoom:zoom,cameraYaw:view,cameraPosition:camera.position.toArray(),facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
+   window.__cwQA={crowd:crowd?.stats()??null,recoveries:qaRecoveries,ground:ground,baseTerrain:missionBaseTerrainHeight(run.x,run.z),combatProfile:params.get('combatProfile')==='1',impactCamera:impactCamera.stats(),damageFeedback:damageFeedback.stats(),effects:effects.stats(),phaseRemaining,hitVisual,hitStop:hitStop.stats(),attack:run.attack,attackStarts:qaAttackStarts,blade,weaponCalibration:avatar.weaponCalibration,materialReview:avatar.materialReviewStats,headMesh:avatar.headMeshStats,jointCorrection:avatar.jointCorrection?.stats??null,strikeSampleCount:avatar.strikeSamples?.().length??0,strikeSampling:{...qaStrikeSampling},bladeSamples:qaBladeSamples,destructionTargets:qaTargets,adaptivePhysics,averageFrameMs,sharedGPU:gameplayGPUStats(),water:worldArt?.waterStats()??null,gpuPhysics:gpuReport,gpuBroadphase,gpuNarrowphase,gpuSolver,gpuAngular,gpuPipeline,gpuCCD,gpuSpatial,gpuCloth,gpuRagdoll,gpuSoftBody,gpuDestruction,x:run.x,z:run.z,step:run.step,phase,locomotion:motionReview?{speed,velocity:{...velocity}}:null,avatar:avatar.skinned,mounts:avatar.mounts,footIK:avatar.footIK?.stats??null,handIK:avatar.handIK?.stats??null,combatReview:avatar.combatReview?.stats??null,fullBodyCombat:avatar.fullBodyCombat?.stats??null,combo:comboReview?{...combo}:null,weaponTrail:weaponTrail?.stats()??null,weaponContact:weaponContact?.stats()??null,destruction:destruction?.stats()??null,softBody:softBody?.stats()??null,cloth:avatar.clothReview?.stats()??null,ragdoll:ragdoll?.stats()??null,skinRagdoll:skinRagdollStats,bodyReview:avatar.bodyReview?{...avatar.bodyReview.stats,hands:avatar.bodyReview.hands}:null,weapon:avatar.weapon.visible,concealed,cameraZoom:zoom,cameraYaw:view,cameraPosition:camera.position.toArray(),facing:orient,sourceYaw:avatar.root.children[0].rotation.y,sound:sound.stats(),signs:signs.count,screen:[center.x,center.y],right:new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).toArray()};
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   render(camera);
  }
- return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){closeDialogue();dialoguePanel.remove();questTracker.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();}};
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){closeDialogue();dialoguePanel.remove();questTracker.remove();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();}};
 }

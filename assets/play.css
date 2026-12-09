@@ -56,3 +56,8 @@
 
 .cwNpcQuest { position:absolute; top:22%; right:1rem; max-width:min(17rem,42%); padding:.65rem; border:1px solid #789b83; border-radius:.4rem; background:rgba(12,25,23,.88); color:#e8efe4; font-size:.82rem; pointer-events:none; }
 .cwNpcQuest[hidden] { display:none; }
+
+/* V1.43: combat timing is readable without relying on flashing or color. */
+#cwPhaseTimer{width:clamp(7rem,28vw,13rem);height:7px;accent-color:#f4c47f}
+.cw-hud[data-phase=warn] #cwPhaseTimer{accent-color:#ff8063}
+.cw-hud[data-phase=open] #cwPhaseTimer{accent-color:#8dffc7}

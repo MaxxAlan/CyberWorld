@@ -1415,3 +1415,7 @@ confirms the V2.0 milestone. A version string alone is not authorization.
 The four QA workflows on this development branch are manual-dispatch only;
 public deployment remains separate and is not authorized by this hold.
 Previously queued runs may still finish. No CI pass is claimed for unchecked revisions.
+
+### V1.43 — Combat readability
+
+Warning and exposed-core meters are derived from the existing fight timer, not an independent clock. The warning ring uses the local terrain height and increases opacity as the warning ends; it is a visual cue, not a new collision radius. Guard is accessible by touch during fights, matching the existing keyboard action. Boss damage effects no longer treat checkpoint reset or a lost fight as victory. Added unit-test contracts; no CI run or visual acceptance is claimed under the V2.0 hold.

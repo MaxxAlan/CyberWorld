@@ -70,6 +70,18 @@ export function tick(r,dt){
  }else if(f.kind==='wraith'&&f.round>=2){advance(r);}
  else{Object.assign(f,{phase:'rest',timer:.8});}
 }
+// Combat presentation derives from the authoritative fight timer. No extra
+// timers or damage are introduced by these UI helpers.
+export function combatPhaseRemaining(fight){
+ if(!fight||!Number.isFinite(fight.timer))return null;
+ const duration=fight.phase==='warn'?1.35:fight.phase==='open'?1.6:null;
+ return duration===null?null:Math.max(0,Math.min(1,fight.timer/duration));
+}
+export function bossDamageConfirmed(previousHP,currentHP,previousStep,currentStep){
+ if(!Number.isFinite(previousHP)||previousHP<=0)return false;
+ if(Number.isFinite(currentHP))return currentHP>=0&&currentHP<previousHP;
+ return previousStep===4&&currentStep===5;
+}
 // With a Y-up view looking toward +Z, screen right points toward -X.
 export function cameraVector(side,forward,yaw){
  const unit=Math.hypot(side,forward)||1, c=Math.cos(yaw),s=Math.sin(yaw);
