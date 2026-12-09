@@ -846,7 +846,50 @@ export const ENTRY_HABITATS=Object.freeze([
  {id:'grove-stalker',x:-2.6,z:99,radius:8,hp:60},
  {id:'gate-stalker',x:2.6,z:123,radius:7,hp:80}
 ].map(h=>Object.freeze(h)));
-export function createEntryWildlife(){
+export const ENTRY_CHARACTER_SAVE_KEY='cyberworld-entry-character-v1';
+const ENTRY_HUNT_REWARDS=Object.freeze({
+ 'ravine-stalker':Object.freeze({xp:35,item:'fang'}),
+ 'grove-stalker':Object.freeze({xp:45,item:'hide'}),
+ 'gate-stalker':Object.freeze({xp:60,item:'beast-core'})
+});
+// First clear of each authored habitat grants a permanent reward. Respawns
+// remain practice opponents until a server-backed reward economy is available.
+export function createEntryCharacter(){
+ const records=new Map();
+ function stats(){
+  const inventory={fang:0,hide:0,'beast-core':0};let xp=0;
+  for(const row of records.values()){const reward=ENTRY_HUNT_REWARDS[row.id];xp+=reward.xp;if(row.collected)inventory[reward.item]++;}
+  const level=1+Math.floor(xp/50);
+  return {xp,level,nextXP:level*50,attack:20+(level-1)*2,inventory,cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
+ }
+ function defeat(id,x,z){
+  const home=ENTRY_HABITATS.find(h=>h.id===id);
+  if(!home||records.has(id)||!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>3.5||Math.abs(z-home.z)>home.radius)return false;
+  records.set(id,{id,x,z,collected:false});return true;
+ }
+ function nearby(run){
+  if(!run?.blade||!Number.isFinite(run.x)||!Number.isFinite(run.z))return null;
+  const limit=route[run.step]?.limit??0;
+  return stats().drops.filter(d=>ENTRY_HABITATS.find(h=>h.id===d.id).z<=limit&&Math.hypot(d.x-run.x,d.z-run.z)<=2.2).sort((a,b)=>Math.hypot(a.x-run.x,a.z-run.z)-Math.hypot(b.x-run.x,b.z-run.z)||a.id.localeCompare(b.id))[0]??null;
+ }
+ function collect(run){if(run.fight||run.lesson||run.choice||run.complete||run.open)return null;const drop=nearby(run);if(!drop)return null;records.get(drop.id).collected=true;return drop.item;}
+ function snapshot(){return {version:1,records:[...records.values()].map(r=>({...r})).sort((a,b)=>a.id.localeCompare(b.id))};}
+ function restore(raw){
+  if(typeof raw!=='string'||raw.length>4096)return false;
+  try{
+   const data=JSON.parse(raw);if(data?.version!==1||!Array.isArray(data.records)||data.records.length>ENTRY_HABITATS.length)return false;
+   const next=new Map();
+   for(const row of data.records){
+    const home=ENTRY_HABITATS.find(h=>h.id===row?.id);
+    if(!home||next.has(row.id)||typeof row.collected!=='boolean'||!Number.isFinite(row.x)||!Number.isFinite(row.z)||Math.abs(row.x)>3.5||Math.abs(row.z-home.z)>home.radius)return false;
+    next.set(row.id,{id:row.id,x:row.x,z:row.z,collected:row.collected});
+   }
+   records.clear();for(const [id,row] of next)records.set(id,row);return true;
+  }catch{return false;}
+ }
+ return {defeat,nearby,collect,stats,snapshot,restore};
+}
+export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
  const creatures=ENTRY_HABITATS.map((home,slot)=>({home,slot,x:home.x,z:home.z,yaw:0,hp:home.hp,phase:'patrol',timer:0,patrol:0}));
  let defeated=0,respawns=0;
  const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -895,8 +938,8 @@ export function createEntryWildlife(){
   const limit=route[run.step]?.limit??0;
   const hit=creatures.filter(e=>e.phase!=='dead'&&e.home.z<=limit).map(e=>{const dx=e.x-run.x,dz=e.z-run.z,d=Math.hypot(dx,dz);return {e,d,front:d<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/d};}).filter(x=>x.d<=2.8&&x.front>=.15).sort((a,b)=>a.d-b.d||a.e.slot-b.e.slot)[0];
   if(!hit)return false;
-  const e=hit.e;e.hp=Math.max(0,e.hp-20);
-  if(e.hp===0){e.phase='dead';e.timer=30;defeated++;}
+  const e=hit.e,amount=damage();e.hp=Math.max(0,e.hp-Math.max(20,Math.min(30,Number.isFinite(amount)?amount:20)));
+  if(e.hp===0){e.phase='dead';e.timer=30;defeated++;onDefeat(e.home.id,e.x,e.z);}
   else{e.phase='recover';e.timer=.55;}
   return true;
  }

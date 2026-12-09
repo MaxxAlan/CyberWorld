@@ -2000,3 +2000,26 @@ test('wildlife impacts preserve story progression and route recovery',()=>{
  assert.equal(run.hp,100);assert.equal(run.step,4);assert.equal(run.impact.lethal,true);assert.equal(run.notes,'retry');
 });
 
+test('first-clear experience and collectible loot persist without duplicate rewards',()=>{
+ const character=rules.createEntryCharacter(),run=rules.makeRun();
+ run.blade=true;run.step=4;run.x=2.6;run.z=68;
+ assert.equal(character.defeat('ravine-stalker',2.6,68),true);
+ assert.equal(character.defeat('ravine-stalker',2.6,68),false);
+ assert.equal(character.stats().xp,35);assert.equal(character.stats().inventory.fang,0);
+ const fresh=rules.createEntryCharacter();assert.equal(fresh.restore(JSON.stringify(character.snapshot())),true);
+ assert.equal(fresh.collect({...run,x:0,z:60}),null);
+ assert.equal(fresh.collect(run),'fang');assert.equal(fresh.collect(run),null);
+ assert.equal(fresh.stats().inventory.fang,1);
+ assert.equal(fresh.defeat('grove-stalker',-2.6,99),true);
+ assert.equal(fresh.stats().level,2);assert.equal(fresh.stats().attack,22);
+ const saved=JSON.stringify(fresh.snapshot()),broken=JSON.parse(saved);broken.records[0].id='unknown';
+ assert.equal(fresh.restore(JSON.stringify(broken)),false);assert.equal(JSON.stringify(fresh.snapshot()),saved);
+ const loaded=rules.createEntryCharacter();assert.equal(loaded.restore(saved),true);assert.deepEqual(loaded.stats(),fresh.stats());
+});
+test('wildlife first-clear callback fires only on defeat, character attack does not modify story boss',()=>{
+ const character=rules.createEntryCharacter(),wild=rules.createEntryWildlife({damage:()=>character.stats().attack,onDefeat:(id,x,z)=>character.defeat(id,x,z)});
+ const run=rules.makeRun();run.step=4;run.blade=true;run.x=2.6;run.z=68;
+ for(let i=0;i<3;i++)assert.equal(wild.strike(run,0),true);
+ assert.equal(character.stats().xp,35);assert.equal(wild.strike(run,0),false);
+ assert.equal(character.stats().drops.length,1);
+});
