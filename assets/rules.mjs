@@ -526,7 +526,7 @@ export function entryNeedsStep(previous,schedule,fed=false,treated=false){
 }
 export function entryNeedsRest(needs){return !!needs&&(needs.energy<=20||needs.health<=35);}
 export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
- const interval=30,cap=1000,stock=new Map(),profiles=[],wallets=new Map(),treasuries=new Map(),ledger=[],needs=new Map(),shipments=[];
+ const interval=30,cap=1000,stock=new Map(),profiles=[],wallets=new Map(),treasuries=new Map(),ledger=[],needs=new Map(),shipments=[],arrivals=[];
  for(const actor of actors){
   const p=graph.context(actor.id,minute)?.profile;
   if(!p||actor.navActive===false)continue;
@@ -545,6 +545,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
  function cargo(){return shipments.map(s=>({...s}));}
  function inbound(id,good){return shipments.filter(s=>s.to===id&&s.good===good).reduce((n,s)=>n+s.quantity,0);}
  function step(now,weather=null){
+  arrivals.length=0;
   if(!Number.isFinite(now))return 0;
   const next=Math.floor(now/interval);
   if(next<=last)return 0;
@@ -559,6 +560,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
    s.remaining=Math.max(0,s.remaining-interval);
    if(s.remaining||dest[s.good]+s.quantity>cap)continue;
    dest[s.good]+=s.quantity;traded+=s.quantity;
+   arrivals.push({...s});
    record({kind:'arrival',minute:at,npc:s.npc,from:s.from,to:s.to,good:s.good,quantity:s.quantity});
    shipments.splice(i,1);
   }
@@ -587,7 +589,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   for(const p of profiles){
    if(p.occupation!=='merchant'||graph.schedule(p.id,at)!=='work'||weather?.retreat||entryNeedsRest(needs.get(p.id)))continue;
    const target=stock.get(p.district);
-   if(target.food+inbound(p.district,'food')>=12||shipments.length>=64||shipments.some(s=>s.npc===p.id))continue;
+   if(target.food+inbound(p.district,'food')>=12||shipments.length>=64||(shipments.some(s=>s.npc===p.id)||arrivals.some(s=>s.npc===p.id)))continue;
    const donor=[...stock.entries()].filter(([id,s])=>id!==p.district&&s.food>20).sort((a,b)=>b[1].food-a[1].food||a[0].localeCompare(b[0]))[0];
    if(!donor)continue;
    const price=entryGoodsPrice('food',donor[1].food),fee=1;
@@ -702,7 +704,7 @@ export function createEntryEconomy(actors,graph,minute=ENTRY_START_MINUTE){
   ledger.splice(0,ledger.length,...data.ledger.map(e=>({...e})));
   return true;
  }
- return {step,stats,shop,transact,donate,snapshot,restore,events,cargo,needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
+ return {step,stats,shop,transact,donate,snapshot,restore,events,cargo,arrivals:()=>arrivals.map(s=>({...s})),needsFor:id=>needs.has(id)?{...needs.get(id)}:null};
 }
 
 // One active local errand at a time. A quest is issued by a real graph
@@ -725,6 +727,39 @@ export function entryCargoPose(shipment,minute,weather=null,previous=null){
  const progress=Math.min(1,Math.max(base,previous??0,base+fraction));
  const direction=Math.sign(to.z-from.z);
  return {x:direction*3.1,z:from.z+(to.z-from.z)*progress,yaw:direction>0?0:Math.PI,progress,distance:Math.abs(to.z-from.z)*progress,paused:!!weather?.retreat};
+}
+export const entryCargoKey=s=>JSON.stringify([s.npc,s.from,s.to]);
+// Small lateral avoidance within the authored road; never mutates cargo ETA.
+export function entryCargoAvoidance(p,player,previous=p.x,dt=.016){
+ const direction=Math.sign(p.x)||1;
+ const nearby=player&&Number.isFinite(player.x)&&Number.isFinite(player.z)&&Math.abs(player.z-p.z)<3&&Math.abs(player.x-p.x)<1.7;
+ const target=p.x+(nearby?(player.x*direction>=Math.abs(p.x)?-.85:.35)*direction:0);
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ return previous+(target-previous)*(1-Math.exp(-5*step));
+}
+export function createEntryEscort(){
+ let active=null,completed=0,failed=0,lastResult=null;
+ const view=()=>({active:active?{...active}:null,completed,failed,lastResult});
+ function accept(pose,player,minute){
+  if(active||!pose||!player||pose.remaining<=0||pose.progress>.8||!Number.isFinite(minute)||Math.hypot(pose.x-player.x,pose.z-player.z)>4)return false;
+  active={id:pose.id,progress:pose.progress,followed:0,required:Math.max(.15,(1-pose.progress)*.5),lastMinute:minute};lastResult=null;return true;
+ }
+ function step(poses,arrivals,player,minute){
+  if(!active)return;
+  const arrived=arrivals.some(s=>entryCargoKey(s)===active.id);
+  const pose=poses.find(p=>p.id===active.id);
+  if(arrived){
+   const cargo=arrivals.find(s=>entryCargoKey(s)===active.id),dest=ENTRY_TERRITORIES.find(d=>d.id===cargo.to);
+   const close=player&&dest&&Math.hypot(player.x,player.z-dest.z)<=6;
+   if(close&&active.followed>=active.required){completed++;lastResult='complete';}else{failed++;lastResult='missed';}
+   active=null;return;
+  }
+  if(!pose){failed++;lastResult='lost';active=null;return;}
+  if(player&&Math.hypot(player.x-pose.x,player.z-pose.z)<=5&&!pose.paused)active.followed+=Math.max(0,pose.progress-active.progress);
+  active.progress=Math.max(active.progress,pose.progress);active.lastMinute=minute;
+ }
+ function cancel(){if(!active)return false;active=null;lastResult='cancelled';return true;}
+ return {accept,step,cancel,stats:view};
 }
 export function entryTerritoryStatus(graph,quests=[]){
  const districts=ENTRY_TERRITORIES.map(d=>({...d,guardReports:0,residentReports:0})),seen=new Set();

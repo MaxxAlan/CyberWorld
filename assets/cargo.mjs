@@ -1,9 +1,9 @@
-import {entryCargoPose} from './rules.mjs';
+import {entryCargoPose,entryCargoKey,entryCargoAvoidance} from './rules.mjs';
 
 // Pooled low-poly carts, with no per-frame mesh allocation and no physics claim.
 // Separate travel lanes keep opposite directions visually distinct.
 export function createCargoReview(T,scene,terrainHeight,limit=12){
- const capacity=Math.max(1,Math.min(12,Math.floor(limit)||12)),poses=new Map(),parts=[];
+ const capacity=Math.max(1,Math.min(12,Math.floor(limit)||12)),poses=new Map(),lanes=new Map(),parts=[];
  const add=(name,geometry,color,count)=>{
   const material=new T.MeshStandardMaterial({color,roughness:.88,metalness:.05});
   const mesh=new T.InstancedMesh(geometry,material,capacity*count);
@@ -26,17 +26,18 @@ export function createCargoReview(T,scene,terrainHeight,limit=12){
   obj.rotation.set(rx,ry+p.yaw,rz);obj.scale.set(sx,sy,sz);obj.updateMatrix();
   mesh.setMatrixAt(index,obj.matrix);
  }
- function step(cargo,minute,weather,player){
+ function step(cargo,minute,weather,player,dt,priority=null){
   const active=new Set(),candidates=[];
   for(const item of cargo){
-   const key=item.npc+'|'+item.from+'|'+item.to;
+   const key=entryCargoKey(item);
    active.add(key);
    const p=entryCargoPose(item,minute,weather,poses.get(key));
    if(!p)continue;poses.set(key,p.progress);
+   p.x=entryCargoAvoidance(p,player,lanes.get(key)??p.x,dt);lanes.set(key,p.x);
    candidates.push({...p,id:key,quantity:item.quantity,remaining:item.remaining,range:player?Math.hypot(p.x-player.x,p.z-player.z):0});
   }
-  for(const key of poses.keys())if(!active.has(key))poses.delete(key);
-  candidates.sort((a,b)=>a.range-b.range||a.id.localeCompare(b.id));
+  for(const key of poses.keys())if(!active.has(key)){poses.delete(key);lanes.delete(key);}
+  candidates.sort((a,b)=>(a.id===priority?-1:0)-(b.id===priority?-1:0)||a.range-b.range||a.id.localeCompare(b.id));
   const visible=candidates.slice(0,capacity);
   for(let i=0;i<visible.length;i++){
    const p=visible[i];p.ground=terrainHeight(p.x,p.z);
@@ -62,5 +63,5 @@ export function createCargoReview(T,scene,terrainHeight,limit=12){
   parts.forEach((mesh,i)=>{mesh.count=visible.length*counts[i];mesh.instanceMatrix.needsUpdate=true;});
   report={active:candidates.length,visible:visible.length,paused:candidates.filter(p=>p.paused).length,drawCalls:visible.length?parts.length:0,capacity,poses:visible.map(({id,x,z,progress,paused,remaining})=>({id,x,z,progress,paused,remaining}))};
  }
- return {step,stats:()=>({...report,poses:report.poses.map(p=>({...p}))}),dispose(){for(const mesh of parts){scene.remove(mesh);mesh.dispose?.();mesh.geometry.dispose();mesh.material.dispose();}poses.clear();}};
+ return {step,stats:()=>({...report,poses:report.poses.map(p=>({...p}))}),dispose(){for(const mesh of parts){scene.remove(mesh);mesh.dispose?.();mesh.geometry.dispose();mesh.material.dispose();}poses.clear();lanes.clear();}};
 }

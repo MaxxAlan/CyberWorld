@@ -1877,3 +1877,22 @@ test('cargo presentation follows district lanes, advances and freezes in rain',(
  assert.equal(rules.entryCargoPose({...shipment,remaining:0},690).z,50);
  assert.equal(rules.entryCargoPose({...shipment,to:'missing'},690),null);
 });
+
+test('caravan avoidance stays bounded and escort requires observed travel plus real arrival',()=>{
+ const shipment={npc:'merchant',from:'awakening',to:'training',remaining:30,quantity:2,good:'food'};
+ const id=rules.entryCargoKey(shipment),pose={...rules.entryCargoPose(shipment,660),id,remaining:30};
+ const player={x:3.1,z:30};
+ assert.ok(rules.entryCargoAvoidance(pose,player,pose.x,.1)<pose.x);
+ const escort=rules.createEntryEscort();
+ assert.equal(escort.accept(pose,{x:0,z:60},660),false);
+ assert.equal(escort.accept(pose,player,660),true);
+ const middle={...rules.entryCargoPose(shipment,678),id,remaining:30};
+ escort.step([middle],[],{x:middle.x,z:middle.z},678);
+ assert.equal(escort.stats().completed,0);
+ escort.step([],[{...shipment,remaining:0}],{x:0,z:50},690);
+ assert.equal(escort.stats().completed,1);
+ assert.equal(escort.stats().active,null);
+ escort.step([],[shipment],{x:0,z:50},690);assert.equal(escort.stats().completed,1);
+ assert.equal(escort.accept(pose,player,690),true);
+ escort.step([],[shipment],{x:0,z:50},720);assert.equal(escort.stats().failed,1);
+});

@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,entryClock,ENTRY_START_MINUTE,assignEntryShelters,updateEntryDecisions,updateEntrySocial,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,createEntryEconomy,entryFactionLine,entryTerritoryLine,entryEventLine,entryQuestLine,createEntryEscort,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -27,7 +27,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  }
  let worldMinute=ENTRY_START_MINUTE,saveElapsed=0,lastSaved=null;
  const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
- const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null;
+ const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null,escort=cargoReview?createEntryEscort():null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
  if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests,economy);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
@@ -44,7 +44,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(!weather.retreat){shelters.clear();shelterRefresh=0;}
   worldMinute=entryClock(worldMinute,environment?.clockDt??dt);
   economy?.step(worldMinute,weather);
-  if(cargoReview)cargoReview.step(economy.cargo(),worldMinute,weather,player);
+  if(cargoReview){cargoReview.step(economy.cargo(),worldMinute,weather,player,environment?.clockDt??dt,escort.stats().active?.id);escort.step(cargoReview.stats().poses,economy.arrivals(),player,worldMinute);}
   time+=dt;elapsed+=dt;
   if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
   if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
@@ -114,7 +114,9 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});graph.socialize(a.id,'player:local',minute);saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
- return {step,nearby,talk,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ function escortOffer(player){return !escort?.stats().active?cargoReview?.stats().poses.filter(p=>p.remaining>0&&p.progress<=.8&&Math.hypot(p.x-player.x,p.z-player.z)<=4).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z))[0]??null:null;}
+ function escortAccept(player){const offer=escortOffer(player);return !!offer&&escort.accept(offer,player,worldMinute);}
+ return {step,nearby,talk,escortOffer,escortAccept,escortCancel:()=>escort?.cancel(),escortStats:()=>escort?.stats()??null,save:saveWorld,minute:()=>worldMinute,stats:()=>({...stats,economy:economy?.stats()??null,caravans:cargoReview?.stats()??null,escort:escort?.stats()??null,events:economy?.events(weather)??[],weather:{...weather,shelterCapacity:shelterSlots.length,reserved:shelters.size,arrived:actors.filter(a=>{const s=shelters.get(a.id);return s&&Math.hypot(a.x-s.x,a.z-s.z)<.5;}).length}}),dispose(){saveWorld();disposed=true;cargoReview?.dispose();session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
  let crowdEnvironment=null,localMinute=ENTRY_START_MINUTE;
@@ -209,6 +211,9 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const gateParts=scene.children.filter(o=>o.name.startsWith('Entry to first region'));
  const wall=gateParts.find(o=>o.name.endsWith('shadowed inner depth'));
  const glow=new THREE.Mesh(new THREE.TorusGeometry(1.7,.04,10,68),new THREE.MeshBasicMaterial({color:0xffd99a}));glow.position.set(0,2.25,145);scene.add(glow);
+ const escortPanel=document.createElement('aside');escortPanel.className='cwNpcQuest';escortPanel.hidden=true;escortPanel.style.top='auto';escortPanel.style.bottom='7.5rem';hud.append(escortPanel);
+ const escortText=document.createElement('span'),escortButton=document.createElement('button');escortButton.type='button';escortPanel.append(escortText,escortButton);
+ escortButton.onclick=()=>{if(crowd?.escortStats()?.active)crowd.escortCancel();else if(!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0)crowd?.escortAccept(run);};
  const questTracker=document.createElement('aside');questTracker.className='cwNpcQuest';questTracker.hidden=true;hud.append(questTracker);let questSignature='';
  let dialogue=null;
  const dialoguePanel=document.createElement('section');dialoguePanel.className='cwNpcDialogue';dialoguePanel.hidden=true;dialoguePanel.setAttribute('aria-label',locale==='vi'?'Hội thoại NPC':'NPC dialogue');hud.append(dialoguePanel);
@@ -350,6 +355,13 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   worldArt?.stepVerge?.(dt);
   crowd?.step(dt,{x:run.x,z:run.z},{...crowdEnvironment,clockDt:realDt});
   if(!crowd)localMinute=entryClock(localMinute,realDt);
+  const escortState=crowd?.escortStats(),escortAllowed=!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&run.hp>0,escortOffer=escortAllowed?crowd?.escortOffer(run):null;
+  escortPanel.hidden=!escortState?.active&&!escortOffer&&!escortState?.lastResult;
+  escortButton.hidden=!escortState?.active&&!escortOffer;
+  escortButton.disabled=!escortAllowed&&!escortState?.active;
+  escortButton.textContent=escortState?.active?(locale==='vi'?'Hủy hộ tống':'Cancel escort'):(locale==='vi'?'Hộ tống':'Escort');
+  const escortLabels=locale==='vi'?{complete:'Hộ tống thành công',missed:'Hộ tống chưa đạt',lost:'Mất dấu đoàn xe',cancelled:'Đã hủy hộ tống'}:{complete:'Escort complete',missed:'Escort incomplete',lost:'Caravan lost',cancelled:'Escort cancelled'};
+  escortText.textContent=escortState?.active?(locale==='vi'?'Đi cùng đoàn xe: ':'Follow caravan: ')+Math.min(100,Math.floor(100*escortState.active.followed/escortState.active.required))+'% ':escortOffer?(locale==='vi'?'Đoàn xe cần hộ tống ':'Caravan escort available '):escortLabels[escortState?.lastResult]??'';
   const quest=crowd?.stats().quests?.active,key=quest?quest.id+':'+quest.status:'';
   if(key!==questSignature){questSignature=key;questTracker.hidden=!quest;questTracker.textContent=quest?entryQuestLine(quest,locale):'';}
   const moving=dist>.001;
@@ -442,5 +454,5 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   sound.setWeather(environment?.rain??0);
   if(environment?.thunder)sound.sfx('thunder');
  }
- return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){closeDialogue();dialoguePanel.remove();questTracker.remove();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();sound.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();worldArt?.disposeVerge?.();worldArt?.disposeWeather?.();}};
+ return {start,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){closeDialogue();dialoguePanel.remove();questTracker.remove();escortPanel.remove();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();sound.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();worldArt?.disposeVerge?.();worldArt?.disposeWeather?.();}};
 }
