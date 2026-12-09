@@ -2649,3 +2649,14 @@ test('village shipments reserve stock and escrow and settle once after reload',a
  const bad=JSON.parse(raw);bad.pending.push(bad.pending[0]);assert.equal(fresh.restore(JSON.stringify(bad)),false);
  for(let i=0;i<100;i++){e.advance(24);const s=e.stats();assert.equal(s.money,36000);assert.ok(s.shipments<=116);for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);}
 });
+
+test('shipment previews remain on local roads, bounded and absent from caves',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageEconomy}=await import('../assets/world-map.mjs');
+ const {villageCargoPoses}=await import('../assets/world-render.mjs');
+ const {worldWalkable}=await import('../assets/world-navigation.mjs');
+ const economy=createVillageEconomy(),layouts=Array.from({length:30},(_,i)=>generateWorldLayout('village-'+String(i+1).padStart(2,'0')));
+ let count=0;
+ for(let i=0;i<24;i++){economy.advance(1);const orders=economy.shipments(),hour=economy.stats().hour;for(const layout of layouts)for(const offset of [0,.25,.5,.75,.999]){const poses=villageCargoPoses(layout,orders,hour+offset);assert.ok(poses.length<=8);count+=poses.length;for(const p of poses)assert.ok(worldWalkable(layout,p.x,p.z,1)&&Math.abs(p.z)<=39);}}
+ assert.ok(count>0);assert.deepEqual(villageCargoPoses(generateWorldLayout('cave-01'),economy.shipments(),economy.stats().hour),[]);
+});

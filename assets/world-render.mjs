@@ -111,3 +111,57 @@ export function createWorldScene(T,scene,id){
   geometries.clear();materials.clear();throw error;
  }
 }
+
+// The village roads end at closed gates. Only the local departure/arrival
+// half of an order is shown; the inter-map segment remains abstract.
+const cargoGoods=['food','wood','ore','medicine'];
+export function villageCargoPoses(layout,orders,hour){
+ if(layout?.kind!=='village'||!Array.isArray(orders)||!Number.isFinite(hour))return [];
+ const result=[],seen=new Set();
+ for(const o of orders){
+  if(!o||!cargoGoods.includes(o.good)||!Number.isFinite(o.depart)||!Number.isFinite(o.arrival)||o.arrival<=o.depart||hour<o.depart||hour>=o.arrival)continue;
+  const outgoing=o.seller===layout.id;if(!outgoing&&o.buyer!==layout.id)continue;
+  const other=outgoing?o.buyer:o.seller,portal=layout.portals.find(p=>p.id===o.road&&p.to===other&&p.x===0&&Math.abs(p.z)===44);
+  if(!portal)continue;
+  const progress=(hour-o.depart)/(o.arrival-o.depart);
+  if(outgoing?progress>=.5:progress<.5)continue;
+  const key=o.road+':'+o.good;if(seen.has(key))continue;seen.add(key);
+  const f=outgoing?progress*2:(progress-.5)*2,side=Math.sign(portal.z),slot=cargoGoods.indexOf(o.good),near=3+slot*2.7,far=39-slot*2.7;
+  const z=side*(outgoing?near+(far-near)*f:far-(far-near)*f),direction=outgoing?side:-side,x=direction*1.1;
+  result.push({id:key,x,y:worldSurfaceHeight(layout,x,z),z,yaw:direction>0?0:Math.PI,good:o.good,amount:o.amount,outgoing,progress});
+  if(result.length>=8)break;
+ }
+ return result;
+}
+export function createVillageCargoReview(T,scene,layout){
+ if(layout?.kind!=='village')return null;
+ const root=new T.Group();root.name='Local shipment review';const owned=[],own=v=>(owned.push(v),v);
+ let disposed=false,active=0;
+ function dispose(){if(disposed)return;disposed=true;scene.remove(root);root.clear();for(const v of owned.reverse())v.dispose();owned.length=0;active=0;}
+ try{
+  const cube=own(new T.BoxGeometry(1,1,1)),wheel=own(new T.CylinderGeometry(.43,.43,.18,10)),head=own(new T.SphereGeometry(.17,8,6)),body=own(new T.CapsuleGeometry(.22,.53,3,6));
+  const mat=(color)=>own(new T.MeshStandardMaterial({color,roughness:.85}));
+  const wood=mat(0x765034),dark=mat(0x382f29),cloth=mat(0xffffff),skin=mat(0xbba38b),coat=mat(0x9b7353);
+  const mesh=(g,m,n)=>{const v=own(new T.InstancedMesh(g,m,n));v.count=0;v.frustumCulled=false;root.add(v);return v;};
+  const bed=mesh(cube,wood,8),wheels=mesh(wheel,dark,32),load=mesh(cube,cloth,8),merchant=mesh(body,coat,8),faces=mesh(head,skin,8);
+  const tmp=new T.Object3D(),color=new T.Color(),colors={food:0xc5a453,wood:0x926d45,ore:0x808a92,medicine:0x709e7a};
+  function place(mesh,index,p,dx,dy,dz,sx,sy,sz,roll=0){
+   const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
+   tmp.position.set(p.x+dx*c+dz*s,p.y+dy,p.z-dx*s+dz*c);tmp.rotation.set(0,p.yaw,roll);tmp.scale.set(sx,sy,sz);tmp.updateMatrix();mesh.setMatrixAt(index,tmp.matrix);
+  }
+  function update(orders,hour){
+   if(disposed)return;
+   const poses=villageCargoPoses(layout,orders,hour);active=poses.length;
+   bed.count=load.count=merchant.count=faces.count=active;wheels.count=active*4;
+   poses.forEach((p,i)=>{
+    place(bed,i,p,0,.64,0,1.22,.27,1.65);
+    place(load,i,p,0,1.05,0,.9,.48+Math.min(8,p.amount)*.035,1.12);load.setColorAt(i,color.setHex(colors[p.good]));
+    let j=i*4;for(const x of [-.66,.66])for(const z of [-.55,.55])place(wheels,j++,p,x,.45,z,1,1,1,Math.PI/2);
+    place(merchant,i,p,0,.63,1.48,1,1,1);place(faces,i,p,0,1.27,1.48,1,1,1);
+   });
+   for(const m of [bed,wheels,load,merchant,faces])m.instanceMatrix.needsUpdate=true;
+   if(load.instanceColor)load.instanceColor.needsUpdate=true;
+  }
+  scene.add(root);return {update,stats:()=>({active,capacity:8,batches:5}),dispose};
+ }catch(error){dispose();throw error;}
+}

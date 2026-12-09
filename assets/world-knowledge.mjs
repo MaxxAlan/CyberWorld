@@ -109,5 +109,5 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
   try{writeRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,JSON.stringify({savedAt:anchor,state:economy.snapshot()}),65536);dirty=false;writes++;status='saved';return true;}
   catch{status='unavailable';return false;}
  }
- return {update,stock:economy.stock,market:economy.market,shipments:economy.shipments,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
+ return {update,visualHour(){const hour=economy.stats().hour,now=clock();return hour+(Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }
