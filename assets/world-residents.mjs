@@ -1,5 +1,5 @@
 import {worldWalkable,worldSurfaceHeight,worldFindPath,moveWorldActor} from './world-navigation.mjs';
-import {createVillageKnowledge,villageDialogue} from './world-knowledge.mjs';
+import {createVillageKnowledge,villageDialogue,VILLAGE_OFFLINE_CAP_MINUTES} from './world-knowledge.mjs';
 import {worldInterest} from './world-streaming.mjs';
 // Local preview identities are deliberately not server population addresses.
 export const VILLAGE_REVIEW_RESIDENTS=24;
@@ -42,6 +42,14 @@ export function createVillageResidents(layout){
    elapsed=0;planCursor=0;interest=null;interestElapsed=1;activeProfile=null;revision=0;return true;
   }catch{return false;}
  }
+ function advanceOffline(minutes){
+  if(!Number.isSafeInteger(minutes)||minutes<=0)return 0;
+  const advanced=Math.min(minutes,VILLAGE_OFFLINE_CAP_MINUTES,100000000-Math.floor(minute));
+  if(advanced<=0)return 0;
+  minute=Math.min(100000000,minute+advanced);
+  for(const a of actors){a.activity=villageSchedule(minute,a.index);a.requested=null;a.path=[];a.cursor=0;a.retry=0;}
+  elapsed=0;planCursor=0;interest=null;interestElapsed=1;activeProfile=null;return advanced;
+ }
  function step(dt,focus=null,profile='medium'){
   const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));minute=Math.min(100000000,minute+h*3);elapsed+=h;interestElapsed+=h;
   const focused=Number.isFinite(focus?.x)&&Number.isFinite(focus?.z);
@@ -74,7 +82,7 @@ export function createVillageResidents(layout){
  function nearby(player){if(!Number.isFinite(player?.x)||!Number.isFinite(player?.z))return null;const candidates=actors.map(a=>({a,d:Math.hypot(a.x-player.x,a.z-player.z)})).filter(v=>v.d<=2.5).sort((a,b)=>a.d-b.d||a.a.id.localeCompare(b.a.id));return candidates[0]?.a.id??null;}
  function talk(player,id,topic='greet',locale='en'){const a=actors.find(a=>a.id===id);if(!a||!Number.isFinite(player?.x)||!Number.isFinite(player?.z)||Math.hypot(a.x-player.x,a.z-player.z)>2.5)return null;if(topic==='greet'&&knowledge.greet(id,minute))revision++;return villageDialogue(knowledge.context(id),a.activity,topic,locale);}
  function stats(){return {streaming:{active:interest?interest.near.length+interest.far.length:actors.length,hidden:interest?.hidden.length??0,motionUpdates},knowledge:knowledge.stats(),count:actors.length,minute,plans,failed,moving:actors.filter(a=>a.cursor<a.path.length).length,activities:Object.fromEntries(['rest','work','market','social'].map(k=>[k,actors.filter(a=>a.activity===k).length]))};}
- return {step,snapshot,stats,nearby,talk,context:knowledge.context,saveData,restoreData,revision:()=>revision};
+ return {step,snapshot,stats,nearby,talk,context:knowledge.context,saveData,restoreData,advanceOffline,revision:()=>revision};
 }
 export function createVillageResidentReview(T,scene,layout){
  const sim=createVillageResidents(layout);if(!sim)return null;
@@ -97,6 +105,6 @@ export function createVillageResidentReview(T,scene,layout){
   visible={near:selection.near.length,far:selection.far.length,hidden:selection.hidden.length};
  }
  sync();scene.add(root);
- return {step(dt,focus,profile){if(disposed)return;sim.step(dt,focus,profile);renderElapsed+=dt;if(renderElapsed>=.066){sync(focus,profile);renderElapsed=0;}},overview(){if(!disposed){sync();renderElapsed=1;}},stats:()=>({...sim.stats(),lod:visible}),nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData(raw){if(disposed||!sim.restoreData(raw))return false;sync();renderElapsed=1;return true;},revision:sim.revision,dispose};
+ return {step(dt,focus,profile){if(disposed)return;sim.step(dt,focus,profile);renderElapsed+=dt;if(renderElapsed>=.066){sync(focus,profile);renderElapsed=0;}},overview(){if(!disposed){sync();renderElapsed=1;}},stats:()=>({...sim.stats(),lod:visible}),nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData(raw){if(disposed||!sim.restoreData(raw))return false;sync();renderElapsed=1;return true;},advanceOffline(minutes){if(disposed)return 0;const advanced=sim.advanceOffline(minutes);if(advanced){sync();renderElapsed=1;}return advanced;},revision:sim.revision,dispose};
  }catch(error){dispose();throw error;}
 }

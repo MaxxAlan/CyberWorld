@@ -54,20 +54,38 @@ export function villageDialogue(context,activity,topic='greet',locale='en'){
 }
 
 export const VILLAGE_SAVE_LIMIT=65536;
+export const VILLAGE_OFFLINE_CAP_MINUTES=1440;
+// Match the live clock (three game minutes per real second), bounded to
+// one game day. Missing, malformed or future wall timestamps grant nothing.
+export function villageOfflineMinutes(savedAt,now){
+ if(!Number.isSafeInteger(savedAt)||savedAt<=0||!Number.isSafeInteger(now)||now<=savedAt)return 0;
+ return Math.min(VILLAGE_OFFLINE_CAP_MINUTES,Math.floor((now-savedAt)*3/1000));
+}
 // One bounded save session per active village. Never evict other villages
 // to make space; the caller can keep the current map when a write fails.
-export function createVillageSaveSession(storage,id,residents){
+export function createVillageSaveSession(storage,id,residents,clock=()=>Date.now()){
  if(!/^village-(?:0[1-9]|[12][0-9]|30)$/.test(id)||!residents)throw Error('Invalid village save session');
  const key=VILLAGE_KNOWLEDGE_PREFIX+id;
  const loaded=loadRedundantSave(storage,key,raw=>residents.restoreData(raw),VILLAGE_SAVE_LIMIT);
  let status=loaded.result===null?loaded.source:'restored',writes=0,failures=0,committed=JSON.stringify(residents.saveData()),repair=loaded.result!==null;
+ let savedAt=null,offlineMinutes=0;
+ if(loaded.raw!==null){
+  try{savedAt=JSON.parse(loaded.raw).savedAt??null;}catch{}
+  offlineMinutes=residents.advanceOffline?.(villageOfflineMinutes(savedAt,clock()))??0;
+ }
+ let lastWriteAt=null;
  function flush(force=false){
   const raw=JSON.stringify(residents.saveData()),dirty=raw!==committed;
-  if(!dirty&&!(force&&repair))return true;
+  const now=clock(),timestamp=Number.isSafeInteger(now)&&now>0?now:null;
+  const refresh=force&&lastWriteAt!==null&&timestamp!==null&&timestamp-lastWriteAt>=1000;
+  if(!dirty&&!(force&&repair)&&!refresh)return true;
   // Never replace invalid records automatically.
   if(loaded.source==='invalid'){status='invalid';return false;}
-  try{writeRedundantSave(storage,key,raw,VILLAGE_SAVE_LIMIT);committed=raw;repair=false;writes++;status='saved';return true;}
+  try{
+   const payload=JSON.stringify({...JSON.parse(raw),savedAt:timestamp});
+   writeRedundantSave(storage,key,payload,VILLAGE_SAVE_LIMIT);committed=raw;lastWriteAt=timestamp;repair=false;writes++;status='saved';return true;
+  }
   catch{failures++;status='unavailable';return false;}
  }
- return {flush,stats:()=>({status,source:loaded.source,writes,failures,dirty:JSON.stringify(residents.saveData())!==committed,repair,limit:VILLAGE_SAVE_LIMIT})};
+ return {flush,stats:()=>({status,source:loaded.source,writes,failures,dirty:JSON.stringify(residents.saveData())!==committed,repair,offlineMinutes,limit:VILLAGE_SAVE_LIMIT})};
 }

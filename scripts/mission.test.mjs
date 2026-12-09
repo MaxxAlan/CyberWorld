@@ -2597,3 +2597,22 @@ test('village v2 saves preserve actor poses across all generated villages and mi
   assert.ok(fresh.saveData().poses.every((p,j)=>p.x===initial[j].x&&p.z===initial[j].z));
  }
 });
+
+test('village offline clock catches up bounded time without teleporting or replaying events',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents,villageSchedule}=await import('../assets/world-residents.mjs');
+ const {createVillageSaveSession,villageOfflineMinutes}=await import('../assets/world-knowledge.mjs');
+ assert.equal(villageOfflineMinutes(null,10000),0);assert.equal(villageOfflineMinutes(20000,10000),0);
+ assert.equal(villageOfflineMinutes(1000,86401000),1440);
+ for(let i=1;i<=30;i++){
+  const id='village-'+String(i).padStart(2,'0'),layout=generateWorldLayout(id),m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};
+  let now=1000000;const sim=createVillageResidents(layout),session=createVillageSaveSession(storage,id,sim,()=>now),first=sim.snapshot()[0];
+  sim.talk(first,first.id,'greet');assert.equal(session.flush(),true);
+  const before=sim.saveData();now+=60000;const fresh=createVillageResidents(layout),restored=createVillageSaveSession(storage,id,fresh,()=>now),after=fresh.saveData();
+  assert.equal(restored.stats().offlineMinutes,180);assert.equal(after.minute,before.minute+180);assert.deepEqual(after.knowledge,before.knowledge);
+  assert.ok(after.poses.every((p,j)=>p.x===before.poses[j].x&&p.z===before.poses[j].z&&p.yaw===before.poses[j].yaw&&p.activity===villageSchedule(after.minute,j)));
+  assert.equal(restored.flush(true),true);
+  const again=createVillageResidents(layout),againSession=createVillageSaveSession(storage,id,again,()=>now);
+  assert.equal(againSession.stats().offlineMinutes,0);assert.equal(again.saveData().minute,after.minute);
+ }
+});
