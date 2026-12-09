@@ -2291,3 +2291,19 @@ test('generated village knowledge graph has local profiles, bounded memories and
  const context=graph.context('a');assert.equal(context.memories.length,8);assert.equal(context.relationship.score,100);assert.equal(context.relationship.visits,30);
  assert.equal(graph.greet('unknown',1000),false);assert.ok(villageDialogue(context,'work','relations','en').line);
 });
+
+test('village knowledge saves restore per-map trust, clock and cooldown without accepting corrupted data',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents}=await import('../assets/world-residents.mjs');
+ const layout=generateWorldLayout('village-01'),sim=createVillageResidents(layout),actor=sim.snapshot()[0];
+ sim.talk(actor,actor.id,'greet');const saved=JSON.stringify(sim.saveData());
+ const fresh=createVillageResidents(layout);assert.equal(fresh.restoreData(saved),true);
+ assert.equal(fresh.context(actor.id).relationship.score,4);assert.equal(fresh.context(actor.id).memories.length,1);
+ fresh.talk(fresh.snapshot()[0],actor.id,'greet');assert.equal(fresh.context(actor.id).relationship.score,4);
+ assert.equal(createVillageResidents(generateWorldLayout('village-02')).restoreData(saved),false);
+ const bad=JSON.parse(saved);bad.knowledge[0].last=999999;assert.equal(fresh.restoreData(JSON.stringify(bad)),false);
+ assert.equal(fresh.context(actor.id).relationship.score,4);
+ const duplicate=JSON.parse(saved);duplicate.knowledge.push(duplicate.knowledge[0]);assert.equal(fresh.restoreData(JSON.stringify(duplicate)),false);
+ const seed=JSON.parse(saved);seed.seed++;assert.equal(fresh.restoreData(JSON.stringify(seed)),false);
+ assert.equal(JSON.stringify(fresh.saveData()),saved);
+});

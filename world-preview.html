@@ -11,6 +11,7 @@ import {WORLD_MAPS} from './assets/world-map.mjs';
 import {createWorldScene} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
+import {VILLAGE_KNOWLEDGE_PREFIX} from './assets/world-knowledge.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
 const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status'),walkButton=el('walk'),routeButton=el('route'),pad=el('pad');
@@ -25,9 +26,12 @@ try{
  scene=new T.Scene();scene.background=new T.Color(0x263b39);scene.add(new T.HemisphereLight(0xf4ead5,0x40524a,2.0));const key=new T.DirectionalLight(0xffe1b0,2.2);key.position.set(-36,70,28);scene.add(key);
  const camera=new T.PerspectiveCamera(48,1,.1,400);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.maxDistance=180;controls.minDistance=12;controls.maxPolarAngle=Math.PI*.47;
  let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false,residents=null,talking=null;
+ let residentSave='none',savedRevision=0,lastSavedMinute=360;
+ function restoreResidents(){residentSave='none';savedRevision=0;lastSavedMinute=360;if(!residents)return;try{const raw=localStorage.getItem(VILLAGE_KNOWLEDGE_PREFIX+lease.layout.id);residentSave=raw===null?'empty':residents.restoreData(raw)?'restored':'invalid';lastSavedMinute=residents.saveData().minute;}catch{residentSave='unavailable';}}
+ function saveResidents(force=false){if(!residents||residentSave==='invalid')return;const revision=residents.revision(),minute=Math.floor(residents.stats().minute);if(revision===savedRevision&&(!force||minute===lastSavedMinute))return;try{localStorage.setItem(VILLAGE_KNOWLEDGE_PREFIX+lease.layout.id,JSON.stringify(residents.saveData()));residentSave='saved';savedRevision=revision;lastSavedMinute=minute;}catch{residentSave='unavailable';}}
  const talkButton=el('talk'),dialogue=el('dialogue'),topics=el('topics');talkButton.textContent=vi?'E · Trò chuyện':'E · Talk';el('dialogueClose').textContent=vi?'Đóng':'Close';
  function closeTalk(){talking=null;dialogue.hidden=true;}
- function showTalk(topic='greet'){const id=talking??residents?.nearby(player),line=id&&residents?.talk(player,id,topic,vi?'vi':'en');if(!line){closeTalk();return;}talking=id;clear();dialogue.hidden=false;el('npcName').textContent=line.name+' · '+line.role+' · '+(vi?'Tin cậy ':'Trust ')+line.trust;el('npcLine').textContent=line.line;}
+ function showTalk(topic='greet'){const id=talking??residents?.nearby(player),line=id&&residents?.talk(player,id,topic,vi?'vi':'en');if(!line){closeTalk();return;}talking=id;saveResidents();clear();dialogue.hidden=false;el('npcName').textContent=line.name+' · '+line.role+' · '+(vi?'Tin cậy ':'Trust ')+line.trust;el('npcLine').textContent=line.line;}
  talkButton.onclick=()=>showTalk();el('dialogueClose').onclick=()=>{closeTalk();stage.focus({preventScroll:true});};
  for(const [topic,label] of Object.entries(vi?{greet:'Chào hỏi',work:'Công việc',home:'Nhà ở',relations:'Quan hệ',memory:'Trí nhớ'}:{greet:'Greet',work:'Work',home:'Home',relations:'Relations',memory:'Memory'})){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>showTalk(topic);topics.append(b);}
  const held=new Set(),touch=new Map(),keys={w:'up',arrowup:'up',a:'left',arrowleft:'left',s:'down',arrowdown:'down',d:'right',arrowright:'right'};
@@ -40,10 +44,10 @@ try{
  function reset(){if(!lease)return;closeTalk();if(walking){player={...lease.layout.spawn,y:worldSurfaceHeight(lease.layout,lease.layout.spawn.x,lease.layout.spawn.z)};clearRoute();place();draw();return;}const b=lease.layout.bounds,z=(b.minZ+b.maxZ)/2;controls.target.set(0,0,z);camera.position.set(65,85,z+80);controls.update();draw();}
  function animate(time){frame=0;if(!walking||document.hidden||!lease)return;const dt=last===null?0:Math.min(.1,(time-last)/1000);last=time;
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()])),dx=Number(directions.has('left'))-Number(directions.has('right')),dz=Number(directions.has('up'))-Number(directions.has('down'));
-  player=moveWorldActor(lease.layout,player,talking?0:dx,talking?0:dz,dt);blocked=player.blocked;residents?.step(dt);talkButton.hidden=!residents?.nearby(player);if(talking&&!residents?.talk(player,talking,'memory',vi?'vi':'en'))closeTalk();place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked,residents:residents?.stats()??null};frame=requestAnimationFrame(animate);
+  player=moveWorldActor(lease.layout,player,talking?0:dx,talking?0:dz,dt);blocked=player.blocked;residents?.step(dt);talkButton.hidden=!residents?.nearby(player);if(talking&&!residents?.talk(player,talking,'memory',vi?'vi':'en'))closeTalk();place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked,residentSave,residents:residents?.stats()??null};frame=requestAnimationFrame(animate);
  }
  function setWalk(value){
-  walking=!!value;closeTalk();talkButton.hidden=true;clear();cancelAnimationFrame(frame);frame=0;clearRoute();controls.enabled=!walking;actor.visible=walking;pad.hidden=!walking;routeButton.hidden=!walking;walkButton.setAttribute('aria-pressed',String(walking));walkButton.textContent=walking?(vi?'Thoát đi bộ':'Exit walk'):(vi?'Đi bộ thử nghiệm':'Walk review');reset();
+  if(walking&&!value)saveResidents(true);walking=!!value;closeTalk();talkButton.hidden=true;clear();cancelAnimationFrame(frame);frame=0;clearRoute();controls.enabled=!walking;actor.visible=walking;pad.hidden=!walking;routeButton.hidden=!walking;walkButton.setAttribute('aria-pressed',String(walking));walkButton.textContent=walking?(vi?'Thoát đi bộ':'Exit walk'):(vi?'Đi bộ thử nghiệm':'Walk review');reset();
   if(walking){stage.focus({preventScroll:true});frame=requestAnimationFrame(animate);}
  }
  function showRoute(){
@@ -56,16 +60,16 @@ try{
  stage.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(!walking)return;if(k==='escape'){e.preventDefault();if(talking)closeTalk();else setWalk(false);}else if(k==='e'&&!e.repeat){e.preventDefault();showTalk();}else if(!talking&&keys[k]){e.preventDefault();held.add(k);}});
  window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));window.addEventListener('blur',clear);
  for(const b of pad.querySelectorAll('button')){b.onpointerdown=e=>{if(!walking||talking||e.button!==0)return;e.preventDefault();stage.focus({preventScroll:true});b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.dir);};for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>touch.delete(e.pointerId));}
- cleanup=()=>{walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
+ cleanup=()=>{saveResidents(true);walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
  function load(){
-  if(walking)setWalk(false);residents?.dispose();residents=null;lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
-  residents=createVillageResidentReview(T,scene,lease.layout);
-  reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residents:residents?.stats()??null};
+  if(walking)setWalk(false);saveResidents(true);residents?.dispose();residents=null;lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
+  residents=createVillageResidentReview(T,scene,lease.layout);restoreResidents();
+  reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residentSave,residents:residents?.stats()??null};
  }
  function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();draw();}
  controls.addEventListener('change',draw);select.onchange=()=>{try{load();}catch(e){status.textContent=String(e);}};el('reset').onclick=reset;
  observer=new ResizeObserver(resize);observer.observe(stage);load();resize();
- document.addEventListener('visibilitychange',()=>{clear();cancelAnimationFrame(frame);frame=0;if(!document.hidden&&walking)frame=requestAnimationFrame(animate);else draw();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)saveResidents(true);clear();cancelAnimationFrame(frame);frame=0;if(!document.hidden&&walking)frame=requestAnimationFrame(animate);else draw();});
  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();walking=false;cancelAnimationFrame(frame);clear();status.textContent=vi?'Mất ngữ cảnh WebGL. Tải lại trang để xem.':'WebGL context lost. Reload to review.';});
  window.addEventListener('pagehide',event=>{if(event.persisted)return;cleanup();observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();},{once:false});
 }catch(e){cleanup();observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}

@@ -20,9 +20,16 @@ export function createVillageResidents(layout){
   return {id:'preview:'+layout.id+':'+String(i+1).padStart(2,'0'),index:i,role:roleFor(work.kind),homeId:home.id,workId:work.id,home:door(layout,home,Math.floor(i/houses.length)),work:door(layout,work,i),market:door(layout,market,i),social:{x:(i%4-1.5)*1.2,z:(Math.floor(i/4)-2.5)*1.2},x:spawn.x,z:spawn.z,y:worldSurfaceHeight(layout,spawn.x,spawn.z),yaw:0,activity:'rest',path:[],cursor:0,requested:null,retry:0};
  });
  const knowledge=createVillageKnowledge(layout,actors);
- let minute=360,elapsed=0,planCursor=0,plans=0,failed=0;
+ let minute=360,elapsed=0,planCursor=0,plans=0,failed=0,revision=0;
+ function saveData(){return {version:1,layoutVersion:layout.version,map:layout.id,seed:layout.seed,minute:Math.floor(minute),knowledge:knowledge.snapshot()};}
+ function restoreData(raw){
+  if(typeof raw!=='string'||raw.length>65536)return false;
+  try{const data=JSON.parse(raw);if(data?.version!==1||data.layoutVersion!==layout.version||data.map!==layout.id||data.seed!==layout.seed||!Number.isSafeInteger(data.minute)||data.minute<360||data.minute>100000000||!knowledge.restore(data.knowledge,data.minute))return false;
+   minute=data.minute;for(const a of actors){a.requested=null;a.path=[];a.cursor=0;a.retry=0;}revision=0;return true;
+  }catch{return false;}
+ }
  function step(dt){
-  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));minute+=h*3;elapsed+=h;
+  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));minute=Math.min(100000000,minute+h*3);elapsed+=h;
   // Limit expensive path searches to one per 120 ms, round-robin.
   if(elapsed>=.12){
    elapsed-=.12;
@@ -46,9 +53,9 @@ export function createVillageResidents(layout){
  }
  function snapshot(){return actors.map(a=>({id:a.id,role:a.role,x:a.x,y:a.y,z:a.z,yaw:a.yaw,activity:a.activity,moving:a.cursor<a.path.length}));}
  function nearby(player){if(!Number.isFinite(player?.x)||!Number.isFinite(player?.z))return null;const candidates=actors.map(a=>({a,d:Math.hypot(a.x-player.x,a.z-player.z)})).filter(v=>v.d<=2.5).sort((a,b)=>a.d-b.d||a.a.id.localeCompare(b.a.id));return candidates[0]?.a.id??null;}
- function talk(player,id,topic='greet',locale='en'){const a=actors.find(a=>a.id===id);if(!a||!Number.isFinite(player?.x)||!Number.isFinite(player?.z)||Math.hypot(a.x-player.x,a.z-player.z)>2.5)return null;if(topic==='greet')knowledge.greet(id,minute);return villageDialogue(knowledge.context(id),a.activity,topic,locale);}
+ function talk(player,id,topic='greet',locale='en'){const a=actors.find(a=>a.id===id);if(!a||!Number.isFinite(player?.x)||!Number.isFinite(player?.z)||Math.hypot(a.x-player.x,a.z-player.z)>2.5)return null;if(topic==='greet'&&knowledge.greet(id,minute))revision++;return villageDialogue(knowledge.context(id),a.activity,topic,locale);}
  function stats(){return {knowledge:knowledge.stats(),count:actors.length,minute,plans,failed,moving:actors.filter(a=>a.cursor<a.path.length).length,activities:Object.fromEntries(['rest','work','market','social'].map(k=>[k,actors.filter(a=>a.activity===k).length]))};}
- return {step,snapshot,stats,nearby,talk,context:knowledge.context};
+ return {step,snapshot,stats,nearby,talk,context:knowledge.context,saveData,restoreData,revision:()=>revision};
 }
 export function createVillageResidentReview(T,scene,layout){
  const sim=createVillageResidents(layout);if(!sim)return null;
@@ -63,5 +70,5 @@ export function createVillageResidentReview(T,scene,layout){
   bodies.instanceMatrix.needsUpdate=heads.instanceMatrix.needsUpdate=true;if(bodies.instanceColor)bodies.instanceColor.needsUpdate=true;
  }
  sync();let disposed=false;
- return {step(dt){if(disposed)return;sim.step(dt);sync();},stats:sim.stats,nearby:sim.nearby,talk:sim.talk,dispose(){if(disposed)return;disposed=true;scene.remove(root);bodies.dispose();heads.dispose();bodyGeometry.dispose();headGeometry.dispose();bodyMaterial.dispose();headMaterial.dispose();}};
+ return {step(dt){if(disposed)return;sim.step(dt);sync();},stats:sim.stats,nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData:sim.restoreData,revision:sim.revision,dispose(){if(disposed)return;disposed=true;scene.remove(root);bodies.dispose();heads.dispose();bodyGeometry.dispose();headGeometry.dispose();bodyMaterial.dispose();headMaterial.dispose();}};
 }

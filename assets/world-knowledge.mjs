@@ -1,5 +1,6 @@
 // Bounded local knowledge graph for one generated village. Preview IDs are
-// not persistent NPC population addresses and never leave the local scene.
+// not persistent NPC population addresses. Only bounded local greeting history is saved.
+export const VILLAGE_KNOWLEDGE_PREFIX='cyberworld-village-knowledge-v1:';
 export function createVillageKnowledge(layout,actors){
  if(layout?.kind!=='village'||!Array.isArray(actors)||actors.length>24)return null;
  const profiles=new Map(),edges=new Map(),memories=new Map(),trust=new Map();
@@ -21,12 +22,25 @@ export function createVillageKnowledge(layout,actors){
   return {profile:{...p},edges:edges.get(id).map(e=>({...e})),memories:memories.get(id).map(e=>({...e})),relationship:{score:r.score,visits:r.visits,level:r.score>=20?'friendly':'stranger'}};
  }
  function greet(id,minute){
-  const r=trust.get(id);if(!r||!Number.isFinite(minute)||minute<0||minute-r.last<30)return false;
-  r.last=minute;r.score=Math.min(100,r.score+4);r.visits++;
+  const r=trust.get(id);if(!r||!Number.isFinite(minute)||minute<0||Math.floor(minute)-r.last<30)return false;
+  r.last=Math.floor(minute);r.score=Math.min(100,r.score+4);r.visits++;
   const list=memories.get(id);list.push({kind:'greeting',subject:'player:preview',minute:Math.floor(minute)});if(list.length>8)list.shift();return true;
  }
+ function snapshot(){return [...trust].filter(([,r])=>r.visits>0).map(([id,r])=>({id,visits:r.visits,last:Math.floor(r.last),memories:memories.get(id).map(e=>({...e}))})).sort((a,b)=>a.id.localeCompare(b.id));}
+ function restore(rows,minute){
+  if(!Array.isArray(rows)||rows.length>profiles.size||!Number.isSafeInteger(minute)||minute<360)return false;
+  const next=new Map();
+  for(const row of rows){
+   if(!row||!profiles.has(row.id)||next.has(row.id)||!Number.isSafeInteger(row.visits)||row.visits<1||row.visits>1+Math.floor(minute/30)||!Number.isSafeInteger(row.last)||row.last<0||row.last>minute||!Array.isArray(row.memories)||row.memories.length!==Math.min(8,row.visits))return false;
+   let previous=-30;const events=[];
+   for(const event of row.memories){if(!event||event.kind!=='greeting'||event.subject!=='player:preview'||!Number.isSafeInteger(event.minute)||event.minute<0||event.minute<previous+30||event.minute>row.last)return false;previous=event.minute;events.push({kind:'greeting',subject:'player:preview',minute:event.minute});}
+   if(previous!==row.last||row.last<(row.visits-1)*30)return false;
+   next.set(row.id,{visits:row.visits,last:row.last,score:Math.min(100,row.visits*4),events});
+  }
+  for(const id of profiles.keys()){const row=next.get(id);trust.set(id,row?{visits:row.visits,last:row.last,score:row.score}:{visits:0,last:-Infinity,score:0});memories.set(id,row?.events??[]);}return true;
+ }
  function stats(){return {profiles:profiles.size,edges:[...edges.values()].reduce((n,e)=>n+e.length,0),memories:[...memories.values()].reduce((n,e)=>n+e.length,0),friendly:[...trust.values()].filter(r=>r.score>=20).length};}
- return {context,greet,stats};
+ return {context,greet,stats,snapshot,restore};
 }
 export function villageDialogue(context,activity,topic='greet',locale='en'){
  if(!context||!['greet','work','home','relations','memory'].includes(topic))return null;
