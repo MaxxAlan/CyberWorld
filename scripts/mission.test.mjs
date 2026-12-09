@@ -2506,3 +2506,10 @@ test('world context gate pauses rendering and rejects duplicate and terminal tra
  assert.equal(gate.lose(),true);gate.dispose();assert.equal(gate.restore(),false);assert.equal(gate.lose(),false);assert.equal(gate.canDraw(false),false);
  assert.deepEqual(gate.stats(),{state:'disposed',losses:2,restores:1});
 });
+
+test('context gate supports repeat recovery without allowing terminal restart',async()=>{
+ const {createWorldContextGate}=await import('../assets/world-streaming.mjs');
+ const gate=createWorldContextGate();
+ for(let i=0;i<3;i++){assert.equal(gate.lose(),true);assert.equal(gate.canDraw(false),false);assert.equal(gate.restore(),true);assert.equal(gate.canDraw(false),true);}
+ gate.dispose();assert.equal(gate.restore(),false);assert.equal(gate.ready(),false);assert.equal(gate.stats().restores,3);
+});

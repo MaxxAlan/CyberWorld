@@ -98,3 +98,5 @@
 
 #cwQuality{pointer-events:auto;min-height:44px;max-width:112px;padding:.3rem;background:#0d1d1ded;color:#f3dfba;border:1px solid #d3bd89a6;border-radius:3px;font:600 .75rem system-ui}
 #cwQuality:focus-visible{outline:2px solid #e8c988;outline-offset:2px}
+
+.boot button{letter-spacing:normal;min-height:44px;padding:.6rem 1rem;background:#182d29;border:1px solid #d8c4a0;color:#f1e3c9;border-radius:4px;font:600 .85rem system-ui}

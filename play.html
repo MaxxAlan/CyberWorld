@@ -566,10 +566,22 @@ try{
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
  const stage=$('mapStage');
- const {createWorldQuality,entryQualityBudget,createStaticGeometryPool,warmEntryShaders}=await import('./assets/world-streaming.mjs');
+ const {createWorldQuality,entryQualityBudget,createStaticGeometryPool,warmEntryShaders,createWorldContextGate}=await import('./assets/world-streaming.mjs');
  const quality=createWorldQuality(matchMedia('(pointer:coarse)').matches?'low':'medium');
  const qualitySelect=$('cwQuality');if(currentLocale==='vi'){qualitySelect.setAttribute('aria-label','Chất lượng đồ họa');for(const option of qualitySelect.options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];}
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+ const contextGate=createWorldContextGate(),boot=$('cwBoot');
+ let onContextPause=()=>{},onContextResume=()=>{};
+ const showContextNotice=()=>{
+  boot.hidden=false;boot.textContent=currentLocale==='vi'?'Mất WebGL · Đang chờ khôi phục':'WebGL lost · Waiting for restoration';
+  const reload=document.createElement('button');reload.type='button';reload.textContent=currentLocale==='vi'?'Tải lại từ checkpoint':'Reload from checkpoint';reload.onclick=()=>location.reload();boot.append(reload);
+ };
+ renderer.domElement.addEventListener('webglcontextlost',event=>{
+  event.preventDefault();if(!contextGate.lose())return;showContextNotice();onContextPause();
+ });
+ renderer.domElement.addEventListener('webglcontextrestored',()=>{
+  if(!contextGate.restore())return;onContextResume();
+ });
  renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));
  renderer.setSize(stage.clientWidth,stage.clientHeight);
  renderer.shadowMap.enabled=true;
@@ -1047,11 +1059,8 @@ try{
   showPlay();
  }
  $("playEntry").hidden=false;
- renderer.domElement.addEventListener("webglcontextlost",e=>{
-  e.preventDefault();if(playing)stopPlay();$("playEntry").hidden=true;
-  $("mapFallback").style.display="flex";renderer.domElement.hidden=true;
- },{once:true});
- const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
+ // Context events are handled by the shared gate above.
+ const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!contextGate.ready()||!w||!h)return;
   for(const view of [camera,playerCamera]){view.aspect=w/h;view.updateProjectionMatrix();}
   renderer.setSize(w,h);
  };
@@ -1061,15 +1070,20 @@ try{
  function animate(time){
   requestAnimationFrame(animate);
   const dt=Math.min((time-lastTime)/1000||0,.10);lastTime=time;
-  if(!inView||document.hidden||renderer.domElement.hidden)return;
+  if(!inView||!contextGate.canDraw(document.hidden)||renderer.domElement.hidden)return;
   if(playing){playerFrame(dt);renderer.render(scene,playerCamera);}
   else{controls.update();renderer.render(scene,camera);}
  }
  const avatar=await avatarPromise;
  let warriorReflection=null;
- try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
- catch(error){console.warn('Warrior reflection unavailable',error);}
- addEventListener('pagehide',event=>{if(!event.persisted){warriorReflection?.dispose();primitives.dispose();worldArt.disposeSharedPrimitives();}});
+ function rebuildReflection(){
+  warriorReflection?.dispose();warriorReflection=null;avatar.setReflection(null);
+  if(!contextGate.ready())return;
+  try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
+  catch(error){console.warn('Warrior reflection unavailable',error);}
+ }
+ rebuildReflection();
+ addEventListener('pagehide',event=>{if(!event.persisted){contextGate.dispose();warriorReflection?.dispose();primitives.dispose();worldArt.disposeSharedPrimitives();}});
  const reducedStorm=matchMedia('(prefers-reduced-motion: reduce)').matches;
  let shadowState=null,environmentSeconds=0;
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
@@ -1100,7 +1114,7 @@ try{
   worldArt.setEnvironment(environment);
   worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
   worldArt.setVergeQuality(z,quality.level());
-  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats(),textures:worldArt.textureStats(),shaderWarmup};}
+  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats(),textures:worldArt.textureStats(),shaderWarmup,context:contextGate.stats()};}
   if(graphics.shadows)shadowState=shadowFrame(shadowState,x,z,dt,graphics.coarseShadows);
   if(graphics.shadows&&shadowState?.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);
@@ -1113,15 +1127,21 @@ try{
  },exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);
- const fit=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
+ const fit=()=>{if(!contextGate.ready()||!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
  new ResizeObserver(fit).observe(stage);fit();
- let contextLost=false,bootTimer;
- renderer.domElement.addEventListener('webglcontextlost',()=>{contextLost=true;mission.stop();$('cwBoot').hidden=true;$('cwHud').hidden=true;$('cwFallbackBack').hidden=false;},{once:true});
- $('cwBoot').textContent=currentLocale==='vi'?'CHƯ GIỚI · ĐANG CHUẨN BỊ ĐỒ HỌA':'CHƯ GIỚI · PREPARING GRAPHICS';
- try{
-  shaderWarmup=await warmEntryShaders(renderer,scene,mission.shaderCamera,new Promise(resolve=>{bootTimer=setTimeout(()=>resolve('timeout'),1500);}));
- }finally{clearTimeout(bootTimer);}
- if(!contextLost){$('cwBoot').hidden=true;mission.start();}
+ let bootReady=false,bootTimer;
+ function startIfReady(){if(!bootReady||!contextGate.ready())return;mission.resumeContext();boot.hidden=true;mission.start();}
+ onContextPause=()=>{mission.pauseContext();quality.reset();if(window.__cwQA)window.__cwQA.context=contextGate.stats();};
+ onContextResume=()=>{
+  rebuildReflection();quality.reset();applyGraphics();fit();startIfReady();
+ };
+ if(!contextGate.ready()){onContextPause();showContextNotice();shaderWarmup='context-lost';}
+ else{
+  boot.textContent=currentLocale==='vi'?'CHƯ GIỚI · ĐANG CHUẨN BỊ ĐỒ HỌA':'CHƯ GIỚI · PREPARING GRAPHICS';
+  try{shaderWarmup=await warmEntryShaders(renderer,scene,mission.shaderCamera,new Promise(resolve=>{bootTimer=setTimeout(()=>resolve('timeout'),1500);}));}
+  finally{clearTimeout(bootTimer);}
+ }
+ bootReady=true;startIfReady();
 }catch(e){$('cwBoot').hidden=true;$('mapFallback').style.display='flex';$('cwFallbackBack').hidden=false;console.warn('3D preview unavailable',e)}
 </script>
 </body></html>

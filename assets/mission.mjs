@@ -194,7 +194,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   if(destructionGPUReview&&!gpuAbort.signal.aborted){const r=await probeDestructionGPU({signal:gpuAbort.signal,collision:fragmentGPUReview,coupled:coupledGPUReview,...(coupledGPUReview?{steps:24,samples:1}:{})});if(!gpuAbort.signal.aborted)gpuDestruction=r;}
  })();
  const saved=localSave();
- let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=null,view=0,zoom=CAMERA_HOME,signature='',started=false,drag=null,suspended=false,frameId=0;
+ let run=resumeRun(saved),record=saved?JSON.stringify(saved):null,last=null,view=0,zoom=CAMERA_HOME,signature='',started=false,drag=null,suspended=false,contextPaused=false,frameId=0;
  let rollDirection=null,gait={moving:false,speed:0};
  const held=new Set(), touch=new Map(), keys={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
  const floor=new THREE.Mesh(new THREE.RingGeometry(.61,.75,48),new THREE.MeshBasicMaterial({color:0x85ffc2,side:THREE.DoubleSide,transparent:true,opacity:.9}));
@@ -385,7 +385,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   setBeat(run.step);
  };
  function key(e){
-  if(!started||e.ctrlKey||e.metaKey||e.altKey||!stage.contains(document.activeElement))return;
+  if(!started||suspended||contextPaused||e.ctrlKey||e.metaKey||e.altKey||!stage.contains(document.activeElement))return;
   const k=e.key.toLowerCase();
   if(k==='escape'){e.preventDefault();if(mapOpen)setMap(false);else if(bagOpen)setBag(false);else exit();return;}
   if(k==='m'&&mapReview&&!e.repeat){e.preventDefault();setMap(!mapOpen);return;}
@@ -410,8 +410,20 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  function doAction(kind){if(bagOpen||mapOpen)return;sound.unlock();const active=wildlifeCombat(),dodge=run.dodge,attack=run.attack,guard=run.guard;if(active&&!resources.canSpend(kind))return;if(comboReview)comboInput(run,combo,kind);else action(run,kind);if(kind==='guard'&&run.guard>guard)chargeResource('guard',active);if(kind==='dodge'&&run.dodge>dodge){chargeResource('dodge',active);rollDirection=dodgeDirection(currentMovement());velocity={x:0,z:0};if(Math.hypot(rollDirection.x,rollDirection.z)>.001)orient=headingFor(rollDirection.x,rollDirection.z);hitStop.reset();impactCamera.reset();sound.sfx('dodge');}if(kind==='attack'&&run.attack>attack){chargeResource('attack',active);if(!run.fight&&!run.lesson&&!run.choice&&!run.complete&&!run.open&&(crowd?.escortStrike(run,orient)||wildlife?.strike(run,orient,wildlifeEligible())))sound.sfx('interact');qaAttackStarts++;qaBladeSamples=[];qaStrikeSampling={frames:0,samples:0,maxPerFrame:0};sound.sfx(strikeCue());}}
  function recoverHere(){closeDialogue();crowd?.escortCancel();wildlife?.retreat();ailments?.clear();if(qa)qaRecoveries++;destruction?.reset();softBody?.reset();ragdoll?.reset();recover(run);view=orient=0;zoom=CAMERA_HOME;snap=true;damageFeedback.reset();effects.reset();clear();update();go();}
  const up=e=>held.delete(e.key.toLowerCase()),clear=()=>{held.clear();touch.clear();drag=null;rollDirection=null;gait={moving:false,speed:0};velocity={x:0,z:0};resetCombo(combo);hitStop.reset();impactCamera.reset();weaponTrail?.reset();weaponContact?.reset();};
+ function pauseContext(){
+  if(suspended||contextPaused)return false;
+  contextPaused=true;cancelAnimationFrame(frameId);frameId=0;last=null;
+  held.clear();touch.clear();drag=null;velocity={x:0,z:0};sound.setWeather(0);
+  crowd?.save();hud.inert=true;return true;
+ }
+ function resumeContext(){
+  if(suspended||!contextPaused)return false;
+  contextPaused=false;last=null;hud.inert=false;
+  if(started){signature='';update();go();frameId=requestAnimationFrame(frame);}
+  return true;
+ }
  function start(){
-  if(started)return;started=true;hud.hidden=false;
+  if(started||suspended||contextPaused)return;started=true;hud.hidden=false;
   window.addEventListener('keydown',sound.unlock,{passive:true});stage.addEventListener('pointerdown',sound.unlock,{passive:true});
   addEventListener('keydown',key);addEventListener('keyup',up);addEventListener('blur',clear);
   document.addEventListener('visibilitychange',()=>{last=null;if(document.hidden){clear();sound.setWeather(0);crowd?.save();}});
@@ -433,7 +445,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   go();update();frameId=requestAnimationFrame(frame);
  }
  function frame(time){
-  if(suspended)return;
+  if(suspended||contextPaused)return;
   frameId=requestAnimationFrame(frame);
   if(document.hidden){last=null;return;}
   const firstFrame=last===null;
@@ -578,5 +590,5 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   sound.setWeather(environment?.rain??0);
   if(environment?.thunder)sound.sfx('thunder');
  }
- return {start,shaderCamera:camera,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){closeDialogue();dialoguePanel.remove();questTracker.remove();escortPanel.remove();wildlifePanel.remove();characterPanel.remove();bag.remove();mapReview?.dispose();for(const mesh of lootMeshes)scene.remove(mesh);lootGeometry?.dispose();lootMaterial?.dispose();wildlifeReview?.dispose();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();sound.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeGear?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();worldArt?.disposeVerge?.();worldArt?.disposeWeather?.();}};
+ return {start,pauseContext,resumeContext,shaderCamera:camera,resize(w,h){camera.aspect=w/h;camera.updateProjectionMatrix();},stop(){if(suspended)return;suspended=true;closeDialogue();dialoguePanel.remove();questTracker.remove();escortPanel.remove();wildlifePanel.remove();characterPanel.remove();bag.remove();mapReview?.dispose();for(const mesh of lootMeshes)scene.remove(mesh);lootGeometry?.dispose();lootMaterial?.dispose();wildlifeReview?.dispose();phaseMeter.remove();gpuAbort.abort();suspended=true;cancelAnimationFrame(frameId);clear();weaponTrail?.dispose();effects.dispose();sound.dispose();ragdoll?.dispose();destruction?.dispose();softBody?.dispose();avatar.restoreRagdoll?.();avatar.disposeGear?.();avatar.disposeCloth?.();avatar.bodyReview?.dispose?.();crowd?.dispose();worldArt?.disposeWater?.();worldArt?.disposeVerge?.();worldArt?.disposeWeather?.();}};
 }
