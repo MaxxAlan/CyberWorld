@@ -1,0 +1,73 @@
+import {generateWorldLayout,villageHeight} from './world-generation.mjs';
+// A layout is loaded on demand. The caller owns the scene and this lease.
+export function worldRenderBudget(layout){
+ if(!layout)return null;
+ return {terrainVertices:layout.terrain?.grid**2||0,buildings:layout.plots?.length??0,rooms:layout.rooms?.length??0,tunnels:layout.tunnels?.length??0,portals:layout.portals.length};
+}
+export function createWorldScene(T,scene,id){
+ const layout=generateWorldLayout(id);if(!layout)return null;
+ const root=new T.Group();root.name='World layout preview: '+id;scene.add(root);
+ const geometries=new Set(),materials=new Set();
+ const own=g=>(geometries.add(g),g),mat=(color,roughness=.85)=>{const m=new T.MeshStandardMaterial({color,roughness});materials.add(m);return m;};
+ const palette={
+ 'jade-valley':[0x577450,0x665340,0x9c8062,0x3d544b],
+ 'pine-highland':[0x465c47,0x574c43,0x8e8878,0x41504a],
+ 'river-terrace':[0x69806b,0x74634e,0xa68c6d,0x425c65],
+ 'mist-forest':[0x45635a,0x5e5546,0x8d9c8c,0x3b5151],
+ 'amber-steppe':[0x98835d,0x87684b,0xb69a75,0x69533d],
+ 'snow-ridge':[0xb3c0c2,0x777c7f,0x9aa0a2,0x4f6673]
+ }[layout.biome];
+ const ground=mat(palette[0]),road=mat(palette[1]),wall=mat(palette[2]),roof=mat(palette[3]),wood=mat(0x55463a),stone=mat(0x6d7168),rune=mat(0xb69a63,.5),rock=mat(0x615a54),floor=mat(0x82766a);
+ const cube=own(new T.BoxGeometry(1,1,1)),cylinder=own(new T.CylinderGeometry(1,1,1,20)),roofGeometry=own(new T.CylinderGeometry(0,1,1,4,1));
+ const temp=new T.Object3D();
+ function batch(name,geometry,material,parts){
+  if(!parts.length)return;
+  const mesh=new T.InstancedMesh(geometry,material,parts.length);mesh.name=name;
+  for(let i=0;i<parts.length;i++){const p=parts[i];temp.position.set(p.x,p.y,p.z);temp.rotation.set(0,p.yaw??0,0);temp.scale.set(p.sx,p.sy,p.sz);temp.updateMatrix();mesh.setMatrixAt(i,temp.matrix);}
+  mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();root.add(mesh);return mesh;
+ }
+ const box=(x,y,z,sx,sy,sz,yaw=0)=>({x,y,z,sx,sy,sz,yaw});
+ const height=(x,z)=>layout.kind==='village'?villageHeight(layout.seed,x,z):0;
+ function strip(points,width){
+  const vertices=[],indices=[];
+  for(let i=1;i<points.length;i++){
+   const a=points[i-1],b=points[i],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);if(length<.01)continue;
+   const nx=-dz/length*width/2,nz=dx/length*width/2,steps=Math.max(1,Math.ceil(length/2));
+   for(let j=0;j<=steps;j++){const f=j/steps,x=a[0]+dx*f,z=a[1]+dz*f,k=vertices.length/3;for(const side of [-1,1]){const px=x+nx*side,pz=z+nz*side;vertices.push(px,height(px,pz)+.12,pz);}if(j>0)indices.push(k-2,k,k-1,k-1,k,k+1);}
+  }
+  const g=own(new T.BufferGeometry());g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));g.setIndex(indices);g.computeVertexNormals();return g;
+ }
+ if(layout.kind==='village'){
+  const {grid,spacing,heights}=layout.terrain,b=layout.bounds,verts=[],indices=[];
+  for(let iz=0;iz<grid;iz++)for(let ix=0;ix<grid;ix++){verts.push(b.minX+ix*spacing,heights[iz*grid+ix],b.minZ+iz*spacing);if(ix<grid-1&&iz<grid-1){const i=iz*grid+ix;indices.push(i,i+grid,i+1,i+1,i+grid,i+grid+1);}}
+  const g=own(new T.BufferGeometry());g.setAttribute('position',new T.Float32BufferAttribute(verts,3));g.setIndex(indices);g.computeVertexNormals();root.add(new T.Mesh(g,ground));
+  road.side=T.DoubleSide;
+  for(const p of layout.roads)root.add(new T.Mesh(strip(p.points,p.width),road));
+  const bodies=[],roofs=[],bases=[],doors=[];
+  for(const p of layout.plots){
+   const base=Math.min(...[-1,1].flatMap(sx=>[-1,1].map(sz=>height(p.x+sx*p.width/2,p.z+sz*p.depth/2))))-.1;
+   const foundation=Math.max(.25,p.y-base+.25);
+   bases.push(box(p.x,base+foundation/2,p.z,p.width+.35,foundation,p.depth+.35));
+   bodies.push(box(p.x,p.y+.15+p.height/2,p.z,p.width,p.height,p.depth));
+   roofs.push(box(p.x,p.y+.15+p.height+.8,p.z,(p.width+.8)/Math.SQRT2,1.6,(p.depth+.8)/Math.SQRT2,Math.PI/4));
+   const side=Math.sign(p.x);doors.push(box(p.x-side*(p.width/2+.03),p.y+1.15,p.z,.12,2,1.2));
+  }
+  batch('Foundations',cube,stone,bases);batch('Building walls',cube,wall,bodies);batch('Hipped roof proxies',roofGeometry,roof,roofs);batch('Doors',cube,wood,doors);
+ }else{
+  floor.side=T.DoubleSide;
+  for(const tunnel of layout.tunnels)root.add(new T.Mesh(strip(tunnel.points,tunnel.width),floor));
+  const chambers=[],outcrops=[];
+  for(const room of layout.rooms){
+   chambers.push(box(room.x,-.1,room.z,room.radius,.2,room.radius));
+   // Open cutaway, not an enclosed cave mesh: leave entrances unobstructed in review.
+   for(let i=0;i<12;i++){const a=i/12*Math.PI*2;outcrops.push(box(room.x+Math.cos(a)*room.radius,room.ceiling*.23,room.z+Math.sin(a)*room.radius,1.1,room.ceiling*.46,1.1,a));}
+  }
+  batch('Chamber floors',cylinder,floor,chambers);batch('Rock rim proxies',cube,rock,outcrops);
+ }
+ const piers=[],lintels=[];
+ for(const p of layout.portals){for(const dx of [-1.7,1.7])piers.push(box(p.x+dx,p.y+1.6,p.z,.55,3.2,.55));lintels.push(box(p.x,p.y+3.3,p.z,4,.5,.65));}
+ batch('Closed portal piers',cube,stone,piers);batch('Closed portal lintels',cube,rune,lintels);
+ batch('Spawn marker',cylinder,rune,[box(layout.spawn.x,layout.spawn.y+.2,layout.spawn.z,.7,.4,.7)]);
+ let disposed=false;
+ return {root,layout,stats(){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});return {...worldRenderBudget(layout),draws,instances,geometries:geometries.size,materials:materials.size,disposed};},dispose(){if(disposed)return;disposed=true;scene.remove(root);root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
+}

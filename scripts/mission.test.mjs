@@ -2235,3 +2235,11 @@ test('all 60 planned layouts generate deterministic bounded village and cave geo
  }
  assert.equal(seeds.size,60);assert.equal(generateWorldLayout('entry'),null);assert.equal(generateWorldLayout('unknown'),null);
 });
+
+test('world rendering budget describes one generated layout and rejects missing data',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {worldRenderBudget}=await import('../assets/world-render.mjs');
+ assert.deepEqual(worldRenderBudget(generateWorldLayout('village-01')),{terrainVertices:1089,buildings:24,rooms:0,tunnels:0,portals:3});
+ assert.deepEqual(worldRenderBudget(generateWorldLayout('cave-01')),{terrainVertices:0,buildings:0,rooms:5,tunnels:4,portals:1});
+ assert.equal(worldRenderBudget(null),null);
+});
