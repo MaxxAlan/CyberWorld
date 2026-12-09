@@ -344,6 +344,37 @@ export function entryWeatherPolicy(previous,rain){
  const intensity=Math.max(0,Math.min(1,Number.isFinite(rain)?rain:0));
  return {rain:intensity,retreat:previous?.retreat?intensity>.35:intensity>=.65};
 }
+// Authored covered bays outside the playable central corridor.
+export const ENTRY_SHELTERS=Object.freeze([32,55,65,82,94,121].flatMap((z,i)=>[-8.2,8.2].map((x,j)=>Object.freeze({id:'rain-bay-'+(i*2+j+1),x,z}))));
+export function entryShelterSlots(shelters=ENTRY_SHELTERS){
+ return shelters.flatMap(s=>[-.65,.65].flatMap(dx=>[-.60,.60].map(dz=>({id:s.id+':'+dx+':'+dz,shelter:s.id,x:s.x+dx,z:s.z+dz}))));
+}
+// Reserve individual slots, with the same side and local patrol constraints
+// as the navigation controller. Unreachable bays are never promised.
+export function assignEntryShelters(actors,graph,minute,slots,nav,previous=new Map()){
+ const assigned=new Map(),used=new Set();
+ if(!nav)return assigned;
+ const eligible=actors.filter(a=>a.navActive!==false&&a.role!=='guard'&&graph.schedule(a.id,minute)!=='rest').sort((a,b)=>a.id.localeCompare(b.id));
+ const byId=new Map(slots.map(s=>[s.id,s]));
+ const local=(a,s)=>s&&Math.sign(s.x)===Math.sign(a.homeX)&&Math.abs(s.z-a.homeZ)<=3&&nav.free(nav.id(s.x,s.z));
+ const reachable=(a,s)=>{
+  if(!local(a,s))return false;
+  const path=nav.path(nav.id(a.x,a.z),nav.id(s.x,s.z),128);
+  return !!path&&path.route.every(([x,z])=>Math.sign(x)===Math.sign(a.homeX)&&Math.abs(z-a.homeZ)<=3);
+ };
+ for(const a of eligible){
+  const s=byId.get(previous.get(a.id)?.id);
+  if(s&&!used.has(s.id)&&local(a,s)){assigned.set(a.id,s);used.add(s.id);}
+ }
+ for(const a of eligible){
+  if(assigned.has(a.id))continue;
+  const candidates=slots.filter(s=>!used.has(s.id)&&local(a,s))
+   .sort((s,t)=>Math.hypot(s.x-a.x,s.z-a.z)-Math.hypot(t.x-a.x,t.z-a.z)||s.id.localeCompare(t.id));
+  const s=candidates.find(s=>reachable(a,s));
+  if(s){assigned.set(a.id,s);used.add(s.id);}
+ }
+ return assigned;
+}
 // Rule-based decision layer consuming explicit graph context, not an LLM.
 export function decideEntryNPC(context,actor,player,minute,weather=null){
  const {profile,schedule,memories}=context;
@@ -354,7 +385,7 @@ export function decideEntryNPC(context,actor,player,minute,weather=null){
  const workShift={herbalist:.6,smith:-.6,merchant:.8,carpenter:-.8,farmer:1,scribe:-.4,cook:.4,weaver:-1};
  let action=schedule,target=[x,z],moving=true;
  if(distance<1.6){action='give-way';target=[x,z];}
- else if(weather?.retreat&&profile.occupation!=='guard'&&schedule!=='rest'){action='rain-retreat';target=[x,z];}
+ else if(weather?.retreat&&profile.occupation!=='guard'&&schedule!=='rest'){const slot=weather.shelters?.get(actor.id);action=slot?'rain-shelter':'rain-retreat';target=slot?[slot.x,slot.z]:[x,z];}
  else if(distance<3&&recent&&schedule!=='rest'){action='acknowledge';target=[actor.x,actor.z];moving=false;}
  else if(schedule==='patrol'||schedule==='watch'){target=[x+side*.15,z+(schedule==='watch'?.4:1.3)*Math.sin(minute*.15+phase)];}
  else if(schedule==='work'){target=[x+side*.25,z+(workShift[profile.occupation]??0)];}
@@ -371,7 +402,7 @@ export function updateEntryDecisions(graph,actors,player,minute,weather=null){
   const context=graph.context(a.id,minute);
   if(!context)continue;
   const next=decideEntryNPC(context,a,player,minute,weather);
-  if(a.decision?.action!==next.action){changed++;graph.remember(a.id,{kind:'behavior',subject:a.id,minute});a.replanAt=0;a.path=[];}
+  if(a.decision?.action!==next.action||next.action==='rain-shelter'&&(a.decision.target[0]!==next.target[0]||a.decision.target[1]!==next.target[1])){changed++;graph.remember(a.id,{kind:'behavior',subject:a.id,minute});a.replanAt=0;a.path=[];}
   a.decision=next;counts[next.action]=(counts[next.action]??0)+1;
   if(next.recognizesPlayer)recognized++;
  }
@@ -398,6 +429,7 @@ export function entryNPCDialogue(context,topic='greet',locale='en',decision=null
  if(topic==='greet')line=vi?(known?'Lại gặp lữ khách rồi.':'Chào lữ khách.'):(known?'Good to see you again, traveler.':'Greetings, traveler.');
  if(topic==='work')line=vi?'Tôi là '+occupation+'. Hiện tôi đang '+(schedules[context.schedule]??'chờ')+'.':'I am a '+occupation+'. My current duty is '+context.schedule+'.';
  if(topic==='work'&&decision?.action==='rain-retreat')line=vi?'Trời đang mưa lớn. Tôi đang quay về khu vực nhà mình.':'It is raining heavily. I am returning to my home area.';
+ if(topic==='work'&&decision?.action==='rain-shelter')line=vi?'Tôi đang tới mái che ven đường cho đến khi mưa ngớt.':'I am heading to a covered bay until the rain eases.';
  if(topic==='place')line=vi?'Tôi sống ở khu '+district+'.':'I live in the '+district+' district.';
  if(topic==='memory')line=vi?(known?'Tôi nhớ chúng ta từng trò chuyện.':'Chúng ta chưa từng trò chuyện trước đây.'):(known?'I remember our earlier conversation.':'We have not spoken before.');
  return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};

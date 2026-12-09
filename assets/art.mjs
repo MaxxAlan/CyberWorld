@@ -1,4 +1,5 @@
 import {makeFluidGrid,createHybridFluid,createPhysicsLOD} from './physics-webgpu.mjs';
+import {ENTRY_SHELTERS,entryShelterSlots} from './rules.mjs';
 // Deterministic verge placement. Keep vegetation outside the largest playable
 // corridor, the vocation courtyard and the White Gate crossing.
 export function vergeLayout(count=720){
@@ -642,8 +643,19 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  function stepVerge(dt){windTime.value=(windTime.value+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)))%3600;}
  function vergeStats(){return {sectors:sectors.length,draws:vergeDraws.length,plants:sectors.reduce((n,s)=>n+s.items.length,0),wind:windStrength.value>0};}
  function disposeVerge(){for(const draw of vergeDraws){scene.remove(draw);draw.dispose?.();}blades.dispose();stemGeometry.dispose();bloomGeometry.dispose();grassMat.dispose();bloomMaterial.dispose();}
+ // Covered roadside rest bays, using existing stone and roof materials.
+ const bayPosts=[],bayRoofs=[],bayBases=[];
+ for(const bay of ENTRY_SHELTERS){
+  const {x,z}=bay,y=terrainH(x,z);
+  bayBases.push([x,y+.035,z,3.2,.07,3]);
+  for(const dx of [-1.5,1.5])for(const dz of [-1.4,1.4])bayPosts.push([x+dx,terrainH(x+dx,z+dz)+1.15,z+dz,.10,2.3,.10]);
+  bayRoofs.push([x,y+2.42,z,3.45,.17,3.25]);
+ }
+ batch('Rain bays | raised stone pads',new T.BoxGeometry(1,1,1),terraceMat,bayBases);
+ batch('Rain bays | posts',new T.BoxGeometry(1,1,1),timber,bayPosts,true);
+ batch('Rain bays | covered roofs',new T.BoxGeometry(1,1,1),roofMaterial,bayRoofs,true);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},setEnvironment,setWeather,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),setEnvironment,setWeather,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

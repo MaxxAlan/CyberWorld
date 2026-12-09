@@ -1613,3 +1613,19 @@ test('NPC rain retreat has hysteresis, preserves guard duty and resumes schedule
  result=rules.updateEntryDecisions(graph,actors,null,481,weather);assert.equal(result.counts.work,1);
  assert.equal(rules.entryWeatherPolicy(weather,NaN).rain,0);
 });
+
+test('covered bay assignments reserve unique slots and keep guard duty',()=>{
+ const slots=rules.entryShelterSlots([{id:'bay',x:8.2,z:32}]);
+ assert.equal(slots.length,4);assert.equal(new Set(slots.map(s=>s.id)).size,4);
+ const actors=Array.from({length:6},(_,i)=>({id:'npc-'+i,role:i===0?'guard':'resident',x:8.2,z:32,homeX:8.2,homeZ:32,navActive:true}));
+ const graph=rules.createEntryKnowledgeGraph(actors);
+ const nav={id:(x,z)=>[x,z],free:()=>true,path:(start,end)=>({route:[start,end]})};
+ const assigned=rules.assignEntryShelters(actors,graph,480,slots,nav);
+ assert.equal(assigned.size,4);assert.equal(assigned.has('npc-0'),false);
+ assert.equal(new Set([...assigned.values()].map(s=>s.id)).size,4);
+ assert.deepEqual(rules.assignEntryShelters(actors,graph,480,slots,nav,assigned),assigned);
+ assert.equal(rules.assignEntryShelters(actors,graph,0,slots,nav,assigned).size,0);
+ assert.equal(rules.assignEntryShelters(actors,graph,480,slots,{...nav,path:()=>null}).size,0);
+ const result=rules.updateEntryDecisions(graph,actors,null,480,{retreat:true,shelters:assigned});
+ assert.equal(result.counts['rain-shelter'],4);assert.equal(result.counts['rain-retreat'],1);
+});
