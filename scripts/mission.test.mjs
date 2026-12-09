@@ -142,6 +142,25 @@ test('avatar one-shot animation priorities and timing match combat rules',async(
  action(r,'dodge');assert.deepEqual(avatarMotion(r,true),{name:'Roll',duration:r.dodge});
  tick(r,.6);assert.equal(avatarMotion(r,false).name,'Idle');
 });
+test('avatar transition preserves full weight on the first pose and same-clip combo restart',async()=>{
+ const {transitionAvatarAction}=await import('../assets/avatar.mjs');
+ const T={LoopOnce:1,LoopRepeat:2};
+ const make=()=>{const calls=[];const action={calls};for(const method of ['fadeOut','reset','setEffectiveWeight','setLoop','setDuration','setEffectiveTimeScale','fadeIn','play'])action[method]=(...args)=>{calls.push([method,...args]);return action;};return action;};
+ const idle=make(),strike=make(),motion={name:'Run_swordAttack',duration:.28};
+ assert.equal(transitionAvatarAction(null,idle,{name:'Idle',duration:null},T),idle);
+ assert.ok(!idle.calls.some(([method])=>method==='fadeIn'));
+ assert.equal(transitionAvatarAction(idle,strike,motion,T),strike);
+ assert.ok(idle.calls.some(([method,time])=>method==='fadeOut'&&time===.045));
+ assert.ok(strike.calls.some(([method,time])=>method==='fadeIn'&&time===.045));
+ strike.calls.length=0;
+ assert.equal(transitionAvatarAction(strike,strike,motion,T),strike);
+ assert.equal(strike.calls.length,0);
+ assert.equal(transitionAvatarAction(strike,strike,motion,T,true),strike);
+ assert.ok(strike.calls.some(([method])=>method==='reset'));
+ assert.ok(strike.calls.some(([method,value])=>method==='setEffectiveWeight'&&value===1));
+ assert.ok(strike.calls.some(([method,value])=>method==='setDuration'&&value===.28));
+ assert.ok(!strike.calls.some(([method])=>method==='fadeIn'||method==='fadeOut'));
+});
 test('cape shoulders stay anchored while the hem responds to movement',async()=>{
  const {capePoint}=await import('../assets/avatar.mjs');
  assert.deepEqual(capePoint(.5,0,0,0),capePoint(.5,0,2,1));
