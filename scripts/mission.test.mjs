@@ -2438,3 +2438,17 @@ test('entry graphics quality budgets change presentation without changing simula
  assert.equal(q.level(),'low');assert.equal(entryQualityBudget(q.level()).shadows,false);
  q.setMode('high');assert.equal(entryQualityBudget(q.level()).rainFraction,1);
 });
+
+test('vegetation quality bounds instance counts with nested distance tiers',async()=>{
+ const {vergeQualityCount}=await import('../assets/world-streaming.mjs');
+ for(const kind of ['grass','flower'])for(const distance of [0,18,19,30,42,48,66,96,97]){
+  const low=vergeQualityCount(100,kind,distance,'low'),medium=vergeQualityCount(100,kind,distance,'medium'),high=vergeQualityCount(100,kind,distance,'high');
+  assert.ok(low<=medium&&medium<=high&&high<=100);
+ }
+ assert.equal(vergeQualityCount(100,'grass',0,'low'),35);
+ assert.equal(vergeQualityCount(100,'grass',20,'low'),18);
+ assert.equal(vergeQualityCount(100,'flower',0,'low'),0);
+ assert.equal(vergeQualityCount(100,'grass',97,'high'),0);
+ assert.equal(vergeQualityCount(10,'grass',NaN),0);
+ assert.equal(vergeQualityCount(-1,'grass',0),0);
+});

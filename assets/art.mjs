@@ -1,3 +1,4 @@
+import {vergeQualityCount} from './world-streaming.mjs';
 import {makeFluidGrid,createHybridFluid,createPhysicsLOD} from './physics-webgpu.mjs';
 import {ENTRY_SHELTERS,entryShelterSlots,entryClockHour,ENTRY_START_MINUTE,ENTRY_MINUTES_PER_SECOND} from './rules.mjs';
 // Deterministic verge placement. Keep vegetation outside the largest playable
@@ -540,7 +541,8 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
     #endif`);
  };
  grassMat.customProgramCacheKey=()=> 'cw-verge-wind-v1';
- const sectors=vergeSectors(vergeLayout()),vergeDraws=[];
+ const sectors=vergeSectors(vergeLayout()),vergeDraws=[],vergeBatches=[];
+ let vergeKey='',vergeUpdates=0;
  const stemGeometry=new T.CylinderGeometry(.65,1,1,5),bloomGeometry=new T.IcosahedronGeometry(1,0);
  const bloomMaterial=new T.MeshStandardMaterial({color:0xffffff,roughness:.8});
  for(const sector of sectors){
@@ -560,6 +562,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    const draw=batch('Pilgrim road | '+name+' | '+sector.key,geometry,material,list);
    draw.computeBoundingSphere();draw.boundingSphere.radius+=.2;
    vergeDraws.push(draw);
+   vergeBatches.push({draw,capacity:list.length,kind:name==='grass tufts'?'grass':'flower',centerZ:Number(sector.key.split(':')[1])*24+12});
   }
  }
  // A bounded camera-near rain volume uses one draw and analytic GPU motion.
@@ -646,7 +649,19 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   windStrength.value=reducedWind?0:frame.wind;
  }
  function stepVerge(dt){windTime.value=(windTime.value+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)))%3600;}
- function vergeStats(){return {sectors:sectors.length,draws:vergeDraws.length,plants:sectors.reduce((n,s)=>n+s.items.length,0),wind:windStrength.value>0};}
+ function setVergeQuality(z,level='high'){
+  if(!Number.isFinite(z))return false;
+  const cell=Math.floor(z/4),key=level+':'+cell;if(key===vergeKey)return false;vergeKey=key;vergeUpdates++;
+  const center=cell*4+2;
+  for(const b of vergeBatches){
+   // Distance to sector edge, not center: retain detail near sector boundaries.
+   const distance=Math.max(0,Math.abs(center-b.centerZ)-12);
+   b.draw.count=vergeQualityCount(b.capacity,b.kind,distance,level);
+   b.draw.visible=b.draw.count>0;
+  }
+  return true;
+ }
+ function vergeStats(){return {sectors:sectors.length,draws:vergeDraws.length,plants:sectors.reduce((n,s)=>n+s.items.length,0),wind:windStrength.value>0,activeDraws:vergeBatches.filter(b=>b.draw.visible).length,activeInstances:vergeBatches.reduce((n,b)=>n+b.draw.count,0),capacity:vergeBatches.reduce((n,b)=>n+b.capacity,0),qualityUpdates:vergeUpdates};}
  function disposeVerge(){for(const draw of vergeDraws){scene.remove(draw);draw.dispose?.();}blades.dispose();stemGeometry.dispose();bloomGeometry.dispose();grassMat.dispose();bloomMaterial.dispose();}
  // Covered roadside rest bays, using existing stone and roof materials.
  const bayPosts=[],bayRoofs=[],bayBases=[];
@@ -661,6 +676,6 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  batch('Rain bays | covered roofs',new T.BoxGeometry(1,1,1),roofMaterial,bayRoofs,true);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,setVergeQuality,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

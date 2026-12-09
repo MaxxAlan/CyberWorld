@@ -1099,7 +1099,8 @@ try{
   scene.fog.density=environment.fogDensity;
   worldArt.setEnvironment(environment);
   worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
-  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio()};}
+  worldArt.setVergeQuality(z,quality.level());
+  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats()};}
   if(graphics.shadows)shadowState=shadowFrame(shadowState,x,z,dt,graphics.coarseShadows);
   if(graphics.shadows&&shadowState?.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);

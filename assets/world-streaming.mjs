@@ -44,3 +44,14 @@ export function entryQualityBudget(level){
  level==='high'?{shadows:true,coarseShadows:false,rainFraction:1,splashes:true}:
  {shadows:true,coarseShadows:true,rainFraction:.5,splashes:true};
 }
+
+// Count-only vegetation LOD: nested deterministic prefixes, no GPU buffer rebuild.
+export function vergeQualityCount(capacity,kind,distance,level='high'){
+ if(!Number.isInteger(capacity)||capacity<0||!Number.isFinite(distance))return 0;
+ const flower=kind!=='grass';
+ const near=level==='low'?18:level==='medium'?30:48;
+ const far=level==='low'?42:level==='medium'?66:96;
+ const density=level==='low'?(flower?0:.35):level==='medium'?(flower?.5:.65):1;
+ const scale=distance<=near?density:distance<=far?density*.5:0;
+ return Math.min(capacity,Math.ceil(capacity*scale));
+}
