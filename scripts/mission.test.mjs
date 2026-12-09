@@ -2211,3 +2211,27 @@ test('world registry has stable 30 village and 30 cave addresses, but planned po
  assert.deepEqual(worldPortalAccess('entry','cave-30',true),{ok:false,reason:'not-connected'});
  assert.equal(worldMap('missing'),null);
 });
+
+test('all 60 planned layouts generate deterministic bounded village and cave geometry',async()=>{
+ const {WORLD_MAPS,worldMapNeighbors}=await import('../assets/world-map.mjs');
+ const {generateWorldLayout,worldLayoutSummary}=await import('../assets/world-generation.mjs');
+ const seeds=new Set();
+ for(const node of WORLD_MAPS.filter(n=>n.kind!=='entry')){
+  const layout=generateWorldLayout(node.id);assert.deepEqual(layout,generateWorldLayout(node.id));seeds.add(layout.seed);
+  const summary=worldLayoutSummary(layout);assert.equal(layout.status,'layout-only');
+  assert.equal(summary.portals,worldMapNeighbors(node.id).length);
+  for(const p of layout.portals){assert.ok(p.x>=layout.bounds.minX&&p.x<=layout.bounds.maxX);assert.ok(p.z>=layout.bounds.minZ&&p.z<=layout.bounds.maxZ);assert.equal(p.status,'planned');}
+  if(node.kind==='village'){
+   assert.equal(summary.terrainSamples,1089);assert.equal(summary.plots,24);assert.equal(summary.roads,2);
+   assert.ok(layout.terrain.heights.every(Number.isFinite));
+   for(const p of layout.plots){assert.ok(Math.abs(p.x)-p.width/2>3);assert.ok(Math.abs(p.z)-p.depth/2>2.5);}
+   for(let i=0;i<layout.plots.length;i++)for(let j=i+1;j<layout.plots.length;j++){
+    const a=layout.plots[i],b=layout.plots[j];assert.ok(Math.abs(a.x-b.x)>=(a.width+b.width)/2||Math.abs(a.z-b.z)>=(a.depth+b.depth)/2);
+   }
+  }else{
+   assert.equal(summary.rooms,5);assert.equal(summary.tunnels,4);
+   for(const tunnel of layout.tunnels){assert.ok(layout.rooms.some(r=>r.id===tunnel.from));assert.ok(layout.rooms.some(r=>r.id===tunnel.to));}
+  }
+ }
+ assert.equal(seeds.size,60);assert.equal(generateWorldLayout('entry'),null);assert.equal(generateWorldLayout('unknown'),null);
+});

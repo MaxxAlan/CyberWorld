@@ -1,5 +1,6 @@
 import {entryMapProjection,entryMapGuide} from './rules.mjs';
 import {WORLD_REGIONS,WORLD_MAPS,worldMap,worldMapNeighbors,worldMapRoute,worldMapStats} from './world-map.mjs';
+import {generateWorldLayout,worldLayoutSummary} from './world-generation.mjs';
 const districtNames={awakening:['Khởi nguyên','Awakening'],training:['Luyện võ','Training'],ravine:['Khe núi','Ravine'],instructor:['Giáo quan','Instructor'],garden:['Vườn sương','Mist garden'],gate:['Cổng Trắng','White Gate']};
 const colors={waypoint:'#f4d394',district:'#a9b6a2',checkpoint:'#8dafa3',objective:'#ffd37c',npc:'#a5b9b0',merchant:'#e8b16c',caravan:'#e4a765',habitat:'#d97979',quest:'#a9e28b',loot:'#b8a0f0',player:'#e8f7ff'};
 export function createEntryMapReview(hud,locale){
@@ -24,12 +25,37 @@ export function createEntryMapReview(hud,locale){
  for(const region of [{id:'entry',index:0},...WORLD_REGIONS]){const o=document.createElement('option');o.value=region.id;o.textContent=region.index?(vi?'Vùng quy hoạch ':'Planned region ')+region.index:mapName(WORLD_MAPS[0]);regionSelect.append(o);}
  function showDetail(){
   const node=worldMap(mapSelect.value);if(!node)return;
+  const layout=generateWorldLayout(node.id),summary=worldLayoutSummary(layout);
   const status=document.createElement('strong');status.textContent=mapName(node)+' · '+(node.status==='playable'?(vi?'Có thể chơi':'Playable'):(vi?'Chưa xây dựng':'Not built'));
   const adjacent=document.createElement('p');adjacent.textContent=(vi?'Kết nối quy hoạch: ':'Planned connections: ')+worldMapNeighbors(node.id).map(l=>mapName(worldMap(l.to))).join(' · ');
   const path=document.createElement('p'),route=worldMapRoute('entry',node.id,{planning:true});
   path.textContent=(vi?'Tuyến dự kiến: ':'Planned route: ')+(route?.map(id=>mapName(worldMap(id))).join(' → ')??'—');
   const note=document.createElement('p');note.textContent=vi?'Chỉ xem quy hoạch; cổng chưa được mở.':'Planning preview only; portals are not open.';
   detail.replaceChildren(status,adjacent,path,note);
+  if(layout){
+   const preview=document.createElement('canvas');preview.className='cwLayoutPreview';preview.width=340;preview.height=260;preview.setAttribute('role','img');preview.setAttribute('aria-label',vi?'Sơ đồ bố cục sinh tự động':'Generated layout schematic');
+   const info=document.createElement('p');info.textContent='Seed '+summary.seed+' · '+summary.biome+' · '+(layout.kind==='village'?(vi?'24 lô công trình':'24 building plots'):(vi?'5 buồng hang · 4 đường hầm':'5 chambers · 4 tunnels'));
+   detail.append(info,preview);drawGenerated(preview,layout);
+  }
+ }
+ function drawGenerated(canvas,layout){
+  const ctx=canvas.getContext('2d');if(!ctx)return;
+  const w=canvas.width,h=canvas.height,project=(x,z)=>entryMapProjection({x,z},layout.bounds,w,h,12);
+  ctx.fillStyle='#102522';ctx.fillRect(0,0,w,h);
+  if(layout.kind==='village'){
+   const {grid,spacing,heights}=layout.terrain;
+   for(let iz=0;iz<grid-1;iz++)for(let ix=0;ix<grid-1;ix++){
+    const a=project(layout.bounds.minX+ix*spacing,layout.bounds.minZ+iz*spacing),v=heights[iz*grid+ix],shade=Math.round(47+v*7);
+    ctx.fillStyle='rgb('+Math.max(12,shade-17)+','+Math.max(30,shade+16)+','+Math.max(20,shade-3)+')';ctx.fillRect(a.x,a.y-a.scale*spacing,a.scale*spacing+1,a.scale*spacing+1);
+   }
+  }
+  const line=(road,color)=>{ctx.strokeStyle=color;ctx.lineWidth=project(0,0).scale*road.width;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();road.points.forEach(([x,z],i)=>{const p=project(x,z);if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y);});ctx.stroke();};
+  for(const road of layout.roads??[])line(road,'#8b8166');
+  for(const tunnel of layout.tunnels??[])line(tunnel,'#706a62');
+  for(const room of layout.rooms??[]){const p=project(room.x,room.z);ctx.fillStyle=room.kind==='sanctum'?'#9c7761':'#82786a';ctx.beginPath();ctx.arc(p.x,p.y,room.radius*p.scale,0,Math.PI*2);ctx.fill();}
+  for(const plot of layout.plots??[]){const p=project(plot.x,plot.z);ctx.fillStyle=plot.kind==='house'?'#b6a083':'#c8b279';ctx.fillRect(p.x-plot.width*p.scale/2,p.y-plot.depth*p.scale/2,plot.width*p.scale,plot.depth*p.scale);}
+  for(const portal of layout.portals){const p=project(portal.x,portal.z);ctx.strokeStyle='#e4c57d';ctx.lineWidth=2;ctx.strokeRect(p.x-4,p.y-4,8,8);}
+  const p=project(layout.spawn.x,layout.spawn.z);ctx.fillStyle='#bce9c0';ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fill();
  }
  function showRegion(){mapSelect.replaceChildren();for(const node of WORLD_MAPS.filter(n=>regionSelect.value==='entry'?n.id==='entry':n.region===regionSelect.value)){const o=document.createElement('option');o.value=node.id;o.textContent=mapName(node);mapSelect.append(o);}showDetail();}
  regionSelect.onchange=showRegion;mapSelect.onchange=showDetail;showRegion();
