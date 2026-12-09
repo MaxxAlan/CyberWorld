@@ -2637,6 +2637,15 @@ test('village markets conserve coins and goods, price scarcity and migrate old s
  for(let i=0;i<100;i++){assert.equal(e.advance(24),24);const s=e.stats();for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);assert.equal(s.money,36000);assert.ok(e.snapshot().coins.every(r=>r.balance>=0));}
  const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);assert.equal(JSON.stringify(fresh.snapshot()),raw);
  const bad=JSON.parse(raw);bad.coins[0].balance++;assert.equal(fresh.restore(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.snapshot()),raw);
- const old=JSON.parse(raw);old.version=1;delete old.coins;delete old.tradeValue;delete old.tradeCount;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().money,36000);assert.equal(fresh.stats().tradeValue,0);
+ const old=createVillageEconomy().snapshot();old.version=1;delete old.pending;delete old.coins;delete old.tradeValue;delete old.tradeCount;assert.equal(fresh.restore(JSON.stringify(old)),true);assert.equal(fresh.stats().money,36000);assert.equal(fresh.stats().tradeValue,0);
  assert.ok(e.stats().tradeCount>0);assert.ok(e.stats().transferred.medicine>0);
+});
+
+test('village shipments reserve stock and escrow and settle once after reload',async()=>{
+ const {createVillageEconomy,VILLAGE_GOODS}=await import('../assets/world-map.mjs');
+ const e=createVillageEconomy();e.advance(1);assert.ok(e.shipments().length>0);assert.equal(e.stats().tradeCount,0);
+ const raw=JSON.stringify(e.snapshot()),fresh=createVillageEconomy();assert.equal(fresh.restore(raw),true);
+ e.advance(1);fresh.advance(1);assert.deepEqual(e.snapshot(),fresh.snapshot());
+ const bad=JSON.parse(raw);bad.pending.push(bad.pending[0]);assert.equal(fresh.restore(JSON.stringify(bad)),false);
+ for(let i=0;i<100;i++){e.advance(24);const s=e.stats();assert.equal(s.money,36000);assert.ok(s.shipments<=116);for(const g of VILLAGE_GOODS)assert.equal(s.total[g],1800+s.produced[g]-s.consumed[g]);}
 });
