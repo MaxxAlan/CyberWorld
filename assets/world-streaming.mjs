@@ -68,3 +68,12 @@ export function createStaticGeometryPool(factories){
  }
  return {get,stats:()=>({unique:entries.size,hits,misses,disposed}),dispose(){if(disposed)return;disposed=true;for(const g of entries.values())g.dispose();entries.clear();}};
 }
+
+export function worldTextureBudget(level){
+ const scale=level==='low'?.5:level==='medium'?.75:1;
+ return {scale,anisotropy:level==='low'?1:level==='medium'?2:4};
+}
+export function createGeometryVariants(clone,transform){
+ const variants=new Map();let disposed=false;
+ return {get(source){if(disposed)throw Error('Geometry variants disposed');if(variants.has(source))return variants.get(source);const copy=clone(source);try{transform(copy);}catch(e){copy.dispose();throw e;}variants.set(source,copy);return copy;},stats:()=>({unique:variants.size,disposed}),dispose(){if(disposed)return;disposed=true;for(const copy of variants.values())copy.dispose();variants.clear();}};
+}

@@ -920,7 +920,7 @@ try{
   const g=new THREE.ExtrudeGeometry(shape,{depth:.12,bevelEnabled:true,bevelSegments:1,steps:1,bevelSize:.025,bevelThickness:.025});
   const o=addMesh("Broken gate approach flagstone",g,sand,[x,.16,z]);o.rotation.x=-Math.PI/2;
  }
- const worldArt=dressWorld({THREE,scene,stone2,stone,basalt,gold,jadeGlow,gpuWater:new URLSearchParams(location.search).get('gpuWater')==='1'});
+ const worldArt=dressWorld({THREE,scene,stone2,stone,basalt,gold,jadeGlow,textureQuality:quality.level(),gpuWater:new URLSearchParams(location.search).get('gpuWater')==='1'});
  {const door=box("Entry to first region | shadowed inner depth",0,2.43,145.7,5.9,4.86,.18,darkStone);door.material=darkStone;}
  for(const [i,c] of [0xddd5be,0xb94e3c,0xc99f4f,0x8d68ad,0x4c9387,0x171c1a].entries()){
   const material=mat(c,.65,.12),x=-25+i*10;
@@ -1100,7 +1100,7 @@ try{
   worldArt.setEnvironment(environment);
   worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
   worldArt.setVergeQuality(z,quality.level());
-  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats()};}
+  if(window.__cwQA){window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};window.__cwQA.quality={...quality.stats(),...graphics,pixelRatio:renderer.getPixelRatio(),vegetation:worldArt.vergeStats(),primitives:primitives.stats(),textures:worldArt.textureStats()};}
   if(graphics.shadows)shadowState=shadowFrame(shadowState,x,z,dt,graphics.coarseShadows);
   if(graphics.shadows&&shadowState?.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);

@@ -2463,3 +2463,15 @@ test('static primitive pool shares exact geometry keys and owns disposal once',a
  assert.throws(()=>pool.get('box',NaN));assert.throws(()=>pool.get('toString',1));
  pool.dispose();pool.dispose();assert.equal(disposed,3);assert.equal(pool.stats().unique,0);assert.throws(()=>pool.get('box',1,2,3));
 });
+
+test('world texture budgets and cloned UV variants preserve shared source geometry',async()=>{
+ const {worldTextureBudget,createGeometryVariants}=await import('../assets/world-streaming.mjs');
+ assert.deepEqual(worldTextureBudget('low'),{scale:.5,anisotropy:1});
+ assert.deepEqual(worldTextureBudget('medium'),{scale:.75,anisotropy:2});
+ assert.deepEqual(worldTextureBudget('high'),{scale:1,anisotropy:4});
+ let copies=0,disposed=0;const source={uv:'original'},other={uv:'other'};
+ const variants=createGeometryVariants(g=>({...g,id:++copies,dispose(){disposed++;}}),g=>{g.uv='projected';});
+ const copy=variants.get(source);assert.equal(copy.uv,'projected');assert.equal(source.uv,'original');assert.equal(variants.get(source),copy);
+ assert.notEqual(variants.get(other),copy);assert.equal(copies,2);
+ variants.dispose();variants.dispose();assert.equal(disposed,2);assert.equal(variants.stats().unique,0);assert.throws(()=>variants.get(source));
+});

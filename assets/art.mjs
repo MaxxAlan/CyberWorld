@@ -1,4 +1,4 @@
-import {vergeQualityCount} from './world-streaming.mjs';
+import {vergeQualityCount,worldTextureBudget,createGeometryVariants} from './world-streaming.mjs';
 import {makeFluidGrid,createHybridFluid,createPhysicsLOD} from './physics-webgpu.mjs';
 import {ENTRY_SHELTERS,entryShelterSlots,entryClockHour,ENTRY_START_MINUTE,ENTRY_MINUTES_PER_SECOND} from './rules.mjs';
 // Deterministic verge placement. Keep vegetation outside the largest playable
@@ -101,7 +101,7 @@ export function poolGridCell(pool,x,z,cols,rows){
  return [Math.max(0,Math.min(cols-1,Math.round((inv(u,v)+1)*.5*(cols-1)))),Math.max(0,Math.min(rows-1,Math.round((inv(v,u)+1)*.5*(rows-1))))];
 }
 // Original, reusable meshes for the public prototype. No private Unreal assets.
-export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuWater=false}){
+export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuWater=false,textureQuality='high'}){
  const seed=(()=>{let s=92821;return()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);})();
  const root=new T.Group();root.position.set(0,.1,145);root.name='The White Gate | web art';scene.add(root);
  const make=(g,m,x,y,z)=>{const a=new T.Mesh(g,m);a.position.set(x,y,z);a.castShadow=true;a.receiveShadow=true;root.add(a);return a;};
@@ -112,7 +112,16 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   p.data.set([n,Math.min(255,n+4),n,255],k);
  }
  c.putImageData(p,0,0);
- const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.wrapS=texture.wrapT=T.RepeatWrapping;
+ const textureBudget=worldTextureBudget(textureQuality),ownedTextures=[];
+ function bakedTexture(source){
+  let image=source;
+  if(textureBudget.scale<1){
+   image=document.createElement('canvas');image.width=Math.max(1,Math.round(source.width*textureBudget.scale));image.height=Math.max(1,Math.round(source.height*textureBudget.scale));
+   image.getContext('2d').drawImage(source,0,0,image.width,image.height);
+  }
+  const tex=new T.CanvasTexture(image);tex.anisotropy=textureBudget.anisotropy;ownedTextures.push(tex);return tex;
+ }
+ const texture=bakedTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.wrapS=texture.wrapT=T.RepeatWrapping;
  const tile=document.createElement('canvas');tile.width=tile.height=384;
  const pen=tile.getContext('2d'), grains=pen.createImageData(384,384);
  for(let y=0;y<384;y++)for(let x=0;x<384;x++){
@@ -127,17 +136,20 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   pen.lineTo(x+len*.54,y+len*.32);pen.lineTo(x+len,y+len*.47);
   pen.strokeStyle=i%4?'rgba(56,63,50,.24)':'rgba(213,216,173,.28)';pen.lineWidth=.5+seed()*1.2;pen.stroke();
  }
- const stoneTex=new T.CanvasTexture(tile);
- stoneTex.colorSpace=T.SRGBColorSpace;stoneTex.wrapS=stoneTex.wrapT=T.RepeatWrapping;stoneTex.anisotropy=4;
+ const stoneTex=bakedTexture(tile);
+ stoneTex.colorSpace=T.SRGBColorSpace;stoneTex.wrapS=stoneTex.wrapT=T.RepeatWrapping;
  for(const m of [stone,stone2,basalt]){m.map=stoneTex;m.bumpMap=stoneTex;m.bumpScale=.05;m.needsUpdate=true;}
- scene.traverse(o=>{
-  if(!o.isMesh||!o.geometry?.attributes.position||!(/terrain|Awakening stair|overhead lintel|wall pier/i.test(o.name)))return;
-  const g=o.geometry,attr=g.attributes.position,n=g.attributes.normal,uv=[];
+ const uvVariants=createGeometryVariants(g=>g.clone(),g=>{
+  const attr=g.attributes.position,n=g.attributes.normal,uv=[];
   for(let i=0;i<attr.count;i++){
    const x=attr.getX(i),y=attr.getY(i),z=attr.getZ(i),dx=Math.abs(n.getX(i)),dy=Math.abs(n.getY(i)),dz=Math.abs(n.getZ(i));
    uv.push((dx>dy&&dx>dz?z:x)*.48,(dy>dx&&dy>dz?z:y)*.48);
   }
   g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+ });
+ scene.traverse(o=>{
+  if(!o.isMesh||!o.geometry?.attributes.position||!o.geometry.attributes.normal||!(/terrain|Awakening stair|overhead lintel|wall pier/i.test(o.name)))return;
+  o.geometry=uvVariants.get(o.geometry);
  });
  const carved=stone2.clone();carved.color.setHex(0x8d9e8a);carved.map=texture;carved.bumpMap=texture;carved.bumpScale=.018;
  const inset=basalt.clone();inset.color.setHex(0x4d625b);
@@ -307,7 +319,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  const rc=roofCanvas.getContext('2d');rc.fillStyle='#596b5d';rc.fillRect(0,0,256,128);
  for(let i=0;i<17;i++){const xx=15*i;const sh=rc.createLinearGradient(xx,0,xx+15,0);sh.addColorStop(0,'#243833');sh.addColorStop(.45,'#91a38c');sh.addColorStop(1,'#475f55');rc.fillStyle=sh;rc.fillRect(xx,0,15,128);}
  for(let j=12;j<128;j+=13){rc.fillStyle='#21383291';rc.fillRect(0,j,256,1);}
- const tiles=new T.CanvasTexture(roofCanvas);tiles.colorSpace=T.SRGBColorSpace;roofMaterial.map=tiles;roofMaterial.color.setHex(0xadbeae);roofMaterial.emissive.setHex(0x293a30);roofMaterial.emissiveIntensity=.22;
+ const tiles=bakedTexture(roofCanvas);tiles.colorSpace=T.SRGBColorSpace;roofMaterial.map=tiles;roofMaterial.color.setHex(0xadbeae);roofMaterial.emissive.setHex(0x293a30);roofMaterial.emissiveIntensity=.22;
  for(const side of [-1,1]){
   const roof=new T.Mesh(roofGeo,roofMaterial);roof.position.set(side*4.65,0,9.4);roof.castShadow=true;roof.receiveShadow=true;wings.add(roof);
   const ridge=new T.Mesh(new T.CylinderGeometry(.075,.075,12.6,9),gold);ridge.rotation.x=Math.PI/2;ridge.position.set(side*4.65,3.995,9.4);wings.add(ridge);
@@ -426,7 +438,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   const x=seed()*136-9,y=seed()*64;
   water.fillStyle=i%4?'rgba(150,211,178,.10)':'rgba(228,207,152,.24)';water.fillRect(x,y,6+seed()*47,1);
  }
- const ripples=new T.CanvasTexture(pond);ripples.colorSpace=T.SRGBColorSpace; ripples.wrapS=ripples.wrapT=T.RepeatWrapping; const still=new T.MeshBasicMaterial({map:ripples,color:0xa6c6b7});
+ const ripples=bakedTexture(pond);ripples.colorSpace=T.SRGBColorSpace; ripples.wrapS=ripples.wrapT=T.RepeatWrapping; const still=new T.MeshBasicMaterial({map:ripples,color:0xa6c6b7});
  const pools=[[-8.8,.20,106,3.65,4.6],[9.6,.20,111,4.4,5.3],[-8.55,.21,117,3.7,4.1],[10,.20,130,4.05,5.7],[-11,.19,36,3.9,5.4]];
  const banks=[];
  for(const [x,y,z,w,d] of pools)for(let i=0;i<31;i++){
@@ -677,6 +689,6 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  batch('Rain bays | covered roofs',sharedUnitBox,roofMaterial,bayRoofs,true);
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),disposeSharedPrimitives(){sharedUnitBox.dispose();},setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,setVergeQuality,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},shelterSlots:entryShelterSlots(),disposeSharedPrimitives(){sharedUnitBox.dispose();uvVariants.dispose();for(const texture of ownedTextures)texture.dispose();ownedTextures.length=0;},textureStats:()=>({quality:textureQuality,...textureBudget,count:ownedTextures.length,pixels:ownedTextures.reduce((sum,t)=>sum+t.image.width*t.image.height,0),uvVariants:uvVariants.stats()}),setEnvironment,setWeather,setWeatherQuality,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,activeDrops,splashesEnabled,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,setVergeQuality,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }
