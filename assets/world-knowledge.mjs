@@ -91,8 +91,29 @@ export function createVillageSaveSession(storage,id,residents,clock=()=>Date.now
  return {flush,stats:()=>({status,source:loaded.source,writes,failures,dirty:JSON.stringify(residents.saveData())!==committed,repair,offlineMinutes,limit:VILLAGE_SAVE_LIMIT})};
 }
 
+
+export const VILLAGE_ECONOMY_LOCK='cyberworld-village-economy-writer-v1';
+// Hold the origin-scoped Web Lock for the lifetime of the writer session.
+// Unsupported browsers and competing tabs may inspect a frozen snapshot.
+export async function acquireVillageEconomyWriter(locks){
+ if(typeof locks?.request!=='function')return {reason:'unsupported',canWrite:()=>false,release(){}};
+ return new Promise(resolve=>{
+  let settled=false,held=false,unlock=()=>{};
+  const finish=value=>{if(!settled){settled=true;resolve(value);}};
+  const readonly=reason=>({reason,canWrite:()=>false,release(){}});
+  try{
+   Promise.resolve(locks.request(VILLAGE_ECONOMY_LOCK,{mode:'exclusive',ifAvailable:true},lock=>{
+    if(!lock){finish(readonly('busy'));return;}
+    return new Promise(done=>{
+     held=true;unlock=done;
+     finish({reason:'writer',canWrite:()=>held,release(){if(!held)return;held=false;unlock();}});
+    });
+   })).catch(()=>{held=false;finish(readonly('unavailable'));});
+  }catch{finish(readonly('unavailable'));}
+ });
+}
 export const VILLAGE_ECONOMY_SAVE_KEY='cyberworld-village-economy-v1';
-export function createVillageEconomySession(storage,clock=()=>Date.now()){
+export function createVillageEconomySession(storage,clock=()=>Date.now(),canWrite=()=>true){
  const economy=createVillageEconomy();
  let anchor=null;
  const loaded=loadRedundantSave(storage,VILLAGE_ECONOMY_SAVE_KEY,raw=>{
@@ -101,6 +122,7 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
  let status=loaded.source,dirty=loaded.source==='empty'||loaded.source==='backup',writes=0;
  if(anchor===null)anchor=clock();
  function update(){
+  if(!canWrite()){status='read-only';return false;}
   if(loaded.source==='invalid'||loaded.source==='unavailable')return false;
   const now=clock();if(!Number.isSafeInteger(now)||now<=0||now<anchor)return false;
   const hours=Math.floor((now-anchor)/20000);
@@ -110,6 +132,7 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
   catch{status='unavailable';return false;}
  }
  function trade(id,merchant,direction,quantity,price,depart,nearby){
+  if(!canWrite())return {ok:false,reason:'read-only'};
   if(!update())return {ok:false,reason:'storage'};
   if(typeof nearby!=='function'||!nearby())return {ok:false,reason:'distance'};
   const before=JSON.stringify(economy.snapshot()),result=economy.tradePlayer(id,merchant,direction,quantity,price,depart);
@@ -118,7 +141,7 @@ export function createVillageEconomySession(storage,clock=()=>Date.now()){
   if(update())return result;
   economy.restore(before);dirty=true;return {ok:false,reason:'storage'};
  }
- return {update,trade,player:economy.player,playerQuote:economy.playerQuote,visualHour(){const hour=economy.hour(),now=clock();return hour+(Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
+ return {update,trade,canWrite,player:economy.player,playerQuote:economy.playerQuote,visualHour(){const hour=economy.hour(),now=clock();return hour+(canWrite()&&Number.isFinite(now)&&Number.isFinite(anchor)?Math.max(0,Math.min(.999999,(now-anchor)/20000)):0);},stock:economy.stock,market:economy.market,shipments:economy.shipments,merchantContext:economy.merchantContext,stats:()=>({...economy.stats(),status,dirty,writes,source:loaded.source})};
 }
 
 // Full village economy validation before exposing its read-only wallet.

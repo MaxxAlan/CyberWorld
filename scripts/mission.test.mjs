@@ -2719,3 +2719,15 @@ test('native regional clearing validates both actual economy snapshots and retri
  assert.equal(entry.restore(s.entry,s.minute),true);assert.equal(village.restore(JSON.stringify(s.village)),true);
  assert.equal(entry.stats().money.total,entry.stats().money.initial);assert.equal(village.stats().money,36000);
 });
+
+test('village economy writer lock prevents a competing review session from mutating saves',async()=>{
+ const {acquireVillageEconomyWriter,createVillageEconomySession}=await import('../assets/world-knowledge.mjs');
+ let held=false,queue;const locks={request(name,opts,fn){if(held)return Promise.resolve(fn(null));held=true;queue=Promise.resolve(fn({name})).finally(()=>{held=false});return queue;}};
+ const a=await acquireVillageEconomyWriter(locks),b=await acquireVillageEconomyWriter(locks);assert.equal(a.canWrite(),true);assert.equal(b.canWrite(),false);
+ const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};let now=1000000;
+ const writer=createVillageEconomySession(storage,()=>now,a.canWrite);assert.equal(writer.update(),true);
+ const reader=createVillageEconomySession(storage,()=>now,b.canWrite),before=JSON.stringify([...m]);now+=20000;
+ assert.equal(reader.update(),false);assert.equal(reader.stats().hour,0);assert.equal(reader.trade('village-01','bad','buy',1,1,1,()=>true).reason,'read-only');assert.equal(JSON.stringify([...m]),before);
+ assert.equal(writer.update(),true);assert.equal(writer.stats().hour,1);a.release();await queue;assert.equal(writer.update(),false);
+ const c=await acquireVillageEconomyWriter(locks);assert.equal(c.canWrite(),true);assert.equal(createVillageEconomySession(storage,()=>now,c.canWrite).stats().hour,1);c.release();await queue;
+});

@@ -12,7 +12,7 @@ import {createWorldQuality,createWorldContextGate} from './assets/world-streamin
 import {createWorldScene,stageWorldReview,createVillageCargoReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
-import {createVillageSaveSession,createVillageEconomySession,adventureProfileText} from './assets/world-knowledge.mjs';
+import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText} from './assets/world-knowledge.mjs';
 import {readEntryAdventureProfile} from './assets/rules.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
@@ -25,7 +25,7 @@ const quality=createWorldQuality(matchMedia('(pointer: coarse)').matches?'low':'
  const reloadContext=el('reloadContext');reloadContext.textContent=vi?'Tải lại bản xem trước':'Reload preview';
  reloadContext.onclick=()=>{const url=new URL(location.href);url.searchParams.set('map',select.value);location.assign(url.href);};
 if(vi){el('qualityTitle').textContent='Đồ họa';for(const option of el('lod').options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];el('qualityState').setAttribute('aria-label','Mức đồ họa hiện tại');}
-let renderer,controls,lease,observer,scene,cleanup=()=>{};
+let renderer,controls,lease,observer,scene,economyWriter,cleanup=()=>{};
 try{
  const [T,{OrbitControls}]=await Promise.all([import('three'),import('three/addons/controls/OrbitControls.js')]);
  renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;stage.append(renderer.domElement);
@@ -34,7 +34,9 @@ try{
  let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false,residents=null,talking=null,chunkElapsed=1;
  let residentSave='none',residentSession=null,saveElapsed=0,residentSaveStats=null;
  const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
- const economySession=createVillageEconomySession(storage);
+ economyWriter=await acquireVillageEconomyWriter(navigator.locks);
+ const economySession=createVillageEconomySession(storage,()=>Date.now(),economyWriter.canWrite);
+ const writerNotice=()=>economyWriter.canWrite()?'':economyWriter.reason==='busy'?(vi?' · Chỉ xem: tab khác đang giữ quyền ghi kinh tế':' · Read only: another tab holds the economy lock'):(vi?' · Chỉ xem: chưa có quyền ghi an toàn':' · Read only: safe write lock unavailable');
  el('profileTitle').textContent=vi?'Hồ sơ xuyên bản đồ (chỉ xem)':'Cross-map profile (read only)';
  let entryProfile=null;
  function refreshProfile(reload=false){
@@ -52,7 +54,7 @@ try{
   const bag=economySession.player();el('walletStatus').textContent=market?(vi?'Ví: ':'Wallet: ')+bag.wallet+' · '+Object.entries(bag.inventory).map(([g,n])=>g+': '+n).join(' · '):'';
   refreshTrade();refreshProfile();
   el('cargoStatus').textContent=market?(vi?'Đơn vận chuyển (mô phỏng): ':'Shipment orders (simulation): ')+cargo.length+' · '+cargo.map(o=>o.good+' × '+o.amount+' → '+o.buyer+' ('+Math.max(0,o.arrival-e.hour)+'h)').join(' · '):'';
-  el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n+' ('+quote.prices[g]+(vi?' xu':' coins')+')').join(' · ')+(vi?' · Ngân quỹ: ':' · Treasury: ')+quote.balance+(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):'';
+  el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n+' ('+quote.prices[g]+(vi?' xu':' coins')+')').join(' · ')+(vi?' · Ngân quỹ: ':' · Treasury: ')+quote.balance+(economyWriter.canWrite()?(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):writerNotice()):'';
  }
  function restoreResidents(){residentSave='none';residentSession=null;residentSaveStats=null;saveElapsed=0;if(!residents)return;residentSession=createVillageSaveSession(storage,lease.layout.id,residents);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;}
  function saveResidents(force=false){if(!residentSession)return true;const ok=residentSession.flush(force);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;if(!ok)status.textContent=vi?'Không thể lưu dữ liệu làng; dữ liệu cũ được giữ lại.':'Village save failed; existing records retained.';return ok;}
@@ -64,8 +66,8 @@ try{
   const q=activeQuote;el('merchantTrade').hidden=!q;if(!q)return;
   el('tradeQuote').textContent=(vi?'Kho làng: ':'Village stock: ')+q.available+' '+q.good+' · '+(vi?'Đang sở hữu: ':'Owned: ')+q.owned;
   el('tradeBuy').textContent=(vi?'Mua 1 · ':'Buy 1 · ')+q.buy;el('tradeSell').textContent=(vi?'Bán 1 · ':'Sell 1 · ')+q.sell;
-  el('tradeBuy').disabled=q.available<1||q.wallet<q.buy||q.owned>=40;
-  el('tradeSell').disabled=q.owned<1||q.treasury<q.sell||q.space<1;
+  el('tradeBuy').disabled=!economySession.canWrite()||q.available<1||q.wallet<q.buy||q.owned>=40;
+  el('tradeSell').disabled=!economySession.canWrite()||q.owned<1||q.treasury<q.sell||q.space<1;
  }
  function trade(direction){
   const q=activeQuote,id=talking;if(!q||!id||!walking||!contextGate.ready())return;
@@ -143,6 +145,7 @@ try{
   window.__cwWorldPreview={...window.__cwWorldPreview,context:contextGate.stats()};
   draw();if(walking&&!document.hidden&&!frame)frame=requestAnimationFrame(animate);
  });
- window.addEventListener('pagehide',event=>{if(event.persisted)return;cleanup();observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();},{once:false});
-}catch(e){cleanup();observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}
+ window.addEventListener('pagehide',event=>{economyWriter?.release();if(event.persisted)return;cleanup();observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();},{once:false});
+ window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
+}catch(e){economyWriter?.release();cleanup();observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}
 </script></body></html>
