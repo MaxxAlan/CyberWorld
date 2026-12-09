@@ -937,7 +937,27 @@ export function createEntryCharacter(){
 // Read-only inventory projection. The economy and character stores remain
 // authoritative; UI filtering cannot create, destroy or copy items.
 export const ENTRY_QUICK_SLOTS=Object.freeze(['food','medicine','herbs']);
-export function entryInventoryView(character=null,player=null,filter='all'){
+export const ENTRY_QUICK_SAVE_KEY='cyberworld-entry-quickbar-v1';
+export function validEntryQuickSlots(slots){
+ return Array.isArray(slots)&&slots.length===3&&slots.every(id=>id===null||ENTRY_QUICK_SLOTS.includes(id))&&new Set(slots.filter(id=>id!==null)).size===slots.filter(id=>id!==null).length;
+}
+export function createEntryQuickbar(){
+ let slots=[...ENTRY_QUICK_SLOTS];
+ function assign(index,id){
+  if(!Number.isInteger(index)||index<0||index>=3||id!==null&&!ENTRY_QUICK_SLOTS.includes(id))return false;
+  if(slots[index]===id)return false;
+  const other=id===null?-1:slots.indexOf(id),old=slots[index];
+  if(other>=0)slots[other]=old;
+  slots[index]=id;return true;
+ }
+ function restore(raw){
+  if(typeof raw!=='string'||raw.length>512)return false;
+  try{const data=JSON.parse(raw);if(data?.version!==1||!validEntryQuickSlots(data.slots))return false;slots=[...data.slots];return true;}catch{return false;}
+ }
+ function reset(){slots=[...ENTRY_QUICK_SLOTS];}
+ return {assign,restore,reset,slots:()=>[...slots],snapshot:()=>({version:1,slots:[...slots]})};
+}
+export function entryInventoryView(character=null,player=null,filter='all',slots=ENTRY_QUICK_SLOTS){
  const rows=[],quantity=n=>Number.isSafeInteger(n)&&n>0?n:0;
  if(player)for(const id of ENTRY_GOODS){
   const count=quantity(player.inventory?.[id]);if(!count)continue;
@@ -952,7 +972,7 @@ export function entryInventoryView(character=null,player=null,filter='all'){
   }
  }
  const used=player?ENTRY_GOODS.reduce((sum,id)=>sum+quantity(player.inventory?.[id]),0):0;
- return {coins:player?quantity(player.coins):null,used,capacity:player?.capacity??null,total:rows.length,rows:rows.filter(row=>filter==='all'||row.category===filter),quickSlots:ENTRY_QUICK_SLOTS.map((id,i)=>({key:String(i+1),id,quantity:quantity(player?.inventory?.[id])}))};
+ return {coins:player?quantity(player.coins):null,used,capacity:player?.capacity??null,total:rows.length,rows:rows.filter(row=>filter==='all'||row.category===filter),quickSlots:(validEntryQuickSlots(slots)?slots:ENTRY_QUICK_SLOTS).map((id,i)=>({key:String(i+1),id,quantity:id===null?0:quantity(player?.inventory?.[id])}))};
 }
 export const ENTRY_RESOURCE_COSTS=Object.freeze({attack:8,dodge:18,guard:10,crescent:25});
 export function createEntryCombatResources(){

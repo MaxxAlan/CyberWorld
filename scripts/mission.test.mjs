@@ -2159,3 +2159,19 @@ test('inventory view combines source-owned quantities without mutating either st
  all.rows[0].quantity=999;assert.equal(player.inventory.food,2);assert.deepEqual(character.stats(),source);
  assert.equal(rules.entryInventoryView(source,null).capacity,null);
 });
+
+test('quickbar configuration swaps duplicates, supports empty slots and round-trips safely',()=>{
+ const quick=rules.createEntryQuickbar();
+ assert.deepEqual(quick.slots(),['food','medicine','herbs']);
+ assert.equal(quick.assign(0,'herbs'),true);assert.deepEqual(quick.slots(),['herbs','medicine','food']);
+ assert.equal(quick.assign(1,null),true);assert.equal(quick.assign(2,'medicine'),true);
+ assert.deepEqual(quick.slots(),['herbs',null,'medicine']);
+ assert.equal(quick.assign(3,'food'),false);assert.equal(quick.assign(0,'wood'),false);
+ const raw=JSON.stringify(quick.snapshot()),fresh=rules.createEntryQuickbar();
+ assert.equal(fresh.restore(raw),true);assert.deepEqual(fresh.slots(),quick.slots());
+ assert.equal(fresh.restore(JSON.stringify({version:1,slots:['food','food',null]})),false);
+ assert.deepEqual(fresh.slots(),quick.slots());
+ const view=rules.entryInventoryView(null,{coins:0,capacity:40,inventory:{medicine:2,herbs:1}},'all',fresh.slots());
+ assert.deepEqual(view.quickSlots,[{key:'1',id:'herbs',quantity:1},{key:'2',id:null,quantity:0},{key:'3',id:'medicine',quantity:2}]);
+ fresh.reset();assert.deepEqual(fresh.slots(),rules.ENTRY_QUICK_SLOTS);
+});
