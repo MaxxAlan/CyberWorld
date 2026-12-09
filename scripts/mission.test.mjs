@@ -2371,3 +2371,15 @@ test('chunk cache stages additions and rolls back a failed load without evicting
  assert.equal(cache.update(['missing']),false);assert.equal(cache.stats().resident,3);
  cache.dispose();cache.dispose();assert.equal(cache.stats().resident,0);assert.equal(cache.stats().loads,cache.stats().releases);assert.equal(cache.update(['a']),false);
 });
+
+test('world render diagnostics traverse only after topology invalidation',async()=>{
+ const {createWorldRenderCounter}=await import('../assets/world-render.mjs');
+ let traversals=0,nodes=[{}, {isMesh:true}, {isMesh:true,isInstancedMesh:true,count:7}];
+ const counter=createWorldRenderCounter({traverse(fn){traversals++;nodes.forEach(fn);}});
+ assert.deepEqual(counter.read(),{draws:2,instances:8});
+ for(let i=0;i<600;i++)assert.deepEqual(counter.read(),{draws:2,instances:8});
+ assert.equal(traversals,1);
+ const result=counter.read();result.draws=100;assert.equal(counter.read().draws,2);
+ nodes.push({isMesh:true,isInstancedMesh:true,count:3});counter.invalidate();assert.deepEqual(counter.read(),{draws:3,instances:11});assert.equal(traversals,2);
+ nodes=[];counter.invalidate();assert.deepEqual(counter.read(),{draws:0,instances:0});assert.equal(traversals,3);
+});

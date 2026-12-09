@@ -6,6 +6,12 @@ export function worldRenderBudget(layout){
  if(!layout)return null;
  return {terrainVertices:layout.terrain?.grid**2||0,buildings:layout.plots?.length??0,rooms:layout.rooms?.length??0,tunnels:layout.tunnels?.length??0,portals:layout.portals.length};
 }
+// The owned scene topology changes only on successful streaming or disposal.
+// Avoid walking the scene graph for every diagnostic snapshot.
+export function createWorldRenderCounter(root){
+ let cached=null;
+ return {invalidate(){cached=null;},read(){if(cached===null){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});cached={draws,instances};}return {...cached};}};
+}
 export function createWorldScene(T,scene,id){
  const layout=generateWorldLayout(id);if(!layout)return null;
  const root=new T.Group();root.name='World layout preview: '+id;scene.add(root);
@@ -84,6 +90,7 @@ export function createWorldScene(T,scene,id){
  batch('Closed portal piers',cube,stone,piers);batch('Closed portal lintels',cube,rune,lintels);
  batch('Closed portal barriers',cube,wood,layout.portals.map(p=>box(p.x,p.y+1.45,p.z,4.5,2.9,.8)));
  batch('Spawn marker',cylinder,rune,[box(layout.spawn.x,layout.spawn.y+.2,layout.spawn.z,.7,.4,.7)]);
+ const counter=createWorldRenderCounter(root);
  let disposed=false;
- return {root,layout,stream(focus=null,profile='medium'){if(disposed||!chunkCache)return false;const ids=selectVillageChunks(chunkList,focus,profile,chunkCache.ids());if(!chunkCache.update(ids))return false;updateFar(ids);return true;},stats(){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});return {...worldRenderBudget(layout),draws,instances,geometries:geometries.size,materials:materials.size,chunks:chunkCache?.stats()??null,terrainLOD:chunkCache?{fine:chunkCache.stats().resident,coarse:chunkList.length-chunkCache.stats().resident,fineTriangles:chunkCache.stats().resident*128,coarseTriangles:farTriangles}:null,disposed};},dispose(){if(disposed)return;disposed=true;releaseFar();chunkCache?.dispose();scene.remove(root);root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
+ return {root,layout,stream(focus=null,profile='medium'){if(disposed||!chunkCache)return false;const ids=selectVillageChunks(chunkList,focus,profile,chunkCache.ids()),before=chunkCache.stats();if(!chunkCache.update(ids))return false;const after=chunkCache.stats();if(before.loads!==after.loads||before.releases!==after.releases){counter.invalidate();updateFar(ids);}return true;},stats(){const chunks=chunkCache?.stats()??null;return {...worldRenderBudget(layout),...counter.read(),geometries:geometries.size,materials:materials.size,chunks,terrainLOD:chunks?{fine:chunks.resident,coarse:chunkList.length-chunks.resident,fineTriangles:chunks.resident*128,coarseTriangles:farTriangles}:null,disposed};},dispose(){if(disposed)return;disposed=true;counter.invalidate();releaseFar();chunkCache?.dispose();scene.remove(root);root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
 }
