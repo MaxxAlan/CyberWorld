@@ -114,6 +114,24 @@ def main():
                                     page.keyboard.up("w")
                                 held("w", f"window.__cwQA.z > {stopped + 0.2}")
                                 check("fresh_key_restarts_motion", state()["z"] > stopped + 0.2)
+                                # Use real browser mouse input, not direct camera-state injection.
+                                canvas = page.locator("#mapStage canvas").bounding_box()
+                                px, py = canvas["x"] + canvas["width"] * .5, canvas["y"] + canvas["height"] * .58
+                                page.mouse.move(px, py)
+                                page.mouse.wheel(0, -240)
+                                page.wait_for_function("window.__cwQA.cameraZoom < 3.9", timeout=15000)
+                                check("camera_wheel_zoom", state()["cameraZoom"] < 3.9)
+                                page.mouse.move(px, py)
+                                page.mouse.down()
+                                try:
+                                    page.mouse.move(px + 50, py + 35, steps=4)
+                                finally:
+                                    page.mouse.up()
+                                page.wait_for_function("window.__cwQA.cameraYaw < -.1 && window.__cwQA.cameraZoom > 3.5", timeout=15000)
+                                check("camera_drag", True)
+                                page.keyboard.press("r")
+                                page.wait_for_function("window.__cwQA.cameraYaw === 0 && window.__cwQA.cameraZoom === 4.1", timeout=15000)
+                                check("camera_recovery_home", True)
                             elif name == "mobile-water":
                                 check("checkpoint_resume", start["step"] == 5 and start["weapon"])
                                 # Real touch input through Chromium, not an injected mission-state change.
