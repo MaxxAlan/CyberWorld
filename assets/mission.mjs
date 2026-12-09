@@ -27,7 +27,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  }
  let worldMinute=ENTRY_START_MINUTE,saveElapsed=0,lastSaved=null;
  const economy=graph&&decisionEngine?createEntryEconomy(actors,graph,worldMinute):null;
- const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null,escort=cargoReview?createEntryEscort({ambush:true,guards:true}):null,threatReview=escort?createCargoThreatReview(T,scene,missionTerrainHeight):null,guardReview=escort?createCargoGuardReview(T,scene,missionTerrainHeight):null;
+ const cargoReview=economy?createCargoReview(T,scene,missionTerrainHeight,matchMedia('(pointer:coarse)').matches?8:12):null,escort=cargoReview?createEntryEscort({ambush:true,guards:true,packSize:2}):null,threatReview=escort?createCargoThreatReview(T,scene,missionTerrainHeight,2):null,guardReview=escort?createCargoGuardReview(T,scene,missionTerrainHeight):null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
  if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests,economy);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
  let weather=entryWeatherPolicy(null,0),shelters=new Map(),shelterRefresh=0;
@@ -44,7 +44,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(!weather.retreat){shelters.clear();shelterRefresh=0;}
   worldMinute=entryClock(worldMinute,environment?.clockDt??dt);
   economy?.step(worldMinute,weather);
-  if(cargoReview){cargoReview.step(economy.cargo(),worldMinute,weather,player,environment?.clockDt??dt,escort.stats().active?.id);escort.step(cargoReview.stats().poses,economy.arrivals(),player,worldMinute,dt,environment?.escortEligible!==false);const done=escort.takeCompletion();if(done){escort.setReward(economy.rewardEscort(done.id,done.integrity,Math.floor(worldMinute)));saveWorld();}const state=escort.stats();threatReview?.step(state.enemy,worldMinute/2);guardReview?.step(state.guard,dt);}
+  if(cargoReview){cargoReview.step(economy.cargo(),worldMinute,weather,player,environment?.clockDt??dt,escort.stats().active?.id);escort.step(cargoReview.stats().poses,economy.arrivals(),player,worldMinute,dt,environment?.escortEligible!==false);const done=escort.takeCompletion();if(done){escort.setReward(economy.rewardEscort(done.id,done.integrity,Math.floor(worldMinute)));saveWorld();}const state=escort.stats();threatReview?.step(state.enemies,worldMinute/2);guardReview?.step(state.guard,dt);}
   time+=dt;elapsed+=dt;
   if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
   if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
@@ -361,7 +361,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   escortButton.disabled=!escortAllowed&&!escortState?.active;
   escortButton.textContent=escortState?.active?(locale==='vi'?'Hủy hộ tống':'Cancel escort'):(locale==='vi'?'Hộ tống':'Escort');
   const escortLabels=locale==='vi'?{complete:'Hộ tống thành công',missed:'Hộ tống chưa đạt',lost:'Mất dấu đoàn xe','cargo-unprotected':'Không bảo vệ được đoàn xe',cancelled:'Đã hủy hộ tống'}:{complete:'Escort complete',missed:'Escort incomplete',lost:'Caravan lost','cargo-unprotected':'Caravan unprotected',cancelled:'Escort cancelled'};
-  escortText.textContent=escortState?.active?(locale==='vi'?'Đi cùng đoàn xe: ':'Follow caravan: ')+Math.min(100,Math.floor(100*escortState.active.followed/escortState.active.required))+'% | '+(locale==='vi'?'Bảo vệ: ':'Integrity: ')+escortState.integrity+'% '+(escortState.enemy?(locale==='vi'?'| Quái: ':'| Enemy: ')+escortState.enemy.hp+'/60 '+(escortState.enemy.phase==='warn'?(locale==='vi'?'Sắp tấn công! ':'Attack incoming! '):''):''):escortOffer?(locale==='vi'?'Đoàn xe cần hộ tống ':'Caravan escort available '):(escortLabels[escortState?.lastResult]??'')+(escortState?.lastResult==='complete'?' | +'+escortState.reward+(locale==='vi'?' xu':' coins'):'');
+  escortText.textContent=escortState?.active?(locale==='vi'?'Đi cùng đoàn xe: ':'Follow caravan: ')+Math.min(100,Math.floor(100*escortState.active.followed/escortState.active.required))+'% | '+(locale==='vi'?'Bảo vệ: ':'Integrity: ')+escortState.integrity+'% '+(escortState.enemies.length?(locale==='vi'?'| Quái: ':'| Enemies: ')+escortState.enemies.length+' · HP '+escortState.enemies.map(e=>e.hp).join('/')+' '+(escortState.enemies.some(e=>e.phase==='warn')?(locale==='vi'?'Sắp tấn công! ':'Attack incoming! '):''):''):escortOffer?(locale==='vi'?'Đoàn xe cần hộ tống ':'Caravan escort available '):(escortLabels[escortState?.lastResult]??'')+(escortState?.lastResult==='complete'?' | +'+escortState.reward+(locale==='vi'?' xu':' coins'):'');
   const quest=crowd?.stats().quests?.active,key=quest?quest.id+':'+quest.status:'';
   if(key!==questSignature){questSignature=key;questTracker.hidden=!quest;questTracker.textContent=quest?entryQuestLine(quest,locale):'';}
   const moving=dist>.001;

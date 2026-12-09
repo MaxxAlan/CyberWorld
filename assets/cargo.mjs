@@ -67,7 +67,7 @@ export function createCargoReview(T,scene,terrainHeight,limit=12){
 }
 
 // One reusable ambush proxy and its attack warning. No physics collider.
-export function createCargoThreatReview(T,scene,terrainHeight){
+function createCargoThreatProxy(T,scene,terrainHeight){
  const root=new T.Group();root.name='Caravan ambush | enemy proxy';scene.add(root);
  const dark=new T.MeshStandardMaterial({color:0x343e40,roughness:.9});
  const eyes=new T.MeshBasicMaterial({color:0xe49b52});
@@ -81,11 +81,17 @@ export function createCargoThreatReview(T,scene,terrainHeight){
  ring.rotation.x=-Math.PI/2;ring.position.y=.05;root.add(ring);root.visible=false;
  function step(enemy,seconds){
   root.visible=!!enemy;if(!enemy)return;
-  root.position.set(enemy.x,terrainHeight(enemy.x,enemy.z),enemy.z);root.rotation.y=enemy.yaw;
+  root.position.set(enemy.x,terrainHeight(enemy.x,enemy.z),enemy.z);root.rotation.y=enemy.yaw;root.scale.setScalar(enemy.role==='flanker'?.82:1);
   ring.visible=enemy.phase==='warn';
   legs.forEach((leg,i)=>{leg.rotation.x=enemy.phase==='chase'?Math.sin(seconds*10+i*Math.PI*.75)*.42:0;});
  }
  return {step,dispose(){scene.remove(root);bodyGeometry.dispose();legGeometry.dispose();ring.geometry.dispose();ring.material.dispose();dark.dispose();eyes.dispose();}};
+}
+
+// Fixed-size proxy pool, indexed by stable encounter slot.
+export function createCargoThreatReview(T,scene,terrainHeight,count=3){
+ const proxies=Array.from({length:Math.max(1,Math.min(3,count))},()=>createCargoThreatProxy(T,scene,terrainHeight));
+ return {step(enemies,seconds){for(let i=0;i<proxies.length;i++)proxies[i].step(enemies.find(e=>e.slot===i)??null,seconds);},dispose(){for(const p of proxies)p.dispose();}};
 }
 
 // Reusable guard proxy: armour, shield, sword and two independently posed legs.

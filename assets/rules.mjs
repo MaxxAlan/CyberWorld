@@ -750,17 +750,18 @@ export function entryCargoAvoidance(p,player,previous=p.x,dt=.016){
  const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
  return previous+(target-previous)*(1-Math.exp(-5*step));
 }
-export function createEntryEscort({ambush=false,guards=false}={}){
- let active=null,completed=0,failed=0,lastResult=null,enemy=null,guard=null,integrity=100,spawned=false,elapsed=0,defeated=0,reward=0,completion=null;
- const view=()=>({active:active?{...active}:null,completed,failed,lastResult,enemy:enemy?{...enemy}:null,guard:guard?{...guard}:null,integrity,defeated,reward});
- function finish(result){if(result==='complete'){completed++;completion={id:active.id,integrity};}else if(result!=='cancelled')failed++;lastResult=result;active=null;enemy=null;guard=null;}
- function advanceGuard(pose,dt){
+export function createEntryEscort({ambush=false,guards=false,packSize=1}={}){
+ const count=Math.max(1,Math.min(3,Number.isInteger(packSize)?packSize:1));
+ let active=null,completed=0,failed=0,lastResult=null,enemies=[],guard=null,integrity=100,spawned=false,elapsed=0,defeated=0,reward=0,completion=null,attackGap=0;
+ const view=()=>({active:active?{...active}:null,completed,failed,lastResult,enemy:enemies[0]?{...enemies[0]}:null,enemies:enemies.map(e=>({...e})),guard:guard?{...guard}:null,integrity,defeated,reward});
+ function finish(result){if(result==='complete'){completed++;completion={id:active.id,integrity};}else if(result!=='cancelled')failed++;lastResult=result;active=null;enemies=[];guard=null;}
+ function advanceGuard(pose,h){
   if(!guards)return;
-  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
-  const g=guard??(guard={x:pose.x*.6,z:pose.z+1.5,yaw:0,phase:'follow',timer:0,blocks:0,assists:0});
+  const g=guard??(guard={x:pose.x*.6,z:pose.z+1.5,yaw:0,phase:'follow',timer:0,blocks:0,assists:0,target:null});
   g.timer=Math.max(0,g.timer-h);
+  const enemy=[...enemies].sort((a,b)=>Number(b.phase==='warn')-Number(a.phase==='warn')||Math.hypot(a.x-pose.x,a.z-pose.z)-Math.hypot(b.x-pose.x,b.z-pose.z)||a.slot-b.slot)[0];
   const target=enemy??{x:pose.x*.6,z:pose.z+1.5},dx=target.x-g.x,dz=target.z-g.z,distance=Math.hypot(dx,dz);
-  g.phase=enemy?'intercept':'follow';
+  g.target=enemy?.slot??null;g.phase=enemy?'intercept':'follow';
   if(distance>.001){
    g.yaw=Math.atan2(dx,dz);
    const travel=Math.min(Math.max(0,distance-(enemy?1.2:.25)),4.2*h);
@@ -772,39 +773,52 @@ export function createEntryEscort({ambush=false,guards=false}={}){
  }
  function advanceThreat(pose,dt){
   const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
-  elapsed+=h;
+  elapsed+=h;attackGap=Math.max(0,attackGap-h);
   if(!spawned&&elapsed>=1.5&&pose.progress<.97){
-   spawned=true;enemy={x:0,z:pose.z-2.6,hp:60,phase:'chase',timer:0,yaw:0};
+   spawned=true;const side=Math.sign(pose.x)||1;
+   enemies=Array.from({length:count},(_,slot)=>({slot,role:slot===0?'vanguard':'flanker',x:slot===0?0:side*(slot===1?4.2:1.4),z:pose.z+(slot===1?3.5:slot===2?4.8:-2.6),hp:slot===0?60:40,phase:'chase',timer:0,yaw:0}));
   }
-  if(!enemy)return;
-  const e=enemy,dx=pose.x-e.x,dz=pose.z-e.z,distance=Math.hypot(dx,dz);
-  e.yaw=Math.atan2(dx,dz);
-  if(e.phase==='chase'){
-   if(distance<=1.65){e.phase='warn';e.timer=.85;return;}
-   const advance=Math.min(Math.max(0,distance-1.45),3.8*h);
-   if(distance>0){e.x+=dx/distance*advance;e.z+=dz/distance*advance;}
-  }else{
-   e.timer-=h;if(e.timer>0)return;
-   if(e.phase==='warn'){
-    if(distance<=2.5){const blocked=guard&&guard.blocks<3&&Math.hypot(guard.x-e.x,guard.z-e.z)<=1.8;if(blocked){guard.blocks++;guard.phase='block';guard.timer=1.1;}integrity=Math.max(0,integrity-(blocked?8:25));}
-    e.phase='recover';e.timer=.85;
+  advanceGuard(pose,h);
+  for(const e of enemies){
+   const side=Math.sign(pose.x)||1;
+   const offset=e.slot===0?0:e.slot===1?1.1:-1.1;
+   const dx=pose.x-e.x,dz=pose.z+offset-e.z,distance=Math.hypot(dx,dz);
+   e.yaw=Math.atan2(dx,dz);
+   if(e.phase==='chase'){
+    if(distance<=1.65){
+     // One shared attack window prevents simultaneous damage spikes.
+     if(attackGap<=0&&!enemies.some(other=>other!==e&&other.phase==='warn')){e.phase='warn';e.timer=.85;attackGap=1.1;}
+     continue;
+    }
+    let vx=dx/distance,vz=dz/distance;
+    for(const other of enemies){if(other===e)continue;const sx=e.x-other.x,sz=e.z-other.z,d=Math.hypot(sx,sz);if(d>.001&&d<.85){vx+=sx/d*(.85-d);vz+=sz/d*(.85-d);}}
+    const scale=Math.max(1,Math.hypot(vx,vz)),travel=Math.min(Math.max(0,distance-1.45),(e.slot===0?3.8:3.5)*h);
+    e.x=Math.max(-5,Math.min(5,e.x+vx/scale*travel));e.z=Math.max(20,Math.min(139,e.z+vz/scale*travel));
+   }else{
+    e.timer-=h;if(e.timer>0)continue;
+    if(e.phase==='warn'){
+     if(Math.hypot(pose.x-e.x,pose.z-e.z)<=2.8){
+      const blocked=guard&&guard.blocks<3&&Math.hypot(guard.x-e.x,guard.z-e.z)<=1.8;
+      if(blocked){guard.blocks++;guard.phase='block';guard.timer=1.1;}
+      integrity=Math.max(0,integrity-(blocked?8:e.slot===0?25:15));
+     }
+     e.phase='recover';e.timer=.85;
+    }else{e.phase='chase';e.timer=0;}
    }
-   else{e.phase='chase';e.timer=0;}
+   if(integrity<=0){finish('cargo-unprotected');return;}
   }
-  if(integrity<=0)finish('cargo-unprotected');
  }
- // Called only on a newly accepted player strike; separate from story bosses.
  function strike(player,yaw){
-  if(!active||!enemy||!player||!Number.isFinite(yaw)||!Number.isFinite(player.x)||!Number.isFinite(player.z))return false;
-  const dx=enemy.x-player.x,dz=enemy.z-player.z,distance=Math.hypot(dx,dz);
-  if(distance>2.8||(distance>.25&&(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/distance<.15))return false;
-  enemy.hp=Math.max(0,enemy.hp-20);
-  if(!enemy.hp){enemy=null;defeated++;}else{enemy.phase='recover';enemy.timer=.55;}
+  if(!active||!player||!Number.isFinite(yaw)||!Number.isFinite(player.x)||!Number.isFinite(player.z))return false;
+  const candidates=enemies.map(e=>{const dx=e.x-player.x,dz=e.z-player.z,distance=Math.hypot(dx,dz);return {e,distance,front:distance<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/distance};}).filter(c=>c.distance<=2.8&&c.front>=.15).sort((a,b)=>a.distance-b.distance||b.front-a.front||a.e.slot-b.e.slot);
+  const target=candidates[0]?.e;if(!target)return false;
+  target.hp=Math.max(0,target.hp-20);
+  if(!target.hp){enemies=enemies.filter(e=>e!==target);defeated++;}else{target.phase='recover';target.timer=.55;}
   return true;
  }
  function accept(pose,player,minute){
   if(active||!pose||!player||pose.remaining<=0||pose.progress>.8||!Number.isFinite(minute)||Math.hypot(pose.x-player.x,pose.z-player.z)>4)return false;
-  active={id:pose.id,progress:pose.progress,followed:0,required:Math.max(.15,(1-pose.progress)*.5),lastMinute:minute};lastResult=null;enemy=null;guard=null;integrity=100;spawned=false;elapsed=0;reward=0;completion=null;return true;
+  active={id:pose.id,progress:pose.progress,followed:0,required:Math.max(.15,(1-pose.progress)*.5),lastMinute:minute};lastResult=null;enemies=[];guard=null;integrity=100;spawned=false;elapsed=0;reward=0;completion=null;attackGap=0;return true;
  }
  function step(poses,arrivals,player,minute,dt=0,eligible=true){
   if(!active)return;
@@ -813,12 +827,12 @@ export function createEntryEscort({ambush=false,guards=false}={}){
   if(arrived){
    const cargo=arrivals.find(s=>entryCargoKey(s)===active.id),dest=ENTRY_TERRITORIES.find(d=>d.id===cargo.to);
    const close=player&&dest&&Math.hypot(player.x,player.z-dest.z)<=6;
-   finish(close&&active.followed>=active.required&&(!ambush||spawned&&!enemy)?'complete':enemy?'cargo-unprotected':'missed');return;
+   finish(close&&active.followed>=active.required&&(!ambush||spawned&&!enemies.length)?'complete':enemies.length?'cargo-unprotected':'missed');return;
   }
   if(!pose){finish('lost');return;}
-  if(ambush&&eligible){advanceGuard(pose,dt);advanceThreat(pose,dt);}
+  if(ambush&&eligible)advanceThreat(pose,dt);
   if(!active)return;
-  if(player&&Math.hypot(player.x-pose.x,player.z-pose.z)<=5&&!pose.paused)active.followed+=Math.max(0,pose.progress-active.progress);
+  if(eligible&&player&&Math.hypot(player.x-pose.x,player.z-pose.z)<=5&&!pose.paused)active.followed+=Math.max(0,pose.progress-active.progress);
   active.progress=Math.max(active.progress,pose.progress);active.lastMinute=minute;
  }
  function cancel(){if(!active)return false;finish('cancelled');return true;}

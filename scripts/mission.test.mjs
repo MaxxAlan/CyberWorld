@@ -1951,3 +1951,31 @@ test('escort reward debits destination treasury exactly once per live arrival',(
  assert.equal(fresh.rewardEscort(rules.entryCargoKey(cargo),100,arrivalMinute),0);
  assert.deepEqual(fresh.stats(),after);
 });
+
+test('escort pack coordinates attack windows and requires clearing all threats',()=>{
+ const cargo={npc:'pack-merchant',from:'awakening',to:'training',remaining:30,quantity:2,good:'food'};
+ const pose={...rules.entryCargoPose(cargo,660),id:rules.entryCargoKey(cargo),remaining:30},player={x:pose.x,z:pose.z};
+ const escort=rules.createEntryEscort({ambush:true,guards:true,packSize:2});
+ assert.equal(escort.accept(pose,player,660),true);
+ for(let i=0;i<25;i++){
+  escort.step([pose],[],player,660+i*.1,.1);
+  assert.ok(escort.stats().enemies.filter(e=>e.phase==='warn').length<=1);
+ }
+ assert.equal(escort.stats().enemies.length,2);
+ assert.deepEqual(escort.stats().enemies.map(e=>e.role),['vanguard','flanker']);
+ const e=escort.stats().enemies[0],before=escort.stats().enemies.reduce((n,e)=>n+e.hp,0);
+ assert.equal(escort.strike({x:e.x,z:e.z},0),true);
+ assert.equal(escort.stats().enemies.reduce((n,e)=>n+e.hp,0),before-Math.min(20,e.hp));
+ for(let i=0;i<8&&escort.stats().enemies.length;i++){const target=escort.stats().enemies[0];escort.strike({x:target.x,z:target.z},0);}
+ assert.equal(escort.stats().enemies.length,0);assert.equal(escort.stats().defeated,2);
+ const mid={...rules.entryCargoPose(cargo,678),id:pose.id,remaining:30};
+ escort.step([mid],[],{x:mid.x,z:mid.z},678,.1);
+ escort.step([],[{...cargo,remaining:0}],{x:0,z:50},690,.1);
+ assert.equal(escort.stats().completed,1);
+ const incomplete=rules.createEntryEscort({ambush:true,packSize:2});
+ incomplete.accept(pose,player,660);
+ for(let i=0;i<16;i++)incomplete.step([pose],[],player,660+i*.1,.1);
+ incomplete.step([mid],[],{x:mid.x,z:mid.z},678,.1);
+ incomplete.step([],[{...cargo,remaining:0}],{x:0,z:50},690,.1);
+ assert.equal(incomplete.stats().completed,0);assert.equal(incomplete.stats().lastResult,'cargo-unprotected');
+});
