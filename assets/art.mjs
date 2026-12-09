@@ -12,6 +12,26 @@ export function vergeLayout(count=720){
  }
  return patches;
 }
+// Local shadow coverage follows the player, not the 150 m world extent.
+// Quantization reduces camera recenter churn; the update budget remains fixed.
+export function shadowFrame(previous,x,z,dt,coarse=false){
+ const valid=Number.isFinite(x)&&Number.isFinite(z);
+ const old=previous??{x:0,z:0,elapsed:0,ready:false,updates:0};
+ if(!valid)return {...old,refresh:false};
+ const gx=Math.round(x/2)*2,gz=Math.round(z/2)*2;
+ const elapsed=old.elapsed+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ const refresh=!old.ready||elapsed>=(coarse?1/12:1/20)-1e-9;
+ return refresh?{x:gx,z:gz,elapsed:0,ready:true,updates:old.updates+1,refresh:true}:
+ {...old,elapsed,refresh:false};
+}
+// Smooth regional haze profile, derived from route position rather than time.
+export function routeHaze(z){
+ const pos=Number.isFinite(z)?z:0;
+ const smooth=(lo,hi)=>{const u=Math.max(0,Math.min(1,(pos-lo)/(hi-lo)));return u*u*(3-2*u);};
+ const ravine=smooth(25,47)*(1-smooth(70,90));
+ const garden=smooth(97,112)*(1-smooth(127,143));
+ return .0095+.0035*ravine+.005*garden;
+}
 // Spatial batches let the renderer cull an entire off-screen verge sector.
 export function vergeSectors(patches,length=24){
  const span=Number.isFinite(length)&&length>=8?length:24;

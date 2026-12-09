@@ -1516,3 +1516,24 @@ test('verge sectors preserve every deterministic plant exactly once and isolate 
  }
  assert.deepEqual(vergeSectors([{x:NaN,z:30}]),[]);
 });
+
+test('local shadow updates follow a bounded refresh rate and quantized center',async()=>{
+ const {shadowFrame}=await import('../assets/art.mjs');
+ let s=shadowFrame(null,1.3,37.1,0);
+ assert.equal(s.refresh,true);assert.equal(s.x,2);assert.equal(s.z,38);
+ s=shadowFrame(s,3,42,.02);assert.equal(s.refresh,false);assert.equal(s.z,38);
+ s=shadowFrame(s,3,42,.03);assert.equal(s.refresh,true);assert.equal(s.z,42);
+ const mobile=shadowFrame(s,9,60,.05,true);assert.equal(mobile.refresh,false);
+ assert.equal(shadowFrame(mobile,9,60,.04,true).refresh,true);
+ assert.equal(shadowFrame(s,NaN,42,.1).refresh,false);
+});
+test('regional haze varies smoothly and remains within the authored density range',async()=>{
+ const {routeHaze}=await import('../assets/art.mjs');
+ assert.ok(routeHaze(60)>routeHaze(10));
+ assert.ok(routeHaze(120)>routeHaze(95));
+ assert.equal(routeHaze(NaN),routeHaze(0));
+ for(let z=0;z<=153;z+=.25){
+  assert.ok(routeHaze(z)>=.0095&&routeHaze(z)<=.0145+1e-9);
+  assert.ok(Math.abs(routeHaze(z+.01)-routeHaze(z))<.0001);
+ }
+});

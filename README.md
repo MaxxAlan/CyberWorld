@@ -1431,3 +1431,7 @@ The default avatar run playback now follows measured displacement speed, filtere
 ### V1.46 — Verge rendering and ambient wind
 
 The original 720 deterministic verge plants are grouped into 24-metre sectors on each side of the road. Shared instanced geometries and materials allow off-camera sectors to be frustum-culled; the extra draw calls are a deliberate trade-off and have not been benchmarked. A vertex shader bends grass tips with spatially coherent wind while keeping roots anchored. Wind uses simulation time and is disabled for reduced-motion preferences. Flowers remain static, and bounds are padded for grass motion. No new terrain, lighting or authored art assets are introduced; no hardware performance or visual quality claims are made. Regression contracts are staged under the V2.0 CI hold.
+
+### V1.47 — Local dynamic shadows and regional haze
+
+The mission directional light now tracks a quantized player-centered shadow volume, with a 36 m orthographic footprint and 1024-pixel map. Refresh requests are throttled to at most 20 Hz on desktop or 12 Hz on coarse-pointer devices (actual cadence is frame-quantized). This replaces the prior one-time global shadow refresh. A continuous route-based fog density profile increases haze around the ravine and gardens. Both are presentation-only, with unchanged collision and mission rules. Shadow bias and footprint are initial tuning choices; actual GPU cost, temporal artifacts and visual quality require consolidated acceptance. Tests are staged without CI under the V2.0 hold.

@@ -561,7 +561,7 @@ updateLevel();
 let renderer,scene,camera,controls,raycaster,mouse,hotspots=[];
 try{
  const THREE=await import('three');
- const [{enterMission},{dressWorld},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
+ const [{enterMission},{dressWorld,shadowFrame,routeHaze},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
  const avatarPromise=loadAvatar(THREE,GLTFLoader);
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
@@ -934,6 +934,11 @@ try{
  scene.background=new THREE.Color(0x182421);scene.fog=new THREE.FogExp2(0x2c4440,.011);
  scene.add(new THREE.HemisphereLight(0xcde0e9,0x314238,1.65));
  const key=new THREE.DirectionalLight(0xffe3ba,2.4);key.position.set(-45,82,30);key.castShadow=true;key.shadow.mapSize.set(1024,1024);scene.add(key);
+ // Dedicated local shadow volume for the mission, with a fixed refresh budget.
+ scene.add(key.target);
+ key.shadow.camera.left=-18;key.shadow.camera.right=18;key.shadow.camera.top=18;key.shadow.camera.bottom=-18;
+ key.shadow.camera.near=1;key.shadow.camera.far=105;key.shadow.camera.updateProjectionMatrix();
+ key.shadow.bias=-.00015;key.shadow.normalBias=.025;
  const fill=new THREE.DirectionalLight(0x7eb8ae,1.15);fill.position.set(35,40,155);scene.add(fill);
  const cam=new THREE.PerspectiveCamera(42,stage.clientWidth/stage.clientHeight,.1,500);cam.position.set(112,82,165);camera=cam;
  controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,1,86);controls.enableDamping=true;controls.dampingFactor=.06;controls.maxPolarAngle=Math.PI*.49;controls.minDistance=30;controls.maxDistance=300;
@@ -1062,7 +1067,21 @@ try{
  try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
  catch(error){console.warn('Warrior reflection unavailable',error);}
  addEventListener('pagehide',event=>{if(!event.persisted)warriorReflection?.dispose();});
- const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:cam=>{worldArt.update(performance.now()/1000);renderer.render(scene,cam);},exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
+ const coarseLighting=matchMedia('(pointer:coarse)').matches;
+ let shadowState=null;
+ const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
+  const {x,z,dt}=frame;
+  shadowState=shadowFrame(shadowState,x,z,dt,coarseLighting);
+  if(shadowState.refresh){
+   key.target.position.set(shadowState.x,0,shadowState.z);
+   key.position.set(shadowState.x-26,43,shadowState.z-22);
+   key.target.updateMatrixWorld();
+   renderer.shadowMap.needsUpdate=true;
+  }
+  scene.fog.density=routeHaze(z);
+  worldArt.update(performance.now()/1000);
+  renderer.render(scene,cam);
+ },exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
  actorParts.forEach(o=>o.visible=false);
  const fit=()=>{if(!stage.clientWidth||!stage.clientHeight)return;renderer.setPixelRatio(Math.min(devicePixelRatio,matchMedia('(pointer:coarse)').matches?1.25:1.5));renderer.setSize(stage.clientWidth,stage.clientHeight);mission.resize(stage.clientWidth,stage.clientHeight);};
