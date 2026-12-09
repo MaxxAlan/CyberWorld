@@ -2513,3 +2513,19 @@ test('context gate supports repeat recovery without allowing terminal restart',a
  for(let i=0;i<3;i++){assert.equal(gate.lose(),true);assert.equal(gate.canDraw(false),false);assert.equal(gate.restore(),true);assert.equal(gate.canDraw(false),true);}
  gate.dispose();assert.equal(gate.restore(),false);assert.equal(gate.ready(),false);assert.equal(gate.stats().restores,3);
 });
+
+test('checkpoint writer retries failed persistence and deduplicates successful writes',async()=>{
+ const {createCheckpointWriter}=await import('../assets/rules.mjs');
+ let now=0,attempts=[],fail=true;
+ const writer=createCheckpointWriter(value=>{attempts.push(value);if(fail)throw Error('quota');},null,()=>now);
+ assert.equal(writer.flush(null),true);assert.equal(attempts.length,0);
+ assert.equal(writer.flush('step1'),false);assert.equal(writer.stats().dirty,true);
+ now=100;assert.equal(writer.flush('step1'),false);assert.equal(attempts.length,1);
+ now=2000;fail=false;assert.equal(writer.flush('step1'),true);
+ assert.equal(writer.flush('step1',true),true);assert.equal(attempts.length,2);
+ fail=true;assert.equal(writer.flush('step2'),false);
+ assert.equal(writer.flush('step3'),false);assert.equal(attempts.length,4);
+ fail=false;assert.equal(writer.flush('step3',true),true);
+ assert.equal(writer.flush(null),true);assert.equal(attempts.at(-1),null);
+ assert.equal(writer.stats().dirty,false);assert.equal(writer.stats().failures,3);assert.equal(writer.stats().writes,3);
+});

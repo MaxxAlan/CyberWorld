@@ -225,6 +225,20 @@ export function resumeRun(s){
  if(r.complete){r.x=0;r.z=149;}else recover(r);
  return r;
 }
+
+// A checkpoint is committed only after the storage operation succeeds.
+// Retry the same failed payload at most once per interval, but allow a
+// lifecycle flush or newly earned progress to attempt immediately.
+export function createCheckpointWriter(write,initial=null,clock=()=>performance.now(),retryMs=2000){
+ let committed=initial,pending=initial,nextRetry=0,writes=0,failures=0,status='unchanged';
+ return {flush(value,force=false){
+  if(value===committed){pending=value;status='unchanged';return true;}
+  const now=clock();if(!force&&value===pending&&now<nextRetry)return false;
+  pending=value;
+  try{write(value);committed=value;nextRetry=0;writes++;status='saved';return true;}
+  catch{failures++;nextRetry=now+retryMs;status='retry';return false;}
+ },stats:()=>({status,writes,failures,dirty:pending!==committed})};
+}
 export function localSave(){
  try{return readSave(globalThis.localStorage.getItem(SAVE_KEY));}catch{return null;}
 }
