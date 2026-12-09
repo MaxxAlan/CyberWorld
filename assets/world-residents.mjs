@@ -21,12 +21,25 @@ export function createVillageResidents(layout){
   return {id:'preview:'+layout.id+':'+String(i+1).padStart(2,'0'),index:i,role:roleFor(work.kind),homeId:home.id,workId:work.id,home:door(layout,home,Math.floor(i/houses.length)),work:door(layout,work,i),market:door(layout,market,i),social:{x:(i%4-1.5)*1.2,z:(Math.floor(i/4)-2.5)*1.2},x:spawn.x,z:spawn.z,y:worldSurfaceHeight(layout,spawn.x,spawn.z),yaw:0,activity:'rest',path:[],cursor:0,requested:null,retry:0};
  });
  const knowledge=createVillageKnowledge(layout,actors);
+ const initialPoses=actors.map(({id,x,z,yaw,activity})=>({id,x,z,yaw,activity}));
  let minute=360,elapsed=0,planCursor=0,plans=0,failed=0,revision=0,interest=null,interestElapsed=1,activeProfile=null,motionUpdates=0;
- function saveData(){return {version:1,layoutVersion:layout.version,map:layout.id,seed:layout.seed,minute:Math.floor(minute),knowledge:knowledge.snapshot()};}
+ function saveData(){return {version:2,layoutVersion:layout.version,map:layout.id,seed:layout.seed,minute:Math.floor(minute),knowledge:knowledge.snapshot(),poses:actors.map(({id,x,z,yaw,activity})=>({id,x,z,yaw,activity}))};}
  function restoreData(raw){
   if(typeof raw!=='string'||raw.length>65536)return false;
-  try{const data=JSON.parse(raw);if(data?.version!==1||data.layoutVersion!==layout.version||data.map!==layout.id||data.seed!==layout.seed||!Number.isSafeInteger(data.minute)||data.minute<360||data.minute>100000000||!knowledge.restore(data.knowledge,data.minute))return false;
-   minute=data.minute;for(const a of actors){a.requested=null;a.path=[];a.cursor=0;a.retry=0;}revision=0;return true;
+  try{
+   const data=JSON.parse(raw);
+   if(![1,2].includes(data?.version)||data.layoutVersion!==layout.version||data.map!==layout.id||data.seed!==layout.seed||!Number.isSafeInteger(data.minute)||data.minute<360||data.minute>100000000)return false;
+   const poses=data.version===1?initialPoses:data.poses;
+   if(!Array.isArray(poses)||poses.length!==actors.length)return false;
+   const next=new Map(),ids=new Set(actors.map(a=>a.id));
+   for(const p of poses){
+    if(!p||!ids.has(p.id)||next.has(p.id)||![p.x,p.z,p.yaw].every(Number.isFinite)||Math.abs(p.yaw)>Math.PI||!['rest','work','market','social'].includes(p.activity)||!worldWalkable(layout,p.x,p.z))return false;
+    next.set(p.id,p);
+   }
+   // Validate poses before committing the independently validated knowledge.
+   if(!knowledge.restore(data.knowledge,data.minute))return false;
+   minute=data.minute;for(const a of actors){const p=next.get(a.id);a.x=p.x;a.z=p.z;a.y=worldSurfaceHeight(layout,p.x,p.z);a.yaw=p.yaw;a.activity=p.activity;a.requested=null;a.path=[];a.cursor=0;a.retry=0;}
+   elapsed=0;planCursor=0;interest=null;interestElapsed=1;activeProfile=null;revision=0;return true;
   }catch{return false;}
  }
  function step(dt,focus=null,profile='medium'){
@@ -84,6 +97,6 @@ export function createVillageResidentReview(T,scene,layout){
   visible={near:selection.near.length,far:selection.far.length,hidden:selection.hidden.length};
  }
  sync();scene.add(root);
- return {step(dt,focus,profile){if(disposed)return;sim.step(dt,focus,profile);renderElapsed+=dt;if(renderElapsed>=.066){sync(focus,profile);renderElapsed=0;}},overview(){if(!disposed){sync();renderElapsed=1;}},stats:()=>({...sim.stats(),lod:visible}),nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData:sim.restoreData,revision:sim.revision,dispose};
+ return {step(dt,focus,profile){if(disposed)return;sim.step(dt,focus,profile);renderElapsed+=dt;if(renderElapsed>=.066){sync(focus,profile);renderElapsed=0;}},overview(){if(!disposed){sync();renderElapsed=1;}},stats:()=>({...sim.stats(),lod:visible}),nearby:sim.nearby,talk:sim.talk,saveData:sim.saveData,restoreData(raw){if(disposed||!sim.restoreData(raw))return false;sync();renderElapsed=1;return true;},revision:sim.revision,dispose};
  }catch(error){dispose();throw error;}
 }

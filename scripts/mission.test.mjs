@@ -2581,3 +2581,19 @@ test('village save sessions isolate 30 villages and recover validated backups',a
  const id='village-01',resident=createVillageResidents(generateWorldLayout(id)),blocked={...storage,setItem(){throw Error('quota');}},session=createVillageSaveSession(blocked,id,resident);
  resident.step(.1);const first=resident.snapshot()[1];resident.talk(first,first.id,'greet');assert.equal(session.flush(),false);assert.equal(session.stats().dirty,true);assert.equal(map.size,60);
 });
+
+test('village v2 saves preserve actor poses across all generated villages and migrate v1',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {createVillageResidents}=await import('../assets/world-residents.mjs');
+ for(let i=1;i<=30;i++){
+  const layout=generateWorldLayout('village-'+String(i).padStart(2,'0')),sim=createVillageResidents(layout),initial=sim.snapshot();
+  sim.talk(initial[0],initial[0].id,'greet');for(let j=0;j<80;j++)sim.step(.1);
+  const data=sim.saveData(),raw=JSON.stringify(data),fresh=createVillageResidents(layout);
+  assert.equal(fresh.restoreData(raw),true);assert.equal(JSON.stringify(fresh.saveData()),raw);
+  const bad=JSON.parse(raw);bad.poses[0].x=1e6;assert.equal(fresh.restoreData(JSON.stringify(bad)),false);assert.equal(JSON.stringify(fresh.saveData()),raw);
+  const dup=JSON.parse(raw);dup.poses[1]=dup.poses[0];assert.equal(fresh.restoreData(JSON.stringify(dup)),false);
+  const legacy={...data,version:1};delete legacy.poses;
+  assert.equal(fresh.restoreData(JSON.stringify(legacy)),true);assert.equal(fresh.saveData().knowledge.length,1);
+  assert.ok(fresh.saveData().poses.every((p,j)=>p.x===initial[j].x&&p.z===initial[j].z));
+ }
+});
