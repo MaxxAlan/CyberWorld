@@ -3,33 +3,62 @@
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
-</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><a href="./play.html?mapReview=1">Entry Mission</a></header><p id="notice">3D layout preview only · all portals closed · no movement or combat</p><main id="stage"></main><p id="status" role="status">Loading renderer…</p>
+#pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><button id="route" hidden>Show route</button><a href="./play.html?mapReview=1">Entry Mission</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><p id="status" role="status">Loading renderer…</p>
 <script type="module">
 import {WORLD_MAPS} from './assets/world-map.mjs';
 import {createWorldScene} from './assets/world-render.mjs';
+import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
-const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status');
-if(vi){el('title').textContent='Xem trước bố cục 3D';el('reset').textContent='Đặt lại góc nhìn';el('notice').textContent='Chỉ xem trước 3D · cổng đóng · chưa có di chuyển hoặc chiến đấu';}
+const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status'),walkButton=el('walk'),routeButton=el('route'),pad=el('pad');
+ if(vi){walkButton.textContent='Đi bộ thử nghiệm';routeButton.textContent='Hiện đường đi';}
+if(vi){el('title').textContent='Xem trước bố cục 3D';el('reset').textContent='Đặt lại góc nhìn';el('notice').textContent='Xem trước 3D và đi bộ thử nghiệm · cổng đóng · chưa có chiến đấu';}
 for(const node of WORLD_MAPS.filter(n=>n.kind!=='entry')){const option=document.createElement('option');option.value=node.id;option.textContent=(vi?(node.kind==='village'?'Làng ':'Hang động '):(node.kind==='village'?'Village ':'Cave '))+node.id.slice(-2);select.append(option);}
 if([...select.options].some(o=>o.value===params.get('map')))select.value=params.get('map');
-let renderer,controls,lease,observer,scene;
+let renderer,controls,lease,observer,scene,cleanup=()=>{};
 try{
  const [T,{OrbitControls}]=await Promise.all([import('three'),import('three/addons/controls/OrbitControls.js')]);
  renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.toneMapping=T.ACESFilmicToneMapping;stage.append(renderer.domElement);
  scene=new T.Scene();scene.background=new T.Color(0x263b39);scene.add(new T.HemisphereLight(0xf4ead5,0x40524a,2.0));const key=new T.DirectionalLight(0xffe1b0,2.2);key.position.set(-36,70,28);scene.add(key);
  const camera=new T.PerspectiveCamera(48,1,.1,400);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.maxDistance=180;controls.minDistance=12;controls.maxPolarAngle=Math.PI*.47;
+ let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false;
+ const held=new Set(),touch=new Map(),keys={w:'up',arrowup:'up',a:'left',arrowleft:'left',s:'down',arrowdown:'down',d:'right',arrowright:'right'};
+ const clear=()=>{held.clear();touch.clear();last=null;};
+ const bodyGeometry=new T.CapsuleGeometry(.35,.9,4,8),bodyMaterial=new T.MeshStandardMaterial({color:0xbcd9be,roughness:.65});
+ actor=new T.Mesh(bodyGeometry,bodyMaterial);actor.visible=false;scene.add(actor);
+ function clearRoute(){if(!routeLine)return;scene.remove(routeLine);routeLine.geometry.dispose();routeLine.material.dispose();routeLine=null;}
  function draw(){if(!document.hidden&&lease)renderer.render(scene,camera);}
- function reset(){const b=lease.layout.bounds,z=(b.minZ+b.maxZ)/2;controls.target.set(0,0,z);camera.position.set(65,85,z+80);controls.update();draw();}
+ function place(){actor.position.set(player.x,player.y+.8,player.z);camera.position.set(player.x,player.y+7,player.z-10);camera.lookAt(player.x,player.y+.8,player.z+3);}
+ function reset(){if(!lease)return;if(walking){player={...lease.layout.spawn,y:worldSurfaceHeight(lease.layout,lease.layout.spawn.x,lease.layout.spawn.z)};clearRoute();place();draw();return;}const b=lease.layout.bounds,z=(b.minZ+b.maxZ)/2;controls.target.set(0,0,z);camera.position.set(65,85,z+80);controls.update();draw();}
+ function animate(time){frame=0;if(!walking||document.hidden||!lease)return;const dt=last===null?0:Math.min(.1,(time-last)/1000);last=time;
+  const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()])),dx=Number(directions.has('left'))-Number(directions.has('right')),dz=Number(directions.has('up'))-Number(directions.has('down'));
+  player=moveWorldActor(lease.layout,player,dx,dz,dt);blocked=player.blocked;place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked};frame=requestAnimationFrame(animate);
+ }
+ function setWalk(value){
+  walking=!!value;clear();cancelAnimationFrame(frame);frame=0;clearRoute();controls.enabled=!walking;actor.visible=walking;pad.hidden=!walking;routeButton.hidden=!walking;walkButton.setAttribute('aria-pressed',String(walking));walkButton.textContent=walking?(vi?'Thoát đi bộ':'Exit walk'):(vi?'Đi bộ thử nghiệm':'Walk review');reset();
+  if(walking){stage.focus({preventScroll:true});frame=requestAnimationFrame(animate);}
+ }
+ function showRoute(){
+  if(!walking||!lease||!player)return;clearRoute();const layout=lease.layout,lastRoom=layout.rooms?.at(-1),goal=lastRoom?{x:lastRoom.x,z:lastRoom.z}:{x:0,z:36};
+  const path=worldFindPath(layout,player,goal);if(!path){status.textContent=vi?'Không tìm thấy đường':'No navigable route';return;}
+  const points=path.points.map(q=>new T.Vector3(q.x,worldSurfaceHeight(layout,q.x,q.z)+.25,q.z));
+  routeLine=new T.Line(new T.BufferGeometry().setFromPoints(points),new T.LineBasicMaterial({color:0xffd787}));scene.add(routeLine);status.textContent=(vi?'Tuyến thử nghiệm · ':'Review path · ')+path.points.length+(vi?' điểm':' points');draw();stage.focus({preventScroll:true});
+ }
+ walkButton.onclick=()=>setWalk(!walking);routeButton.onclick=showRoute;
+ stage.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(!walking)return;if(k==='escape'){e.preventDefault();setWalk(false);}else if(keys[k]){e.preventDefault();held.add(k);}});
+ window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));window.addEventListener('blur',clear);
+ for(const b of pad.querySelectorAll('button')){b.onpointerdown=e=>{if(!walking||e.button!==0)return;e.preventDefault();stage.focus({preventScroll:true});b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.dir);};for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>touch.delete(e.pointerId));}
+ cleanup=()=>{walking=false;cancelAnimationFrame(frame);clearRoute();bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
  function load(){
-  lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
+  if(walking)setWalk(false);lease?.dispose();lease=null;lease=createWorldScene(T,scene,select.value);if(!lease)throw Error('Invalid map');
   reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s};
  }
  function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();draw();}
  controls.addEventListener('change',draw);select.onchange=()=>{try{load();}catch(e){status.textContent=String(e);}};el('reset').onclick=reset;
  observer=new ResizeObserver(resize);observer.observe(stage);load();resize();
- document.addEventListener('visibilitychange',draw);
- renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();status.textContent=vi?'Mất ngữ cảnh WebGL. Tải lại trang để xem.':'WebGL context lost. Reload to review.';});
- window.addEventListener('pagehide',event=>{if(event.persisted)return;observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();},{once:false});
-}catch(e){observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}
+ document.addEventListener('visibilitychange',()=>{clear();cancelAnimationFrame(frame);frame=0;if(!document.hidden&&walking)frame=requestAnimationFrame(animate);else draw();});
+ renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();walking=false;cancelAnimationFrame(frame);clear();status.textContent=vi?'Mất ngữ cảnh WebGL. Tải lại trang để xem.':'WebGL context lost. Reload to review.';});
+ window.addEventListener('pagehide',event=>{if(event.persisted)return;cleanup();observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();},{once:false});
+}catch(e){cleanup();observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}
 </script></body></html>

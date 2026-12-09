@@ -2243,3 +2243,20 @@ test('world rendering budget describes one generated layout and rejects missing 
  assert.deepEqual(worldRenderBudget(generateWorldLayout('cave-01')),{terrainVertices:0,buildings:0,rooms:5,tunnels:4,portals:1});
  assert.equal(worldRenderBudget(null),null);
 });
+
+test('generated world navigation prevents footprint crossing and keeps paths within walkable space',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {worldWalkable,worldSurfaceHeight,moveWorldActor,worldFindPath}=await import('../assets/world-navigation.mjs');
+ for(let i=1;i<=30;i++){
+  const suffix=String(i).padStart(2,'0'),v=generateWorldLayout('village-'+suffix),c=generateWorldLayout('cave-'+suffix);
+  for(const layout of [v,c])assert.equal(worldWalkable(layout,layout.spawn.x,layout.spawn.z),true);
+  const plot=v.plots[0];assert.equal(worldWalkable(v,plot.x,plot.z),false);
+  assert.equal(worldWalkable(v,49,0),false);
+  assert.equal(worldSurfaceHeight(v,-48,-48),v.terrain.heights[0]);
+  const walked=moveWorldActor(v,v.spawn,1,1,.1);assert.ok(Math.hypot(walked.x-v.spawn.x,walked.z-v.spawn.z)<=.450001);
+  assert.equal(worldWalkable(v,walked.x,walked.z),true);
+  for(const p of v.portals)assert.equal(worldWalkable(v,p.x,p.z),false);
+  const last=c.rooms.at(-1),path=worldFindPath(c,c.spawn,last);assert.ok(path);
+  for(let j=1;j<path.points.length;j++){const a=path.points[j-1],b=path.points[j],n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.2));for(let k=0;k<=n;k++)assert.ok(worldWalkable(c,a.x+(b.x-a.x)*k/n,a.z+(b.z-a.z)*k/n));}
+ }
+});

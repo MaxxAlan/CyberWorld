@@ -1,0 +1,83 @@
+// Navigation uses the generated scene's exact terrain triangles and bounded
+// footprints. No global state, physics engine or implicit portal transition.
+const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
+export function worldSurfaceHeight(layout,x,z){
+ if(layout.kind!=='village')return layout.floor??0;
+ const {grid,spacing,heights}=layout.terrain,b=layout.bounds;
+ const u=Math.max(0,Math.min(grid-1,(x-b.minX)/spacing)),v=Math.max(0,Math.min(grid-1,(z-b.minZ)/spacing));
+ const ix=Math.min(grid-2,Math.floor(u)),iz=Math.min(grid-2,Math.floor(v)),a=u-ix,d=v-iz,i=iz*grid+ix;
+ const h00=heights[i],h10=heights[i+1],h01=heights[i+grid],h11=heights[i+grid+1];
+ return a+d<=1?h00+(h10-h00)*a+(h01-h00)*d:h11+(h01-h11)*(1-a)+(h10-h11)*(1-d);
+}
+export function worldSegmentDistance(x,z,a,b){
+ const dx=b[0]-a[0],dz=b[1]-a[1],den=dx*dx+dz*dz;
+ const f=den?Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/den)):0;
+ return Math.hypot(x-a[0]-dx*f,z-a[1]-dz*f);
+}
+export function worldWalkable(layout,x,z,radius=.35){
+ if(!layout||![x,z,radius].every(Number.isFinite)||radius<0||radius>1)return false;
+ const b=layout.bounds;if(x<b.minX+radius||x>b.maxX-radius||z<b.minZ+radius||z>b.maxZ-radius)return false;
+ // Portal collision matches the preview piers and closed gate plane.
+ for(const p of layout.portals)if(Math.abs(x-p.x)<2.25+radius&&Math.abs(z-p.z)<.4+radius)return false;
+ if(layout.kind==='village'){
+  for(const p of layout.plots)if(Math.abs(x-p.x)<p.width/2+.175+radius&&Math.abs(z-p.z)<p.depth/2+.175+radius)return false;
+  return true;
+ }
+ if(layout.kind!=='cave')return false;
+ if(layout.rooms.some(room=>Math.hypot(x-room.x,z-room.z)<=room.radius-radius))return true;
+ return layout.tunnels.some(t=>t.points.slice(1).some((b,i)=>worldSegmentDistance(x,z,t.points[i],b)<=t.width/2-radius));
+}
+function segmentClear(layout,a,b,radius){
+ const n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.2));
+ for(let i=0;i<=n;i++)if(!worldWalkable(layout,a.x+(b.x-a.x)*i/n,a.z+(b.z-a.z)*i/n,radius))return false;
+ return true;
+}
+export function moveWorldActor(layout,position,dx,dz,dt,radius=.35){
+ if(!finite(position)||![dx,dz,dt].every(Number.isFinite)||!worldWalkable(layout,position.x,position.z,radius))return {...position,blocked:true};
+ const h=Math.max(0,Math.min(.1,dt)),length=Math.hypot(dx,dz),speed=4.5*h/Math.max(1,length);
+ const sx=dx*speed,sz=dz*speed,n=Math.max(1,Math.ceil(Math.hypot(sx,sz)/.15));
+ let {x,z}=position,blocked=false;
+ for(let i=0;i<n;i++){
+  const nx=x+sx/n,nz=z+sz/n;
+  if(worldWalkable(layout,nx,nz,radius)){x=nx;z=nz;continue;}
+  blocked=true;
+  if(worldWalkable(layout,nx,z,radius))x=nx;
+  if(worldWalkable(layout,x,nz,radius))z=nz;
+ }
+ return {x,z,y:worldSurfaceHeight(layout,x,z),blocked};
+}
+// Bounded eight-neighbour A* with no corner cutting. Grid is local to this
+// layout; endpoints connect only by verified straight walkable segments.
+export function worldFindPath(layout,start,goal,{radius=.35,spacing=1.5,maxExpanded=8000}={}){
+ if(!finite(start)||!finite(goal)||!Number.isFinite(spacing)||spacing<1||spacing>3||!Number.isInteger(maxExpanded)||maxExpanded<1||maxExpanded>12000||!worldWalkable(layout,start.x,start.z,radius)||!worldWalkable(layout,goal.x,goal.z,radius))return null;
+ if(segmentClear(layout,start,goal,radius))return {points:[{x:start.x,z:start.z},{x:goal.x,z:goal.z}],expanded:0};
+ const b=layout.bounds,cols=Math.floor((b.maxX-b.minX)/spacing)+1,rows=Math.floor((b.maxZ-b.minZ)/spacing)+1;
+ const point=id=>({x:b.minX+id%cols*spacing,z:b.minZ+Math.floor(id/cols)*spacing});
+ const pass=new Uint8Array(cols*rows);
+ for(let id=0;id<pass.length;id++){const p=point(id);pass[id]=worldWalkable(layout,p.x,p.z,radius)?1:0;}
+ function attach(p){
+  const ix=Math.round((p.x-b.minX)/spacing),iz=Math.round((p.z-b.minZ)/spacing),candidates=[];
+  for(let z=Math.max(0,iz-2);z<=Math.min(rows-1,iz+2);z++)for(let x=Math.max(0,ix-2);x<=Math.min(cols-1,ix+2);x++){
+   const id=z*cols+x;if(!pass[id])continue;const q=point(id);if(segmentClear(layout,p,q,radius))candidates.push({id,d:Math.hypot(q.x-p.x,q.z-p.z)});
+  }return candidates.sort((a,b)=>a.d-b.d||a.id-b.id)[0]?.id??null;
+ }
+ const first=attach(start),last=attach(goal);if(first===null||last===null)return null;
+ const costs=new Float64Array(pass.length).fill(Infinity),parents=new Int32Array(pass.length).fill(-1),closed=new Uint8Array(pass.length),open=[first];costs[first]=0;
+ const heuristic=id=>{const p=point(id),g=point(last);return Math.hypot(p.x-g.x,p.z-g.z);};
+ let expanded=0;
+ while(open.length&&expanded<maxExpanded){
+  let best=0;for(let i=1;i<open.length;i++)if(costs[open[i]]+heuristic(open[i])<costs[open[best]]+heuristic(open[best]))best=i;
+  const id=open.splice(best,1)[0];if(closed[id])continue;closed[id]=1;expanded++;
+  if(id===last){const reverse=[];for(let k=id;k!==-1;k=parents[k])reverse.push(point(k));return {points:[{x:start.x,z:start.z},...reverse.reverse(),{x:goal.x,z:goal.z}],expanded};}
+  const x=id%cols,z=Math.floor(id/cols),p=point(id);
+  for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+   if(!dx&&!dz||x+dx<0||x+dx>=cols||z+dz<0||z+dz>=rows)continue;
+   const next=(z+dz)*cols+x+dx;if(!pass[next]||closed[next])continue;
+   if(dx&&dz&&(!pass[z*cols+x+dx]||!pass[(z+dz)*cols+x]))continue;
+   if(!segmentClear(layout,p,point(next),radius))continue;
+   const cost=costs[id]+spacing*Math.hypot(dx,dz);if(cost>=costs[next])continue;
+   costs[next]=cost;parents[next]=id;if(!open.includes(next))open.push(next);
+  }
+ }
+ return null;
+}

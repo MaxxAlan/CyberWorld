@@ -1,4 +1,5 @@
-import {generateWorldLayout,villageHeight} from './world-generation.mjs';
+import {generateWorldLayout} from './world-generation.mjs';
+import {worldSurfaceHeight,worldSegmentDistance} from './world-navigation.mjs';
 // A layout is loaded on demand. The caller owns the scene and this lease.
 export function worldRenderBudget(layout){
  if(!layout)return null;
@@ -27,7 +28,7 @@ export function createWorldScene(T,scene,id){
   mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();root.add(mesh);return mesh;
  }
  const box=(x,y,z,sx,sy,sz,yaw=0)=>({x,y,z,sx,sy,sz,yaw});
- const height=(x,z)=>layout.kind==='village'?villageHeight(layout.seed,x,z):0;
+ const height=(x,z)=>worldSurfaceHeight(layout,x,z);
  function strip(points,width){
   const vertices=[],indices=[];
   for(let i=1;i<points.length;i++){
@@ -60,14 +61,15 @@ export function createWorldScene(T,scene,id){
   for(const room of layout.rooms){
    chambers.push(box(room.x,-.1,room.z,room.radius,.2,room.radius));
    // Open cutaway, not an enclosed cave mesh: leave entrances unobstructed in review.
-   for(let i=0;i<12;i++){const a=i/12*Math.PI*2;outcrops.push(box(room.x+Math.cos(a)*room.radius,room.ceiling*.23,room.z+Math.sin(a)*room.radius,1.1,room.ceiling*.46,1.1,a));}
+   for(let i=0;i<12;i++){const a=i/12*Math.PI*2,x=room.x+Math.cos(a)*(room.radius+1.2),z=room.z+Math.sin(a)*(room.radius+1.2);if(layout.tunnels.some(t=>t.points.slice(1).some((b,i)=>worldSegmentDistance(x,z,t.points[i],b)<t.width/2+1.2)))continue;outcrops.push(box(x,room.ceiling*.23,z,1.1,room.ceiling*.46,1.1,a));}
   }
   batch('Chamber floors',cylinder,floor,chambers);batch('Rock rim proxies',cube,rock,outcrops);
  }
  const piers=[],lintels=[];
  for(const p of layout.portals){for(const dx of [-1.7,1.7])piers.push(box(p.x+dx,p.y+1.6,p.z,.55,3.2,.55));lintels.push(box(p.x,p.y+3.3,p.z,4,.5,.65));}
  batch('Closed portal piers',cube,stone,piers);batch('Closed portal lintels',cube,rune,lintels);
+ batch('Closed portal barriers',cube,wood,layout.portals.map(p=>box(p.x,p.y+1.45,p.z,4.5,2.9,.8)));
  batch('Spawn marker',cylinder,rune,[box(layout.spawn.x,layout.spawn.y+.2,layout.spawn.z,.7,.4,.7)]);
  let disposed=false;
- return {root,layout,stats(){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});return {...worldRenderBudget(layout),draws,instances,geometries:geometries.size,materials:materials.size,disposed};},dispose(){if(disposed)return;disposed=true;scene.remove(root);root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
+ return {root,layout,stats(){let draws=0,instances=0;root.traverse(o=>{if(o.isMesh){draws++;instances+=o.isInstancedMesh?o.count:1;}});return {...worldRenderBudget(layout),draws,instances,geometries:geometries.size,materials:materials.size,disposed};},dispose(){if(disposed)return;disposed=true;scene.remove(root);root.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});root.clear();for(const g of geometries)g.dispose();for(const m of materials)m.dispose();geometries.clear();materials.clear();}};
 }
