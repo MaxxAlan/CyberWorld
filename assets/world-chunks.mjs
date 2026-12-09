@@ -61,8 +61,24 @@ export function villageTerrainMesh(layout,chunk,detail='fine'){
  }
  return {vertices,normals,indices,triangles:indices.length/3};
 }
-export function mergeVillageTerrain(layout,chunks,detail='coarse'){
+export function mergeVillageTerrain(layout,chunks,detail='coarse',read=chunk=>villageTerrainMesh(layout,chunk,detail)){
  const vertices=[],normals=[],indices=[];
- for(const chunk of chunks){const mesh=villageTerrainMesh(layout,chunk,detail);if(!mesh)return null;const offset=vertices.length/3;vertices.push(...mesh.vertices);normals.push(...mesh.normals);for(const i of mesh.indices)indices.push(i+offset);}
+ for(const chunk of chunks){const mesh=read(chunk);if(!mesh)return null;const offset=vertices.length/3;vertices.push(...mesh.vertices);normals.push(...mesh.normals);for(const i of mesh.indices)indices.push(i+offset);}
  return {vertices,normals,indices,triangles:indices.length/3};
+}
+
+// Lease-local, lazy CPU mesh cache. At most two entries per owned chunk.
+// Buffers are read-only by convention; callers must not modify their contents.
+export function createVillageTerrainCache(layout,chunks){
+ const owned=new Map(chunks.map(chunk=>[chunk.id,chunk])),entries=new Map();
+ let hits=0,misses=0,bytes=0,disposed=false;
+ function read(chunk,detail='fine'){
+  if(disposed||owned.get(chunk?.id)!==chunk||!['fine','coarse'].includes(detail))return null;
+  const key=chunk.id+':'+detail;
+  if(entries.has(key)){hits++;return entries.get(key);}
+  const mesh=villageTerrainMesh(layout,chunk,detail);if(!mesh)return null;
+  const data=Object.freeze({vertices:new Float32Array(mesh.vertices),normals:new Float32Array(mesh.normals),indices:new Uint16Array(mesh.indices),triangles:mesh.triangles});
+  entries.set(key,data);misses++;bytes+=data.vertices.byteLength+data.normals.byteLength+data.indices.byteLength;return data;
+ }
+ return {read,merge(chunks,detail='coarse'){if(disposed)return null;return mergeVillageTerrain(layout,chunks,detail,chunk=>read(chunk,detail));},stats:()=>({entries:entries.size,maxEntries:owned.size*2,hits,misses,bytes,disposed}),dispose(){if(disposed)return;disposed=true;entries.clear();owned.clear();bytes=0;}};
 }

@@ -2383,3 +2383,19 @@ test('world render diagnostics traverse only after topology invalidation',async(
  nodes.push({isMesh:true,isInstancedMesh:true,count:3});counter.invalidate();assert.deepEqual(counter.read(),{draws:3,instances:11});assert.equal(traversals,2);
  nodes=[];counter.invalidate();assert.deepEqual(counter.read(),{draws:0,instances:0});assert.equal(traversals,3);
 });
+
+test('village CPU terrain cache reuses bounded typed buffers and releases them with its lease',async()=>{
+ const {generateWorldLayout}=await import('../assets/world-generation.mjs');
+ const {villageChunks,villageTerrainMesh,createVillageTerrainCache}=await import('../assets/world-chunks.mjs');
+ const layout=generateWorldLayout('village-01'),chunks=villageChunks(layout),cache=createVillageTerrainCache(layout,chunks);
+ assert.equal(cache.stats().entries,0);
+ for(const chunk of chunks)for(const detail of ['fine','coarse']){
+  const raw=villageTerrainMesh(layout,chunk,detail),cached=cache.read(chunk,detail);
+  assert.deepEqual(cached.vertices,new Float32Array(raw.vertices));assert.deepEqual(cached.normals,new Float32Array(raw.normals));assert.deepEqual(cached.indices,new Uint16Array(raw.indices));
+  assert.equal(cache.read(chunk,detail),cached);
+ }
+ assert.equal(cache.stats().entries,32);assert.equal(cache.stats().misses,32);assert.equal(cache.stats().hits,32);
+ assert.ok(cache.stats().bytes<100000);assert.equal(cache.read({...chunks[0]},'fine'),null);assert.equal(cache.read(chunks[0],'invalid'),null);
+ const merged=cache.merge(chunks.slice(0,7));assert.equal(merged.triangles,560);assert.equal(cache.stats().misses,32);assert.equal(cache.stats().hits,39);
+ cache.dispose();cache.dispose();assert.equal(cache.stats().entries,0);assert.equal(cache.stats().bytes,0);assert.equal(cache.read(chunks[0]),null);assert.equal(cache.merge(chunks),null);
+});
