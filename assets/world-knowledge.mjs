@@ -1,5 +1,7 @@
 import {loadRedundantSave,writeRedundantSave,createRegionalClearingReview,createEntryEconomy,createEntryKnowledgeGraph,ENTRY_WORLD_SAVE_KEY,createEntryQuestEngine,restoreEntryWorld,redundantSaveEnvelope,REGIONAL_CLEARING_KEY} from './rules.mjs';
 import {createVillageEconomy} from './world-map.mjs';
+import {generateWorldLayout} from './world-generation.mjs';
+import {readCaveCareer} from './world-navigation.mjs';
 // Bounded local knowledge graph for one generated village. Preview IDs are
 // not persistent NPC population addresses. Only bounded local greeting history is saved.
 export const VILLAGE_KNOWLEDGE_PREFIX='cyberworld-village-knowledge-v1:';
@@ -270,4 +272,10 @@ export function captureEntryClearingRoster(actors){
 export function regionalHistoryText(storage,locale='en'){
  const vi=locale==='vi',rows=storage.history?.()??[];
  return (vi?'Giao dịch gần đây:':'Recent transfers:')+'\n'+(rows.length?rows.slice().reverse().map(r=>r.id+' · '+r.from+' → '+r.to+' · '+r.amount+' '+r.asset).join('\n'):(vi?'Chưa có giao dịch':'No transfers'));
+}
+
+export function readAdventureCaveCareer(storage){return readCaveCareer(storage,generateWorldLayout);}
+export function caveCareerText(c,locale='en'){
+ const vi=locale==='vi';
+ return (vi?'Hang động: ':'Caves: ')+c.cleared+'/30 · '+(vi?'Hạ quái: ':'Defeated: ')+c.defeated+'/120 · XP '+c.xp+' · '+(vi?'Chiến lợi phẩm: ':'Trophies: ')+c.trophies+'/120'+(c.invalid?(vi?' · Bản lưu lỗi: ':' · Invalid saves: ')+c.invalid:'');
 }

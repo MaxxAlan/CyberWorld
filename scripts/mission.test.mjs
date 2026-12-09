@@ -2813,3 +2813,12 @@ test('cave enemies chase, telegraph and return to walkable home positions in eve
   }
  }
 });
+
+test('cave career derives bounded XP and trophies without duplicate character credits',async()=>{
+ const r=await import('../assets/rules.mjs'),n=await import('../assets/world-navigation.mjs'),g=await import('../assets/world-generation.mjs');
+ const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};
+ for(let i=1;i<=30;i++){const id='cave-'+String(i).padStart(2,'0'),l=g.generateWorldLayout(id),ids=l.rooms.slice(1).map(r=>r.id);m.set(n.CAVE_PROGRESS_PREFIX+id,JSON.stringify({version:1,seed:l.seed,defeated:ids,collected:ids}));}
+ const career=n.readCaveCareer(storage,g.generateWorldLayout);assert.equal(career.xp,900);assert.equal(career.trophies,120);
+ const c=r.createEntryCharacter(career);assert.equal(c.stats().level,19);assert.equal(c.stats().skillPoints,0);assert.equal(c.restore(JSON.stringify(c.snapshot())),true);assert.equal(c.stats().xp,900);
+ assert.ok(r.entryInventoryView(c.stats(),null,'materials').rows.some(x=>x.id==='cave-trophy'&&x.quantity===120));
+});

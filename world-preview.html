@@ -5,7 +5,7 @@
 *{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
 #pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
 #dialogue{position:fixed;right:12px;bottom:16px;width:min(25rem,calc(100% - 24px));background:#102522f5;border:1px solid #8a9d85;border-radius:6px;padding:12px;z-index:3}#dialogue[hidden]{display:none}#topics{display:flex;flex-wrap:wrap;gap:5px}#dialogue p{margin:8px 0}#dialogue button{min-height:44px;margin-top:4px}
-</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><button id="portal" type="button" hidden>F · Travel</button><button id="caveStrike" type="button" hidden>J · Strike</button><button id="caveDodge" type="button" hidden>Space · Dodge</button><button id="caveLoot" type="button" hidden>G · Collect</button><button id="caveRetry" type="button" hidden>Retry</button><output id="caveStatus"></output><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D walking and cave combat preview · White Gate requires completed Entry</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><details id="adventureProfile" style="margin:12px"><summary id="profileTitle">Cross-map profile (read only)</summary><p id="profileText" style="white-space:pre-wrap"></p></details><button id="reloadContext" type="button" hidden>Reload preview</button>
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><button id="portal" type="button" hidden>F · Travel</button><button id="caveStrike" type="button" hidden>J · Strike</button><button id="caveDodge" type="button" hidden>Space · Dodge</button><button id="caveLoot" type="button" hidden>G · Collect</button><button id="caveRetry" type="button" hidden>Retry</button><output id="caveStatus"></output><output id="careerStatus"></output><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D walking and cave combat preview · White Gate requires completed Entry</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><details id="adventureProfile" style="margin:12px"><summary id="profileTitle">Cross-map profile (read only)</summary><p id="profileText" style="white-space:pre-wrap"></p></details><button id="reloadContext" type="button" hidden>Reload preview</button>
 <script type="module">
 import {WORLD_MAPS,villageMerchantDialogue} from './assets/world-map.mjs';
 import {generateWorldLayout} from './assets/world-generation.mjs';
@@ -13,7 +13,7 @@ import {createWorldQuality,createWorldContextGate} from './assets/world-streamin
 import {createWorldScene,stageWorldReview,createVillageCargoReview,createCaveEncounterReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight,previewPortalNearby,previewPortalArrival,readPreviewPosition,savePreviewPosition,entryPreviewArrival,createCaveEncounter} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
-import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage,regionalHistoryText} from './assets/world-knowledge.mjs';
+import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage,regionalHistoryText,readAdventureCaveCareer,caveCareerText} from './assets/world-knowledge.mjs';
 import {readEntryAdventureProfile,entryTravelUnlocked} from './assets/rules.mjs';
 const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
 document.documentElement.lang=vi?'vi':'en';
@@ -37,6 +37,9 @@ try{
  const rawStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
  economyWriter=await acquireVillageEconomyWriter(navigator.locks);
  const storage=createAdventureWorldStorage(rawStorage,economyWriter.canWrite);
+ let caveCareer=readAdventureCaveCareer(storage);
+ function refreshCareer(){caveCareer=readAdventureCaveCareer(storage);el('careerStatus').textContent=caveCareerText(caveCareer,vi?'vi':'en');}
+ refreshCareer();
  const entryComplete=entryTravelUnlocked(rawStorage),layoutOptions={entryComplete};
  const arrivingFromEntry=params.get('from')==='entry'&&entryComplete&&economyWriter.canWrite();
  let savedPosition=readPreviewPosition(rawStorage,generateWorldLayout);
@@ -84,12 +87,12 @@ try{
  let entryProfile=null;
  function refreshProfile(reload=false){
   if(!el('adventureProfile').open)return;
-  if(reload||!entryProfile)entryProfile=readEntryAdventureProfile(storage);
-  el('profileText').textContent=adventureProfileText(entryProfile,{player:economySession.player()},vi?'vi':'en')+'\n'+regionalHistoryText(storage,vi?'vi':'en');
+  if(reload||!entryProfile)entryProfile=readEntryAdventureProfile(storage,caveCareer);
+  el('profileText').textContent=adventureProfileText(entryProfile,{player:economySession.player()},vi?'vi':'en')+'\n'+caveCareerText(caveCareer,vi?'vi':'en')+'\n'+regionalHistoryText(storage,vi?'vi':'en');
   send.disabled=receive.disabled=transferBlocked||!economyWriter.canWrite()||!entryProfile.entryWallet;
  }
  el('adventureProfile').addEventListener('toggle',()=>refreshProfile(true));
- window.addEventListener('storage',()=>refreshProfile(true));
+ window.addEventListener('storage',()=>{refreshCareer();refreshProfile(true);});
  let cargoReview=null,cargoOrders=[],cargoElapsed=0,marketElapsed=0,caveEncounter=null,caveReview=null;
  const strikeButton=el('caveStrike'),dodgeButton=el('caveDodge'),lootButton=el('caveLoot'),retryButton=el('caveRetry');
  if(vi){strikeButton.textContent='J · Đánh';dodgeButton.textContent='Space · Né';lootButton.textContent='G · Nhặt';retryButton.textContent='Thử lại';}
@@ -102,7 +105,7 @@ try{
  function caveAction(kind){
   if(!walking||!contextGate.ready()||!caveEncounter)return;
   if(kind==='strike')caveEncounter.strike(player);else if(kind==='dodge')caveEncounter.evade();else if(kind==='loot')caveEncounter.collect(player);else{caveEncounter.retry();reset();}
-  refreshCave();stage.focus({preventScroll:true});draw();
+  refreshCave();if(kind==='strike'||kind==='loot'){refreshCareer();refreshProfile(true);}stage.focus({preventScroll:true});draw();
  }
  strikeButton.onclick=()=>caveAction('strike');dodgeButton.onclick=()=>caveAction('dodge');lootButton.onclick=()=>caveAction('loot');retryButton.onclick=()=>caveAction('retry');
  function syncCargo(){cargoReview?.update(cargoOrders,economySession.visualHour());}

@@ -976,13 +976,16 @@ function entryCraftInventory(records,crafted){
 }
 // First clear of each authored habitat grants a permanent reward. Respawns
 // remain practice opponents until a server-backed reward economy is available.
-export function createEntryCharacter(){
+export function createEntryCharacter(caveCareer=null){
  const records=new Map(),crafted=new Set(),learned=new Set();let equipped={weapon:null,armor:null};
  function stats(){
   const inventory=entryCraftInventory(records,crafted);let xp=0;
   for(const row of records.values())xp+=ENTRY_HUNT_REWARDS[row.id].xp;
+  const huntXP=xp,caveXP=Number.isSafeInteger(caveCareer?.xp)&&caveCareer.xp>=0&&caveCareer.xp<=900?caveCareer.xp:0;
+  xp+=caveXP;
   const level=1+Math.floor(xp/50);
-  return {xp,level,nextXP:level*50,skillPoints:level-1-[...learned].reduce((n,id)=>n+ENTRY_SKILLS[id].cost,0),learned:[...learned].sort(),attack:20+(level-1)*2+(ENTRY_EQUIPMENT[equipped.weapon]?.attack??0)+(learned.has('blade-mastery')?3:0),defense:(ENTRY_EQUIPMENT[equipped.armor]?.defense??0)+(learned.has('iron-stance')?2:0),inventory,equipped:{...equipped},crafted:[...crafted].sort(),cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
+  if(caveCareer&&Number.isSafeInteger(caveCareer.trophies)&&caveCareer.trophies>=0&&caveCareer.trophies<=120)inventory['cave-trophy']=caveCareer.trophies;
+  return {xp,level,nextXP:level*50,...(caveCareer?{caveXP,huntXP}:{}),skillPoints:Math.floor(huntXP/50)-[...learned].reduce((n,id)=>n+ENTRY_SKILLS[id].cost,0),learned:[...learned].sort(),attack:20+(level-1)*2+(ENTRY_EQUIPMENT[equipped.weapon]?.attack??0)+(learned.has('blade-mastery')?3:0),defense:(ENTRY_EQUIPMENT[equipped.armor]?.defense??0)+(learned.has('iron-stance')?2:0),inventory,equipped:{...equipped},crafted:[...crafted].sort(),cleared:records.size,drops:[...records.values()].filter(r=>!r.collected).map(r=>({...r,item:ENTRY_HUNT_REWARDS[r.id].item}))};
  }
  function defeat(id,x,z){
   const home=ENTRY_HABITATS.find(h=>h.id===id);
@@ -1064,8 +1067,8 @@ export function entryInventoryView(character=null,player=null,filter='all',slots
   rows.push({id,source:'economy',category:ENTRY_QUICK_SLOTS.includes(id)?'consumables':'materials',quantity:count,rarity:'common',equipped:false});
  }
  if(character){
-  for(const id of ['fang','hide','beast-core']){
-   const count=quantity(character.inventory?.[id]);if(count)rows.push({id,source:'hunt',category:'materials',quantity:count,rarity:id==='beast-core'?'rare':'uncommon',equipped:false});
+  for(const id of ['fang','hide','beast-core','cave-trophy']){
+   const count=quantity(character.inventory?.[id]);if(count)rows.push({id,source:id==='cave-trophy'?'cave':'hunt',category:'materials',quantity:count,rarity:['beast-core','cave-trophy'].includes(id)?'rare':'uncommon',equipped:false});
   }
   for(const id of Object.keys(ENTRY_EQUIPMENT)){
    const recipe=ENTRY_EQUIPMENT[id];if(character.crafted?.includes(id))rows.push({id,source:'gear',category:'equipment',quantity:1,rarity:recipe.rarity,equipped:character.equipped?.[recipe.slot]===id});
@@ -1425,9 +1428,9 @@ export function mountEntryWorldGraph(actors,graph,router=createWorldGraphRouter(
 // Read-only cross-scene profile. Never import a balance or inventory into
 // another economy. Entry world projection checks only the wallet/bag fields;
 // full world validation remains the responsibility of the Entry runtime.
-export function readEntryAdventureProfile(storage){
+export function readEntryAdventureProfile(storage,caveCareer=null){
  const checkpoint=loadCheckpoint(storage);
- const character=createEntryCharacter(),quickbar=createEntryQuickbar();
+ const character=createEntryCharacter(caveCareer),quickbar=createEntryQuickbar();
  const c=loadRedundantSave(storage,ENTRY_CHARACTER_SAVE_KEY,raw=>character.restore(raw),4096);
  const q=loadRedundantSave(storage,ENTRY_QUICK_SAVE_KEY,raw=>quickbar.restore(raw),512);
  const w=loadRedundantSave(storage,ENTRY_WORLD_SAVE_KEY,raw=>{
@@ -1438,7 +1441,7 @@ export function readEntryAdventureProfile(storage){
    return {coins:p.coins,inventory:{...p.inventory},capacity:40};
   }catch{return false;}
  },512000);
- return {checkpoint:checkpoint.save,character:c.result===null?null:character.stats(),quickSlots:q.result===null?null:quickbar.slots(),entryWallet:w.result,sources:{checkpoint:checkpoint.source,character:c.source,quickbar:q.source,entryWallet:w.source}};
+ return {checkpoint:checkpoint.save,character:c.result===null&&!(c.source==='empty'&&caveCareer?.xp>0)?null:character.stats(),quickSlots:q.result===null?null:quickbar.slots(),entryWallet:w.result,sources:{checkpoint:checkpoint.source,character:c.source,quickbar:q.source,entryWallet:w.source}};
 }
 
  // Isolated transfer protocol for a future shared economic authority.

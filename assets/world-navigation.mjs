@@ -201,3 +201,19 @@ export function createCaveEncounter(layout,storage,canWrite=()=>false){
  function retry(){hp=100;cooldown=dodge=dodgeCooldown=0;for(const e of enemies)if(e.hp){e.hp=e.maxHP;change(e,'idle');e.timer=0;e.x=e.homeX;e.z=e.homeZ;e.patrol=0;}}
  return {strike,evade,collect,step,retry,stats:()=>({hp,dodge:dodge>0,ready:!readOnly,status,pathSearches,blockedMoves,defeated:enemies.filter(e=>!e.hp).length,trophies:enemies.filter(e=>e.collected).length,enemies:enemies.map(({path,...e})=>({...e}))})};
 }
+
+export function readCaveCareer(storage,generate){
+ let xp=0,trophies=0,defeated=0,cleared=0,invalid=0;
+ for(let i=1;i<=30;i++){
+  const id='cave-'+String(i).padStart(2,'0');
+  try{
+   const raw=storage.getItem(CAVE_PROGRESS_PREFIX+id);if(raw===null)continue;
+   const l=generate(id);if(!l||typeof raw!=='string'||raw.length>1024)throw Error('invalid cave record');
+   const s=JSON.parse(raw),ids=l.rooms.slice(1).map(r=>r.id),valid=rows=>Array.isArray(rows)&&rows.length<=ids.length&&new Set(rows).size===rows.length&&rows.every(k=>ids.includes(k));
+   if(s?.version!==1||s.seed!==l.seed||!valid(s.defeated)||!valid(s.collected)||!s.collected.every(k=>s.defeated.includes(k)))throw Error('invalid cave record');
+   defeated+=s.defeated.length;trophies+=s.collected.length;
+   xp+=s.defeated.reduce((n,k)=>n+(k===ids.at(-1)?15:5),0);if(s.defeated.length===ids.length)cleared++;
+  }catch{invalid++;}
+ }
+ return {xp,trophies,defeated,cleared,invalid};
+}

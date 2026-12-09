@@ -8,7 +8,7 @@ import {probePhysicsGPU,probeBroadphaseGPU,probeNarrowphaseGPU,probeSolverGPU,pr
 import {createSoftBodyReview} from './softbody.mjs';
 import {createCargoReview,createCargoThreatReview,createCargoGuardReview} from './cargo.mjs';
 import {createEntryMapReview} from './map-review.mjs';
-import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage,createAdventureWorldStorage,captureEntryClearingRoster,regionalHistoryText} from './world-knowledge.mjs';
+import {readVillageAdventureProfile,adventureProfileText,guardedAdventureStorage,createAdventureWorldStorage,captureEntryClearingRoster,regionalHistoryText,readAdventureCaveCareer,caveCareerText} from './world-knowledge.mjs';
 // Low-poly runtime crowd review, not final character art or gameplay AI.
 function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,knowledge,decisionEngine,dialogueEnabled,questEnabled,persistEnabled,shelterSlots=[],canWrite=()=>true,worldStorage=localStorage){
  const actors=navigation?makeCrowdNavigation(makeCrowdActors(count)):makeCrowdActors(count),geometry=new T.SphereGeometry(1,8,6),material=new T.MeshStandardMaterial({roughness:.85,metalness:.06});
@@ -230,7 +230,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  const gateParts=scene.children.filter(o=>o.name.startsWith('Entry to first region'));
  const wall=gateParts.find(o=>o.name.endsWith('shadowed inner depth'));
  const glow=new THREE.Mesh(new THREE.TorusGeometry(1.7,.04,10,68),new THREE.MeshBasicMaterial({color:0xffd99a}));glow.position.set(0,2.25,145);scene.add(glow);
- const character=params.get('wildlifeReview')==='1'?createEntryCharacter():null;
+ const character=params.get('wildlifeReview')==='1'?createEntryCharacter(readAdventureCaveCareer(worldStorage)):null;
  let characterSave='empty',characterSource='empty',characterCommitted=null;
  if(character){try{const loaded=loadRedundantSave(localStorage,ENTRY_CHARACTER_SAVE_KEY,raw=>character.restore(raw),4096);characterSource=loaded.source;characterSave=loaded.result===null?loaded.source:'restored';}catch{characterSave='unavailable';}}
  function saveCharacter(){if(!character||characterSave==='invalid')return;if(!canWrite()){characterSave='read-only';return;}try{const raw=JSON.stringify(character.snapshot());if(raw===characterCommitted)return;writeRedundantSave(saveStorage,ENTRY_CHARACTER_SAVE_KEY,raw,4096);characterCommitted=raw;characterSave='saved';}catch{characterSave='unavailable';}}
@@ -312,14 +312,14 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
  }
  sendButton.onclick=()=>doClearing('entry','village');receiveButton.onclick=()=>doClearing('village','entry');
  function refreshCrossProfile(){
-  const storage=worldStorage,entry=readEntryAdventureProfile(storage);
+  const storage=worldStorage,caveCareer=readAdventureCaveCareer(storage),entry=readEntryAdventureProfile(storage,caveCareer);
   entry.checkpoint=saveData(run);if(character)entry.character=character.stats();entry.entryWallet=crowd?.playerState()??entry.entryWallet;
-  const village=readVillageAdventureProfile(storage);profileText.textContent=adventureProfileText(entry,village,locale)+'\n'+regionalHistoryText(storage,locale);
+  const village=readVillageAdventureProfile(storage);profileText.textContent=adventureProfileText(entry,village,locale)+'\n'+caveCareerText(caveCareer,locale)+'\n'+regionalHistoryText(storage,locale);
   clearing.hidden=!canWrite()||!crowd?.playerState()||!village.player||params.get('crowdPersist')!=='1';
  }
  profileDetails.addEventListener('toggle',()=>{if(profileDetails.open)refreshCrossProfile();});
  const tabs=locale==='vi'?{all:'Tất cả',consumables:'Tiêu hao',materials:'Nguyên liệu',equipment:'Trang bị',skills:'Kỹ năng'}:{all:'All',consumables:'Consumables',materials:'Materials',equipment:'Equipment',skills:'Skills'};
- const itemNames=locale==='vi'?{grain:'Ngũ cốc',food:'Thực phẩm',herbs:'Thảo dược',medicine:'Thuốc',wood:'Gỗ',tools:'Dụng cụ',cloth:'Vải',records:'Hồ sơ',fang:'Nanh',hide:'Da thú','beast-core':'Lõi quái',...gearNames}:{grain:'Grain',food:'Food',herbs:'Herbs',medicine:'Medicine',wood:'Wood',tools:'Tools',cloth:'Cloth',records:'Records',fang:'Fang',hide:'Hide','beast-core':'Beast core',...gearNames};
+ const itemNames=locale==='vi'?{grain:'Ngũ cốc',food:'Thực phẩm',herbs:'Thảo dược',medicine:'Thuốc',wood:'Gỗ',tools:'Dụng cụ',cloth:'Vải',records:'Hồ sơ',fang:'Nanh',hide:'Da thú','cave-trophy':'Chiến lợi phẩm hang động','beast-core':'Lõi quái',...gearNames}:{grain:'Grain',food:'Food',herbs:'Herbs',medicine:'Medicine',wood:'Wood',tools:'Tools',cloth:'Cloth',records:'Records',fang:'Fang',hide:'Hide','cave-trophy':'Cave trophy','beast-core':'Beast core',...gearNames};
  const itemRarity=locale==='vi'?{common:'Thường',...rarityNames}:{common:'Common',...rarityNames};
  const tabButtons=new Map();
  const quickConfig=document.createElement('section');quickConfig.className='cwQuickConfig';quickConfig.hidden=true;bag.append(quickConfig);
