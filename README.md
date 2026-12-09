@@ -1435,3 +1435,7 @@ The original 720 deterministic verge plants are grouped into 24-metre sectors on
 ### V1.47 — Local dynamic shadows and regional haze
 
 The mission directional light now tracks a quantized player-centered shadow volume, with a 36 m orthographic footprint and 1024-pixel map. Refresh requests are throttled to at most 20 Hz on desktop or 12 Hz on coarse-pointer devices (actual cadence is frame-quantized). This replaces the prior one-time global shadow refresh. A continuous route-based fog density profile increases haze around the ravine and gardens. Both are presentation-only, with unchanged collision and mission rules. Shadow bias and footprint are initial tuning choices; actual GPU cost, temporal artifacts and visual quality require consolidated acceptance. Tests are staged without CI under the V2.0 hold.
+
+### V1.48 — Local day/night and mist fronts
+
+The browser mission starts at 10:30 and advances a local 24-hour visual clock every 720 seconds of active simulation. Sky, sun direction, key/fill/ambient intensity, fog color and density, and grass wind respond continuously. A repeating 180-second clear/mist front is a presentation prototype, not precipitation or server-authoritative weather. Night light retains a readability floor. The clock is not persisted and pauses with the hidden tab; water texture animation uses the same clock. No NPC schedule, backend world clock, combat or collision changes are included. Added regression contracts without running CI; visual quality and hardware cost remain unverified.

@@ -32,6 +32,25 @@ export function routeHaze(z){
  const garden=smooth(97,112)*(1-smooth(127,143));
  return .0095+.0035*ravine+.005*garden;
 }
+// Local presentation clock: twelve real simulation minutes per game day.
+export const ENVIRONMENT_DAY_SECONDS=720;
+export function environmentFrame(seconds,z){
+ const elapsed=Number.isFinite(seconds)?Math.max(0,seconds):0;
+ const hour=(10.5+(elapsed%ENVIRONMENT_DAY_SECONDS)*24/ENVIRONMENT_DAY_SECONDS)%24;
+ const elevation=Math.sin((hour-6)*Math.PI/12);
+ const smooth=(lo,hi,v)=>{const u=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));return u*u*(3-2*u);};
+ const daylight=smooth(-.16,.32,elevation);
+ const twilight=(1-smooth(.04,.42,Math.abs(elevation)))*daylight;
+ // A repeating mist front, gradual and independent of combat events.
+ const mist=smooth(.15,.85,.5-.5*Math.cos(elapsed*Math.PI*2/180));
+ return {hour,daylight,twilight,mist,
+  keyIntensity:(.38+2.02*daylight)*(1-.28*mist),
+  ambientIntensity:(.72+.93*daylight)*(1-.12*mist),
+  fillIntensity:.62+.53*daylight,
+  fogDensity:routeHaze(z)*(1+.65*mist+.18*(1-daylight)),
+  lightHeight:26+17*Math.max(0,elevation),
+  wind:.75+.65*mist};
+}
 // Spatial batches let the renderer cull an entire off-screen verge sector.
 export function vergeSectors(patches,length=24){
  const span=Number.isFinite(length)&&length>=8?length:24;
@@ -169,10 +188,13 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  for(const o of scene.children)if(/^(Weathered mountain outcrop|Rock fracture|Mist orchard tree)/.test(o.name))o.visible=false;
  // One background sphere: cool upper sky, painterly striae, a warm western
  // opening, and low teal cloud bands. No particles in the gameplay lane.
+ const atmosphere={daylight:{value:1},twilight:{value:0},mist:{value:0},sun:{value:new T.Vector3(-26,43,-22).normalize()}};
  const sky=new T.Mesh(new T.SphereGeometry(218,32,18),new T.ShaderMaterial({
+  uniforms:atmosphere,
   side:T.BackSide,depthWrite:false,fog:false,
   vertexShader:`varying vec3 dir;void main(){dir=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader:`varying vec3 dir;
+    uniform float daylight;uniform float twilight;uniform float mist;uniform vec3 sun;
     float rand(vec2 v){return fract(sin(dot(v,vec2(127.1,311.7)))*43758.54);}
     float noise(vec2 v){vec2 p=floor(v),f=fract(v);f=f*f*(3.-2.*f);
        return mix(mix(rand(p),rand(p+vec2(1,0)),f.x),mix(rand(p+vec2(0,1)),rand(p+1.),f.x),f.y);}
@@ -180,14 +202,16 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
       vec3 d=normalize(dir);float h=max(0.,d.y);
       vec3 col=mix(vec3(.25,.40,.38),vec3(.045,.102,.165),pow(h,.48));
       float warm=exp(-pow((h-.13)*5.8,2.))*max(0.,dot(d.xz,vec2(-.56,.83)));
-      col=mix(col,vec3(.54,.38,.25),warm*.45);
+      col=mix(col,vec3(.54,.38,.25),warm*(.20+.55*twilight));
       vec2 cloud=vec2(atan(d.x,d.z)*5.5,h*22.);cloud.x+=h*4.;
       float tex=.64*noise(cloud)+.25*noise(cloud*2.25)+.11*noise(cloud*5.2);
       float v=exp(-pow((h-.25)*4.2,2.))*smoothstep(.43,.71,tex);
-      col=mix(col,vec3(.55,.63,.60),.36*v);
-      float m=max(0.,dot(d,normalize(vec3(-.35,.32,.88))));
-      col+=vec3(.21,.16,.09)*pow(m,29.);
-      col+=vec3(.62,.47,.27)*smoothstep(.99922,.99956,m);
+      col=mix(col,vec3(.55,.63,.60),(.36+.35*mist)*v);
+      col=mix(mix(vec3(.035,.065,.095),vec3(.012,.022,.055),h),col,daylight);
+      col=mix(col,vec3(.22,.30,.31)*(.40+.60*daylight),mist*.30*(1.-h));
+      float m=max(0.,dot(d,sun));
+      col+=vec3(.21,.16,.09)*pow(m,29.)*daylight*(1.-.8*mist);
+      col+=vec3(.62,.47,.27)*smoothstep(.99922,.99956,m)*daylight*(1.-.9*mist);
       gl_FragColor=vec4(col,1.);
     }`}));
  sky.position.set(0,0,70);sky.renderOrder=-10;scene.add(sky);
@@ -469,7 +493,8 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  blades.setAttribute('color',new T.Float32BufferAttribute(bladeColors,3));
  blades.computeVertexNormals();
  const grassMat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.95,color:0x9db17c});
- const windTime={value:0},windStrength={value:globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?0:1};
+ const reducedWind=Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+ const windTime={value:0},windStrength={value:reducedWind?0:1};
  // Local vertex displacement leaves the root anchored; instance offsets
  // provide a continuous phase field across sectors. No per-plant CPU updates.
  grassMat.onBeforeCompile=shader=>{
@@ -507,11 +532,16 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    vergeDraws.push(draw);
   }
  }
+ function setEnvironment(frame){
+  atmosphere.daylight.value=frame.daylight;atmosphere.twilight.value=frame.twilight;atmosphere.mist.value=frame.mist;
+  atmosphere.sun.value.set(-26,frame.lightHeight,-22).normalize();
+  windStrength.value=reducedWind?0:frame.wind;
+ }
  function stepVerge(dt){windTime.value=(windTime.value+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)))%3600;}
  function vergeStats(){return {sectors:sectors.length,draws:vergeDraws.length,plants:sectors.reduce((n,s)=>n+s.items.length,0),wind:windStrength.value>0};}
  function disposeVerge(){for(const draw of vergeDraws){scene.remove(draw);draw.dispose?.();}blades.dispose();stemGeometry.dispose();bloomGeometry.dispose();grassMat.dispose();bloomMaterial.dispose();}
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},setEnvironment,stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

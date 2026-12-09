@@ -1537,3 +1537,25 @@ test('regional haze varies smoothly and remains within the authored density rang
   assert.ok(Math.abs(routeHaze(z+.01)-routeHaze(z))<.0001);
  }
 });
+
+test('environment clock completes a day and maintains readable bounded night lighting',async()=>{
+ const {environmentFrame,ENVIRONMENT_DAY_SECONDS}=await import('../assets/art.mjs');
+ const start=environmentFrame(0,60),night=environmentFrame(405,60),noon=environmentFrame(45,60);
+ assert.equal(start.hour,10.5);
+ assert.equal(night.hour,0);
+ assert.ok(night.daylight<noon.daylight);
+ assert.ok(night.ambientIntensity>=.6&&night.keyIntensity>0);
+ assert.deepEqual(environmentFrame(ENVIRONMENT_DAY_SECONDS,60),start);
+ assert.deepEqual(environmentFrame(NaN,60),start);
+});
+test('mist fronts vary fog and wind smoothly without changing the route clock',async()=>{
+ const {environmentFrame}=await import('../assets/art.mjs');
+ const clear=environmentFrame(0,110),mist=environmentFrame(90,110);
+ assert.equal(clear.mist,0);assert.equal(mist.mist,1);
+ assert.ok(mist.fogDensity>clear.fogDensity&&mist.wind>clear.wind);
+ for(let s=0;s<720;s+=1){
+  const a=environmentFrame(s,110),b=environmentFrame(s+.01,110);
+  assert.ok(a.daylight>=0&&a.daylight<=1&&a.mist>=0&&a.mist<=1);
+  assert.ok(Math.abs(a.fogDensity-b.fogDensity)<.0001);
+ }
+});

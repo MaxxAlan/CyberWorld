@@ -561,7 +561,7 @@ updateLevel();
 let renderer,scene,camera,controls,raycaster,mouse,hotspots=[];
 try{
  const THREE=await import('three');
- const [{enterMission},{dressWorld,shadowFrame,routeHaze},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
+ const [{enterMission},{dressWorld,shadowFrame,environmentFrame},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
  const avatarPromise=loadAvatar(THREE,GLTFLoader);
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
@@ -932,7 +932,7 @@ try{
  }
  // Lighting, fog and camera: readable surfaces first, cinematic atmosphere second.
  scene.background=new THREE.Color(0x182421);scene.fog=new THREE.FogExp2(0x2c4440,.011);
- scene.add(new THREE.HemisphereLight(0xcde0e9,0x314238,1.65));
+ const ambient=new THREE.HemisphereLight(0xcde0e9,0x314238,1.65);scene.add(ambient);
  const key=new THREE.DirectionalLight(0xffe3ba,2.4);key.position.set(-45,82,30);key.castShadow=true;key.shadow.mapSize.set(1024,1024);scene.add(key);
  // Dedicated local shadow volume for the mission, with a fixed refresh budget.
  scene.add(key.target);
@@ -1068,18 +1068,27 @@ try{
  catch(error){console.warn('Warrior reflection unavailable',error);}
  addEventListener('pagehide',event=>{if(!event.persisted)warriorReflection?.dispose();});
  const coarseLighting=matchMedia('(pointer:coarse)').matches;
- let shadowState=null;
+ let shadowState=null,environmentSeconds=0;
+ const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
+ const dayFog=new THREE.Color(0x2c4440),nightFog=new THREE.Color(0x182a40),mistFog=new THREE.Color(0x627877);
  const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
   const {x,z,dt}=frame;
+  environmentSeconds+=Math.max(0,Math.min(.1,dt));
+  const environment=environmentFrame(environmentSeconds,z);
+  key.intensity=environment.keyIntensity;ambient.intensity=environment.ambientIntensity;fill.intensity=environment.fillIntensity;
+  key.color.copy(nightLight).lerp(dayLight,environment.daylight).lerp(twilightLight,environment.twilight*.65);
+  scene.fog.color.copy(nightFog).lerp(dayFog,environment.daylight).lerp(mistFog,environment.mist*.35);
+  scene.fog.density=environment.fogDensity;
+  worldArt.setEnvironment(environment);
+  if(window.__cwQA)window.__cwQA.environment={...environment};
   shadowState=shadowFrame(shadowState,x,z,dt,coarseLighting);
   if(shadowState.refresh){
    key.target.position.set(shadowState.x,0,shadowState.z);
-   key.position.set(shadowState.x-26,43,shadowState.z-22);
+   key.position.set(shadowState.x-26,environment.lightHeight,shadowState.z-22);
    key.target.updateMatrixWorld();
    renderer.shadowMap.needsUpdate=true;
   }
-  scene.fog.density=routeHaze(z);
-  worldArt.update(performance.now()/1000);
+  worldArt.update(environmentSeconds);
   renderer.render(scene,cam);
  },exit:()=>location.assign('./'),setBeat,locale:currentLocale,title:i=>t('beat.m0'+i+'.title'),story:i=>t('beat.m0'+i+'.body')});
  controls.enabled=false;
