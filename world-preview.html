@@ -5,10 +5,10 @@
 *{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
 #pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
 #dialogue{position:fixed;right:12px;bottom:16px;width:min(25rem,calc(100% - 24px));background:#102522f5;border:1px solid #8a9d85;border-radius:6px;padding:12px;z-index:3}#dialogue[hidden]{display:none}#topics{display:flex;flex-wrap:wrap;gap:5px}#dialogue p{margin:8px 0}#dialogue button{min-height:44px;margin-top:4px}
-</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p>
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D layout and walking review only · all portals closed · no combat</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><button id="reloadContext" type="button" hidden>Reload preview</button>
 <script type="module">
 import {WORLD_MAPS} from './assets/world-map.mjs';
-import {createWorldQuality} from './assets/world-streaming.mjs';
+import {createWorldQuality,createWorldContextGate} from './assets/world-streaming.mjs';
 import {createWorldScene,stageWorldReview} from './assets/world-render.mjs';
 import {worldFindPath,moveWorldActor,worldSurfaceHeight} from './assets/world-navigation.mjs';
 import {createVillageResidentReview} from './assets/world-residents.mjs';
@@ -20,7 +20,9 @@ const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),sta
 if(vi){el('title').textContent='Xem trước bố cục 3D';el('reset').textContent='Đặt lại góc nhìn';el('notice').textContent='Xem trước 3D và đi bộ thử nghiệm · cổng đóng · chưa có chiến đấu';}
 for(const node of WORLD_MAPS.filter(n=>n.kind!=='entry')){const option=document.createElement('option');option.value=node.id;option.textContent=(vi?(node.kind==='village'?'Làng ':'Hang động '):(node.kind==='village'?'Village ':'Cave '))+node.id.slice(-2);select.append(option);}
 if([...select.options].some(o=>o.value===params.get('map')))select.value=params.get('map');
-const quality=createWorldQuality(matchMedia('(pointer: coarse)').matches?'low':'medium');
+const quality=createWorldQuality(matchMedia('(pointer: coarse)').matches?'low':'medium'),contextGate=createWorldContextGate();
+ const reloadContext=el('reloadContext');reloadContext.textContent=vi?'Tải lại bản xem trước':'Reload preview';
+ reloadContext.onclick=()=>{const url=new URL(location.href);url.searchParams.set('map',select.value);location.assign(url.href);};
 if(vi){el('qualityTitle').textContent='Đồ họa';for(const option of el('lod').options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];el('qualityState').setAttribute('aria-label','Mức đồ họa hiện tại');}
 let renderer,controls,lease,observer,scene,cleanup=()=>{};
 try{
@@ -42,15 +44,16 @@ try{
  const bodyGeometry=new T.CapsuleGeometry(.35,.9,4,8),bodyMaterial=new T.MeshStandardMaterial({color:0xbcd9be,roughness:.65});
  actor=new T.Mesh(bodyGeometry,bodyMaterial);actor.visible=false;scene.add(actor);
  function clearRoute(){if(!routeLine)return;scene.remove(routeLine);routeLine.geometry.dispose();routeLine.material.dispose();routeLine=null;}
- function draw(){if(!document.hidden&&lease)renderer.render(scene,camera);}
+ function draw(){if(contextGate.canDraw(document.hidden)&&lease)renderer.render(scene,camera);}
  function applyQuality(){const level=quality.level(),ratio=quality.pixelRatio(devicePixelRatio);if(renderer.getPixelRatio()!==ratio){renderer.setPixelRatio(ratio);resize(false);}el('qualityState').textContent=vi?{low:'Thấp',medium:'Vừa',high:'Cao'}[level]:level;if(walking&&lease&&player){lease.stream(player,level);chunkElapsed=0;}}
  function place(){actor.position.set(player.x,player.y+.8,player.z);camera.position.set(player.x,player.y+7,player.z-10);camera.lookAt(player.x,player.y+.8,player.z+3);}
  function reset(){if(!lease)return;closeTalk();if(walking){player={...lease.layout.spawn,y:worldSurfaceHeight(lease.layout,lease.layout.spawn.x,lease.layout.spawn.z)};clearRoute();lease.stream(player,quality.level());chunkElapsed=0;place();draw();return;}lease.stream();const b=lease.layout.bounds,z=(b.minZ+b.maxZ)/2;controls.target.set(0,0,z);camera.position.set(65,85,z+80);controls.update();draw();}
- function animate(time){frame=0;if(!walking||document.hidden||!lease)return;const interval=last===null?0:time-last;const dt=Math.min(.1,Math.max(0,interval/1000));last=time;if(interval>0&&quality.sample(interval))applyQuality();
+ function animate(time){frame=0;if(!walking||!contextGate.canDraw(document.hidden)||!lease)return;const interval=last===null?0:time-last;const dt=Math.min(.1,Math.max(0,interval/1000));last=time;if(interval>0&&quality.sample(interval))applyQuality();
   const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()])),dx=Number(directions.has('left'))-Number(directions.has('right')),dz=Number(directions.has('up'))-Number(directions.has('down'));
-  player=moveWorldActor(lease.layout,player,talking?0:dx,talking?0:dz,dt);blocked=player.blocked;chunkElapsed+=dt;if(chunkElapsed>=.2){lease.stream(player,quality.level());chunkElapsed=0;}residents?.step(dt,player,quality.level());talkButton.hidden=!residents?.nearby(player);if(talking&&!residents?.talk(player,talking,'memory',vi?'vi':'en'))closeTalk();place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked,residentSave,quality:quality.stats(),residents:residents?.stats()??null};frame=requestAnimationFrame(animate);
+  player=moveWorldActor(lease.layout,player,talking?0:dx,talking?0:dz,dt);blocked=player.blocked;chunkElapsed+=dt;if(chunkElapsed>=.2){lease.stream(player,quality.level());chunkElapsed=0;}residents?.step(dt,player,quality.level());talkButton.hidden=!residents?.nearby(player);if(talking&&!residents?.talk(player,talking,'memory',vi?'vi':'en'))closeTalk();place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked,residentSave,quality:quality.stats(),context:contextGate.stats(),residents:residents?.stats()??null};frame=requestAnimationFrame(animate);
  }
  function setWalk(value){
+  if(!contextGate.ready())return;
   if(walking&&!value)saveResidents(true);walking=!!value;closeTalk();talkButton.hidden=true;clear();cancelAnimationFrame(frame);frame=0;clearRoute();controls.enabled=!walking;actor.visible=walking;pad.hidden=!walking;routeButton.hidden=!walking;walkButton.setAttribute('aria-pressed',String(walking));walkButton.textContent=walking?(vi?'Thoát đi bộ':'Exit walk'):(vi?'Đi bộ thử nghiệm':'Walk review');reset();
   if(walking){stage.focus({preventScroll:true});frame=requestAnimationFrame(animate);}else{residents?.overview();draw();}
  }
@@ -64,18 +67,32 @@ try{
  stage.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(!walking)return;if(k==='escape'){e.preventDefault();if(talking)closeTalk();else setWalk(false);}else if(k==='e'&&!e.repeat){e.preventDefault();showTalk();}else if(!talking&&keys[k]){e.preventDefault();held.add(k);}});
  window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));window.addEventListener('blur',clear);
  for(const b of pad.querySelectorAll('button')){b.onpointerdown=e=>{if(!walking||talking||e.button!==0)return;e.preventDefault();stage.focus({preventScroll:true});b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.dir);};for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>touch.delete(e.pointerId));}
- cleanup=()=>{saveResidents(true);walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
+ cleanup=()=>{if(contextGate.stats().state==='disposed')return;contextGate.dispose();saveResidents(true);walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
  function load(){
   const next=stageWorldReview(select.value,id=>createWorldScene(T,scene,id),layout=>createVillageResidentReview(T,scene,layout));
   if(walking)setWalk(false);saveResidents(true);residents?.dispose();lease?.dispose();
   lease=next.world;residents=next.residents;restoreResidents();
-  reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residentSave,quality:quality.stats(),residents:residents?.stats()??null};
+  reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residentSave,quality:quality.stats(),context:contextGate.stats(),residents:residents?.stats()??null};
  }
- function resize(redraw=true){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(redraw)draw();}
- controls.addEventListener('change',draw);select.onchange=()=>{try{load();}catch(e){if(lease)select.value=lease.layout.id;status.textContent=String(e);}};el('reset').onclick=reset;
+ function resize(redraw=true){if(!contextGate.ready())return;const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(redraw)draw();}
+ controls.addEventListener('change',draw);select.onchange=()=>{if(!contextGate.ready())return;try{load();}catch(e){if(lease)select.value=lease.layout.id;status.textContent=String(e);}};el('reset').onclick=reset;
  observer=new ResizeObserver(()=>resize());observer.observe(stage);applyQuality();load();resize();
- document.addEventListener('visibilitychange',()=>{if(document.hidden)saveResidents(true);clear();cancelAnimationFrame(frame);frame=0;if(!document.hidden&&walking)frame=requestAnimationFrame(animate);else draw();});
- renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();walking=false;cancelAnimationFrame(frame);clear();status.textContent=vi?'Mất ngữ cảnh WebGL. Tải lại trang để xem.':'WebGL context lost. Reload to review.';});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)saveResidents(true);clear();cancelAnimationFrame(frame);frame=0;if(contextGate.canDraw(document.hidden)&&walking)frame=requestAnimationFrame(animate);else draw();});
+ function lockControls(locked){for(const control of [select,walkButton,routeButton,talkButton,el('reset'),el('lod'),...pad.querySelectorAll('button')])control.disabled=locked;controls.enabled=!locked&&!walking;}
+ renderer.domElement.addEventListener('webglcontextlost',event=>{
+  event.preventDefault();if(!contextGate.lose())return;
+  saveResidents(true);cancelAnimationFrame(frame);frame=0;clear();closeTalk();lockControls(true);reloadContext.hidden=false;
+  status.textContent=vi?'Mất ngữ cảnh WebGL. Đang chờ khôi phục; có thể tải lại.':'WebGL context lost. Waiting for restoration; reload is available.';
+  window.__cwWorldPreview={...window.__cwWorldPreview,context:contextGate.stats()};
+ });
+ renderer.domElement.addEventListener('webglcontextrestored',()=>{
+  if(!contextGate.restore())return;
+  clear();lockControls(false);reloadContext.hidden=true;resize(false);
+  if(walking&&player){place();chunkElapsed=1;}
+  status.textContent=vi?'Đã khôi phục WebGL.':'WebGL restored.';
+  window.__cwWorldPreview={...window.__cwWorldPreview,context:contextGate.stats()};
+  draw();if(walking&&!document.hidden&&!frame)frame=requestAnimationFrame(animate);
+ });
  window.addEventListener('pagehide',event=>{if(event.persisted)return;cleanup();observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();},{once:false});
 }catch(e){cleanup();observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}
 </script></body></html>

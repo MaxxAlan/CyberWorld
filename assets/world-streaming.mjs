@@ -87,3 +87,10 @@ export async function warmEntryShaders(renderer,scene,camera,deadline){
   return await Promise.race([work,deadline]);
  }catch{return 'failed';}
 }
+
+// A context loss pauses the current CPU world; only a live, visible context
+// may render or run a walking frame. Disposal is terminal.
+export function createWorldContextGate(){
+ let state='ready',losses=0,restores=0;
+ return {lose(){if(state!=='ready')return false;state='lost';losses++;return true;},restore(){if(state!=='lost')return false;state='ready';restores++;return true;},dispose(){state='disposed';},ready:()=>state==='ready',canDraw:hidden=>state==='ready'&&!hidden,stats:()=>({state,losses,restores})};
+}

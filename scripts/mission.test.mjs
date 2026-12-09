@@ -2496,3 +2496,13 @@ test('world review replacement stages before commit and disposes rejected world'
  const village=stageWorldReview('village',createWorld,layout=>({id:layout.id}));assert.equal(village.residents.id,'village');assert.equal(released,1);
  cave.world.dispose();village.world.dispose();assert.equal(released,3);
 });
+
+test('world context gate pauses rendering and rejects duplicate and terminal transitions',async()=>{
+ const {createWorldContextGate}=await import('../assets/world-streaming.mjs');
+ const gate=createWorldContextGate();
+ assert.equal(gate.canDraw(false),true);assert.equal(gate.canDraw(true),false);
+ assert.equal(gate.lose(),true);assert.equal(gate.lose(),false);assert.equal(gate.canDraw(false),false);
+ assert.equal(gate.restore(),true);assert.equal(gate.restore(),false);assert.equal(gate.canDraw(false),true);
+ assert.equal(gate.lose(),true);gate.dispose();assert.equal(gate.restore(),false);assert.equal(gate.lose(),false);assert.equal(gate.canDraw(false),false);
+ assert.deepEqual(gate.stats(),{state:'disposed',losses:2,restores:1});
+});
