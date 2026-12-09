@@ -339,8 +339,13 @@ export function createEntryKnowledgeGraph(actors,{memoryLimit=12}={}){
  return {context,schedule,remember,stats,snapshot,restore};
 }
 
+// A small hysteresis band prevents repeated behavior changes during a front.
+export function entryWeatherPolicy(previous,rain){
+ const intensity=Math.max(0,Math.min(1,Number.isFinite(rain)?rain:0));
+ return {rain:intensity,retreat:previous?.retreat?intensity>.35:intensity>=.65};
+}
 // Rule-based decision layer consuming explicit graph context, not an LLM.
-export function decideEntryNPC(context,actor,player,minute){
+export function decideEntryNPC(context,actor,player,minute,weather=null){
  const {profile,schedule,memories}=context;
  const [x,z]=profile.home;
  const distance=player?Math.hypot(actor.x-player.x,actor.z-player.z):Infinity;
@@ -349,6 +354,7 @@ export function decideEntryNPC(context,actor,player,minute){
  const workShift={herbalist:.6,smith:-.6,merchant:.8,carpenter:-.8,farmer:1,scribe:-.4,cook:.4,weaver:-1};
  let action=schedule,target=[x,z],moving=true;
  if(distance<1.6){action='give-way';target=[x,z];}
+ else if(weather?.retreat&&profile.occupation!=='guard'&&schedule!=='rest'){action='rain-retreat';target=[x,z];}
  else if(distance<3&&recent&&schedule!=='rest'){action='acknowledge';target=[actor.x,actor.z];moving=false;}
  else if(schedule==='patrol'||schedule==='watch'){target=[x+side*.15,z+(schedule==='watch'?.4:1.3)*Math.sin(minute*.15+phase)];}
  else if(schedule==='work'){target=[x+side*.25,z+(workShift[profile.occupation]??0)];}
@@ -358,13 +364,13 @@ export function decideEntryNPC(context,actor,player,minute){
  else {action='idle';moving=false;}
  return {action,target,moving,recognizesPlayer:recent};
 }
-export function updateEntryDecisions(graph,actors,player,minute){
+export function updateEntryDecisions(graph,actors,player,minute,weather=null){
  const counts={};let changed=0,recognized=0;
  for(const a of actors){
   if(a.navActive===false){counts.unplaced=(counts.unplaced??0)+1;continue;}
   const context=graph.context(a.id,minute);
   if(!context)continue;
-  const next=decideEntryNPC(context,a,player,minute);
+  const next=decideEntryNPC(context,a,player,minute,weather);
   if(a.decision?.action!==next.action){changed++;graph.remember(a.id,{kind:'behavior',subject:a.id,minute});a.replanAt=0;a.path=[];}
   a.decision=next;counts[next.action]=(counts[next.action]??0)+1;
   if(next.recognizesPlayer)recognized++;
@@ -380,7 +386,7 @@ export function nearestEntryNPC(actors,player,radius=3){
  for(const a of actors){if(a.navActive===false)continue;const dist=Math.hypot(a.x-player.x,a.z-player.z);if(dist<best){best=dist;nearest=a;}}
  return nearest;
 }
-export function entryNPCDialogue(context,topic='greet',locale='en'){
+export function entryNPCDialogue(context,topic='greet',locale='en',decision=null){
  if(!context?.profile||!['greet','work','place','memory'].includes(topic))return null;
  const vi=locale==='vi',p=context.profile,known=context.memories.some(e=>e.kind==='dialogue'&&e.subject==='player:local');
  const occupations={guard:'lính gác',herbalist:'thầy thuốc',smith:'thợ rèn',merchant:'thương nhân',carpenter:'thợ mộc',farmer:'nông dân',scribe:'thư lại',cook:'đầu bếp',weaver:'thợ dệt'};
@@ -391,6 +397,7 @@ export function entryNPCDialogue(context,topic='greet',locale='en'){
  let line;
  if(topic==='greet')line=vi?(known?'Lại gặp lữ khách rồi.':'Chào lữ khách.'):(known?'Good to see you again, traveler.':'Greetings, traveler.');
  if(topic==='work')line=vi?'Tôi là '+occupation+'. Hiện tôi đang '+(schedules[context.schedule]??'chờ')+'.':'I am a '+occupation+'. My current duty is '+context.schedule+'.';
+ if(topic==='work'&&decision?.action==='rain-retreat')line=vi?'Trời đang mưa lớn. Tôi đang quay về khu vực nhà mình.':'It is raining heavily. I am returning to my home area.';
  if(topic==='place')line=vi?'Tôi sống ở khu '+district+'.':'I live in the '+district+' district.';
  if(topic==='memory')line=vi?(known?'Tôi nhớ chúng ta từng trò chuyện.':'Chúng ta chưa từng trò chuyện trước đây.'):(known?'I remember our earlier conversation.':'We have not spoken before.');
  return {id:p.id,name:vi?p.name.replace('Resident ','Cư dân '):p.name,topic,line,known,occupation};

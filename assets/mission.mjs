@@ -1,4 +1,4 @@
-import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
+import {makeRun,near,route,interact,action,tick,move,choose,combatPhaseRemaining,bossDamageConfirmed,cameraVector,dodgeDirection,moveDodge,gaitPresentation,turnHeading,cameraZoom,followCameraFrame,CAMERA_HOME,recover,headingFor,SAVE_KEY,saveData,resumeRun,localSave,locomotionVelocity,makeCombo,resetCombo,comboInput,comboTick,resolveCombatParams,createEntryKnowledgeGraph,entryWeatherPolicy,updateEntryDecisions,nearestEntryNPC,entryNPCDialogue,createEntryQuestEngine,entryQuestLine,ENTRY_WORLD_SAVE_KEY,encodeEntryWorld,restoreEntryWorld,mountEntryWorldGraph} from './rules.mjs';
 import {createSound,createEffects,createWeaponTrail,createWeaponContact,createHitStop,createImpactCamera,createDamageFeedback} from './feedback.mjs';
 import {createSigns} from './signs.mjs';
 import {createRagdollReview,RAGDOLL_JOINTS} from './ragdoll.mjs';
@@ -27,6 +27,7 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
  let worldMinute=480,saveElapsed=0,lastSaved=null;
  const persistence=persistEnabled&&graph&&quests?{status:'empty',writes:0,failures:0,restored:false}:null;
  if(persistence){try{const raw=localStorage.getItem(ENTRY_WORLD_SAVE_KEY);if(raw!==null){const restored=restoreEntryWorld(raw,actors,graph,quests);if(restored===null)persistence.status='invalid';else{worldMinute=restored;persistence.status='restored';persistence.restored=true;lastSaved=raw;}}}catch{persistence.status='unavailable';}}
+ let weather=entryWeatherPolicy(null,0);
  let time=0,elapsed=.2,navElapsed=0,previous=null,correction=new Float32Array(count*64),session=null,pending=false,disposed=false,generation=0;
  const stats={actors:count,proxies:count*16,drawCalls:1,frames:0,batches:0,cpuBatches:0,gpuVerified:0,gpuFailed:0,gpuStale:0,contacts:0,maxOffset:0,globalGraph:globalGraph?{...globalGraph.router.stats(),nearest:null}:null,persistence,quests:quests?.stats()??null,dialogue:graph&&dialogueEnabled?{turns:0,sessions:0,last:null}:null,decisions:graph&&decisionEngine?{ticks:0,counts:{},changed:0,recognized:0}:null,knowledge:graph?{...graph.stats(),ticks:0,minute:worldMinute,nearest:null}:null,pathfinding:nav?{...placement,cells:nav.cells,blockedCells:nav.blockedCells,obstacles:nav.obstacles,planned:0,noPath:0,expanded:0,obstacleStops:0}:null,navigation:navigation?{steps:0,checks:0,yielding:0,walking:0,waiting:count,blocked:0,maxSpeed:0,minSeparation:null}:null,backend:gpuEnabled?'opening':'cpu'};
  if(gpuEnabled)createCrowdPhysicsSession(count).then(s=>{if(disposed){s?.dispose();return;}session=s;stats.backend=s?'gpu-shadow':'cpu';},()=>{if(!disposed)stats.backend='cpu';});
@@ -34,15 +35,16 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
   if(!persistence)return;
   try{const data=encodeEntryWorld(graph,quests,worldMinute+Math.floor(time));if(data===lastSaved)return;localStorage.setItem(ENTRY_WORLD_SAVE_KEY,data);lastSaved=data;persistence.writes++;persistence.status='saved';}catch{persistence.failures++;persistence.status='unavailable';}
  }
- function step(dt,player){
+ function step(dt,player,environment){
   if(disposed)return;
+  weather=entryWeatherPolicy(weather,environment?.rain??0);
   time+=dt;elapsed+=dt;
   if(quests){const advanced=quests.observe(player);stats.quests=quests.stats();if(advanced)saveWorld();}
   if(persistence){saveElapsed+=dt;if(saveElapsed>=5){saveElapsed=0;saveWorld();}}
   if(graph){graphElapsed+=dt;if(graphElapsed>=.5){graphElapsed=0;const minute=worldMinute+Math.floor(time),prior=stats.knowledge;let nearest=null,distance=3;
    for(const a of actors){if(nav&&!a.navActive)continue;const r=player?Math.hypot(a.x-player.x,a.z-player.z):Infinity;
     if(r<distance){distance=r;nearest=a.id;}if(r<2.5&&minute-(encounters.get(a.id)??-100)>=15){graph.remember(a.id,{kind:'encounter',subject:'player:local',minute});encounters.set(a.id,minute);}}
-   if(decisionEngine){const result=updateEntryDecisions(graph,actors,player,minute);stats.decisions={...result,ticks:stats.decisions.ticks+1,changed:stats.decisions.changed+result.changed};}
+   if(decisionEngine){const result=updateEntryDecisions(graph,actors,player,minute,weather);stats.decisions={...result,ticks:stats.decisions.ticks+1,changed:stats.decisions.changed+result.changed};}
    stats.knowledge={...graph.stats(),ticks:prior.ticks+1,minute,nearest:nearest?graph.context(nearest,minute):null};
    if(globalGraph){const id=globalIds.get(nearest);stats.globalGraph={...globalGraph.router.stats(),nearest:id?globalGraph.router.resolve(id,minute).address:null};}
   }}
@@ -86,13 +88,14 @@ function createMissionCrowd(T,scene,count,gpuEnabled,navigation,pathfinding,know
    const busy=stats.quests.active&&stats.quests.active.issuer!==a.id;
    return {...base,topic,quest:busy?null:quest,line:busy?(locale==='vi'?'Hãy hoàn thành việc đang nhận trước.':'Finish your current errand first.'):entryQuestLine(quest,locale)};
   }
-  const line=entryNPCDialogue(graph.context(a.id,minute),topic,locale);if(!line)return null;
+  const line=entryNPCDialogue(graph.context(a.id,minute),topic,locale,a.decision);if(!line)return null;
   if(topic==='greet'){stats.dialogue.sessions++;graph.remember(a.id,{kind:'dialogue',subject:'player:local',minute});saveWorld();}
   stats.dialogue.turns++;stats.dialogue.last=line;return line;
  }
- return {step,nearby,talk,stats:()=>({...stats}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
+ return {step,nearby,talk,stats:()=>({...stats,weather:{...weather}}),dispose(){saveWorld();disposed=true;session?.dispose();scene.remove(mesh);mesh.dispose?.();geometry.dispose();material.dispose();}};
 }
 export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setBeat,locale,title,story}){
+ let crowdEnvironment=null;
  const el=id=>document.getElementById(id), hud=el('cwHud'), camera=new THREE.PerspectiveCamera(64,1,.06,235);
  const UI={
  en:{walk:'Follow the jade light',use:'Interact · E',attack:'Strike · J',dodge:'Dodge · Space',guard:'Guard · K',ready:'Read the attack',warn:'Incoming! Dodge now',open:'Core exposed. Strike now.',survive:'Survived the sweep. Keep moving.',fight:'Rốn Thủ',retry:'You fell. Return to the light to retry.',offer:'The Instructor offers you one reward.',accept:'Accept',ignore:'Continue without reward',reward:'Choose one reward',gold:'120 gold',plan:'Old blueprint',memory:'Memory fragment',skip:'Skip practice',complete:'The White Gate is open',closed:'Walk through the gate',replay:'Replay mission',exit:'Back to title',train:'Strike and dodge to finish training.',practice:'Try strike, dodge and guard or skip.',voc:'Warrior is the playable vocation in this web chapter.',back:'Esc · Exit',movement:'WASD / arrow keys',hp:'Vitality'},
@@ -310,7 +313,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   physicsBudget?.setBoost('fluid',Math.hypot(run.x-9.6,run.z-111)<8?1:-2);
   worldArt?.stepWater(dt,run.x,run.z,dist,adaptivePhysics?averageFrameMs:null);
   worldArt?.stepVerge?.(dt);
-  crowd?.step(dt,{x:run.x,z:run.z});
+  crowd?.step(dt,{x:run.x,z:run.z},crowdEnvironment);
   const quest=crowd?.stats().quests?.active,key=quest?quest.id+':'+quest.status:'';
   if(key!==questSignature){questSignature=key;questTracker.hidden=!quest;questTracker.textContent=quest?entryQuestLine(quest,locale):'';}
   const moving=dist>.001;
@@ -399,6 +402,7 @@ export function enterMission({avatar,THREE,scene,stage,worldArt,render,exit,setB
   }
   hud.style.setProperty('--hit',run.attack>.14?'.3':'0');
   const environment=render(camera,{x:run.x,z:run.z,ground,terrain:walkHeight,dt:realDt});
+  crowdEnvironment=environment;
   sound.setWeather(environment?.rain??0);
   if(environment?.thunder)sound.sfx('thunder');
  }

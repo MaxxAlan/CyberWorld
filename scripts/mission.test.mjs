@@ -1596,3 +1596,20 @@ test('rain splash emission is budgeted and cannot accumulate while dry',async()=
  assert.ok(rainSplashBudget(.9,1,100).count<=3);
  assert.ok(rainSplashBudget(.9,1,.1,true).count<=2);
 });
+
+test('NPC rain retreat has hysteresis, preserves guard duty and resumes schedules',()=>{
+ const actors=[{id:'a',role:'guard',x:6,z:25,phase:0},{id:'b',role:'resident',x:8,z:25,phase:1}];
+ const graph=rules.createEntryKnowledgeGraph(actors);
+ let weather=rules.entryWeatherPolicy(null,.64);assert.equal(weather.retreat,false);
+ weather=rules.entryWeatherPolicy(weather,.65);assert.equal(weather.retreat,true);
+ weather=rules.entryWeatherPolicy(weather,.5);assert.equal(weather.retreat,true);
+ let result=rules.updateEntryDecisions(graph,actors,null,480,weather);
+ assert.equal(result.counts.patrol,1);assert.equal(result.counts['rain-retreat'],1);
+ assert.deepEqual(actors[1].decision.target,[8,25]);
+ assert.equal(rules.decideEntryNPC(graph.context('b',480),actors[1],{x:8,z:25},480,weather).action,'give-way');
+ assert.equal(rules.decideEntryNPC(graph.context('b',0),actors[1],null,0,weather).action,'rest');
+ assert.match(rules.entryNPCDialogue(graph.context('b',480),'work','en',actors[1].decision).line,/home area/);
+ weather=rules.entryWeatherPolicy(weather,.35);assert.equal(weather.retreat,false);
+ result=rules.updateEntryDecisions(graph,actors,null,481,weather);assert.equal(result.counts.work,1);
+ assert.equal(rules.entryWeatherPolicy(weather,NaN).rain,0);
+});
