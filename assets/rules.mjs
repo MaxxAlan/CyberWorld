@@ -928,13 +928,36 @@ export function createEntryCharacter(){
  }
  return {defeat,nearby,collect,canCraft,craft,equip,unequip,canLearn,learn,stats,snapshot,restore};
 }
+export const ENTRY_RESOURCE_COSTS=Object.freeze({attack:8,dodge:18,guard:10,crescent:25});
+export function createEntryCombatResources(){
+ let mana=100,stamina=100,exhausted=0,focus=0,regenerationDelay=0;
+ function canSpend(kind){if(!Object.hasOwn(ENTRY_RESOURCE_COSTS,kind))return false;return kind==='crescent'?mana>=ENTRY_RESOURCE_COSTS[kind]:stamina>=ENTRY_RESOURCE_COSTS[kind];}
+ function spend(kind){
+  if(!canSpend(kind))return false;
+  if(kind==='crescent'){mana-=ENTRY_RESOURCE_COSTS[kind];focus=3;}
+  else{stamina-=ENTRY_RESOURCE_COSTS[kind];regenerationDelay=.85;if(stamina<10)exhausted=2.5;}
+  return true;
+ }
+ function step(dt,active=false){
+  const h=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+  exhausted=Math.max(0,exhausted-h);focus=Math.max(0,focus-h);
+  regenerationDelay=Math.max(0,regenerationDelay-h);
+  mana=Math.min(100,mana+h*(active?3:7));
+  if(regenerationDelay===0)stamina=Math.min(100,stamina+h*(exhausted>0?8:active?14:25));
+ }
+ function attackMultiplier(){return exhausted>0?.8:focus>0?1.15:1;}
+ function stats(){return {mana,stamina,maxMana:100,maxStamina:100,exhausted,focus,regenerationDelay,attackMultiplier:attackMultiplier()};}
+ return {canSpend,spend,step,attackMultiplier,stats};
+}
 // Runtime cooldown is session-local and is not cleared by checkpoint recovery.
-export function createEntrySkillRuntime(character){
+export function createEntrySkillRuntime(character,resources=null){
  let remaining=0,casts=0;
  function step(dt){remaining=Math.max(0,remaining-Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)));}
  function cast(run,eligible,hit){
   if(!eligible||!run.blade||run.attack>0||run.dodge>0||run.guard>0||remaining>0||!character.stats().learned.includes('crescent-strike')||typeof hit!=='function')return false;
+  if(resources&&!resources.canSpend('crescent'))return false;
   if(!hit())return false;
+  resources?.spend('crescent');
   remaining=ENTRY_SKILLS['crescent-strike'].cooldown;casts++;return true;
  }
  return {step,cast,stats:()=>({remaining,casts,cooldown:ENTRY_SKILLS['crescent-strike'].cooldown})};
@@ -988,7 +1011,7 @@ export function createEntryWildlife({damage=()=>20,onDefeat=()=>{}}={}){
   const limit=route[run.step]?.limit??0;
   const hit=creatures.filter(e=>e.phase!=='dead'&&e.home.z<=limit).map(e=>{const dx=e.x-run.x,dz=e.z-run.z,d=Math.hypot(dx,dz);return {e,d,front:d<=.25?1:(Math.sin(yaw)*dx+Math.cos(yaw)*dz)/d};}).filter(x=>x.d<=(skill?3.4:2.8)&&x.front>=(skill?-.2:.15)).sort((a,b)=>a.d-b.d||a.e.slot-b.e.slot)[0];
   if(!hit)return false;
-  const e=hit.e,amount=damage(),base=Math.max(20,Math.min(45,Number.isFinite(amount)?amount:20));e.hp=Math.max(0,e.hp-(skill?Math.round(base*1.6):base));
+  const e=hit.e,amount=damage(),base=Math.max(1,Math.min(55,Number.isFinite(amount)?amount:20));e.hp=Math.max(0,e.hp-(skill?Math.round(base*1.6):base));
   if(e.hp===0){e.phase='dead';e.timer=30;defeated++;onDefeat(e.home.id,e.x,e.z);}
   else{e.phase='recover';e.timer=.55;}
   return true;

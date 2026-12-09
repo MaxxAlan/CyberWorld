@@ -2093,3 +2093,29 @@ test('crescent strike uses bounded wider targeting and boosted wildlife damage',
  assert.equal(wild.strike(run,0,true,true),true);
  assert.equal(wild.stats(run).creatures[0].hp,20);
 });
+
+test('wildlife combat resources spend only bounded available pools and regenerate with delay',()=>{
+ const resources=rules.createEntryCombatResources();
+ for(let i=0;i<5;i++)assert.equal(resources.spend('dodge'),true);
+ assert.equal(resources.stats().stamina,10);assert.equal(resources.spend('dodge'),false);
+ assert.equal(resources.spend('attack'),true);assert.equal(resources.stats().stamina,2);
+ assert.equal(resources.attackMultiplier(),.8);
+ resources.step(.1,true);assert.equal(resources.stats().stamina,2);
+ for(let i=0;i<40;i++)resources.step(.1,true);
+ assert.ok(resources.stats().stamina>10);assert.equal(resources.stats().exhausted,0);
+ assert.equal(resources.spend('crescent'),true);assert.equal(resources.stats().mana,75);assert.equal(resources.attackMultiplier(),1.15);
+ assert.equal(resources.spend('unknown'),false);
+ for(let i=0;i<300;i++)resources.step(.1,false);
+ assert.equal(resources.stats().mana,100);assert.equal(resources.stats().stamina,100);assert.equal(resources.attackMultiplier(),1);
+});
+test('skill runtime requires mana and spends only on successful cast',()=>{
+ const character=rules.createEntryCharacter();for(const h of rules.ENTRY_HABITATS)character.defeat(h.id,h.x,h.z);
+ character.learn('blade-mastery');character.learn('crescent-strike');
+ const resources=rules.createEntryCombatResources(),runtime=rules.createEntrySkillRuntime(character,resources),run=rules.makeRun();run.blade=true;
+ assert.equal(runtime.cast(run,true,()=>false),false);assert.equal(resources.stats().mana,100);
+ assert.equal(runtime.cast(run,true,()=>true),true);assert.equal(resources.stats().mana,75);
+ assert.equal(runtime.cast(run,true,()=>true),false);assert.equal(resources.stats().mana,75);
+ for(let i=0;i<81;i++)runtime.step(.1);
+ for(let i=0;i<3;i++)resources.spend('crescent');
+ assert.equal(runtime.cast(run,true,()=>true),false);assert.equal(resources.stats().mana,0);
+});
