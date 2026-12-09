@@ -66,6 +66,7 @@ export function createSound(){
   strike3:()=>{noise(.23,.39,1150);tone(190,55,.20,.10,'triangle');},
   warn:()=>{tone(118,69,.48,.25,'triangle');tone(148,95,.35,.11,'sine',.14);},
   damage:()=>{noise(.22,.31,240,'lowpass');tone(88,42,.24,.20,'triangle');},
+  thunder:()=>{noise(1.45,.21,175,'lowpass');tone(55,29,1.55,.13,'sine');},
   guardImpact:()=>{noise(.08,.16,2100,'highpass');tone(680,430,.13,.075,'triangle');},
   impactStraw:()=>noise(.12,.18,850,'lowpass'),
   impactWood:()=>{noise(.09,.21,650);tone(180,85,.09,.065,'triangle');},

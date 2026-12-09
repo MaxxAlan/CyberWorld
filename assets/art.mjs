@@ -53,6 +53,25 @@ export function environmentFrame(seconds,z){
   lightHeight:26+17*Math.max(0,elevation),
   wind:.75+.65*mist};
 }
+// One distant lightning event per storm front, with a delayed thunder cue.
+// Crossings are derived from the clock; no asynchronous timers or replay.
+export function stormFrame(previous,seconds,reduced=false){
+ const now=Number.isFinite(seconds)?Math.max(0,seconds):0;
+ const before=Number.isFinite(previous)?Math.max(0,previous):now;
+ const cycle=Math.floor(now/180),age=now-cycle*180-86;
+ const thunderAt=cycle*180+87.6;
+ const glow=age>=0&&age<.85?Math.sin(Math.PI*age/.85)**2*.34:0;
+ return {glow:reduced?0:glow,thunder:now>=before&&before<thunderAt&&now>=thunderAt&&now-thunderAt<.25,stormId:cycle};
+}
+// Bounded splash emission accumulator. Fractional credit is retained but
+// inactive rain and large frame gaps cannot build a backlog.
+export function rainSplashBudget(credit,rain,dt,coarse=false){
+ const intensity=Math.max(0,Math.min(1,Number.isFinite(rain)?rain:0));
+ const step=Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0));
+ if(intensity<=.05)return {count:0,credit:0};
+ const total=Math.max(0,Math.min(.999999,Number.isFinite(credit)?credit:0))+intensity*(coarse?14:28)*step;
+ return {count:Math.min(3,Math.floor(total)),credit:total%1};
+}
 // Deterministic local rain seeds. Each line has two vertices sharing the
 // same wrapped drop position; its endpoint is applied after wrapping.
 export function rainSeeds(count=384){
@@ -197,13 +216,13 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  for(const o of scene.children)if(/^(Weathered mountain outcrop|Rock fracture|Mist orchard tree)/.test(o.name))o.visible=false;
  // One background sphere: cool upper sky, painterly striae, a warm western
  // opening, and low teal cloud bands. No particles in the gameplay lane.
- const atmosphere={daylight:{value:1},twilight:{value:0},mist:{value:0},sun:{value:new T.Vector3(-26,43,-22).normalize()}};
+ const atmosphere={daylight:{value:1},twilight:{value:0},mist:{value:0},sun:{value:new T.Vector3(-26,43,-22).normalize()},stormGlow:{value:0}};
  const sky=new T.Mesh(new T.SphereGeometry(218,32,18),new T.ShaderMaterial({
   uniforms:atmosphere,
   side:T.BackSide,depthWrite:false,fog:false,
   vertexShader:`varying vec3 dir;void main(){dir=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader:`varying vec3 dir;
-    uniform float daylight;uniform float twilight;uniform float mist;uniform vec3 sun;
+    uniform float daylight;uniform float twilight;uniform float mist;uniform vec3 sun;uniform float stormGlow;
     float rand(vec2 v){return fract(sin(dot(v,vec2(127.1,311.7)))*43758.54);}
     float noise(vec2 v){vec2 p=floor(v),f=fract(v);f=f*f*(3.-2.*f);
        return mix(mix(rand(p),rand(p+vec2(1,0)),f.x),mix(rand(p+vec2(0,1)),rand(p+1.),f.x),f.y);}
@@ -221,6 +240,7 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
       float m=max(0.,dot(d,sun));
       col+=vec3(.21,.16,.09)*pow(m,29.)*daylight*(1.-.8*mist);
       col+=vec3(.62,.47,.27)*smoothstep(.99922,.99956,m)*daylight*(1.-.9*mist);
+      col+=vec3(.53,.67,.88)*stormGlow*(.45+.55*h);
       gl_FragColor=vec4(col,1.);
     }`}));
  sky.position.set(0,0,70);sky.renderOrder=-10;scene.add(sky);
@@ -549,12 +569,12 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  const rainGeometry=new T.BufferGeometry();
  rainGeometry.setAttribute('position',new T.Float32BufferAttribute(rainPositions,3));
  rainGeometry.setAttribute('aEnd',new T.Float32BufferAttribute(rainEnds,1));
- const rainUniforms={uTime:{value:0},uRain:{value:0},uWind:{value:1}};
+ const rainUniforms={uTime:{value:0},uRain:{value:0},uWind:{value:1},uDrift:{value:0}};
  const rainMaterial=new T.ShaderMaterial({uniforms:rainUniforms,transparent:true,depthWrite:false,
-  vertexShader:`attribute float aEnd;uniform float uTime;uniform float uWind;
+  vertexShader:`attribute float aEnd;uniform float uTime;uniform float uWind;uniform float uDrift;
    varying float vFade;void main(){
     float y=mod(position.y-uTime*8.0,12.0);
-    vec3 p=vec3(mod(position.x+uTime*uWind*.7+12.,24.)-12.,y,position.z);
+    vec3 p=vec3(mod(position.x+uDrift+12.,24.)-12.,y,position.z);
     p+=vec3(-.055*uWind,.32,0.)*aEnd;
     vFade=smoothstep(0.,1.,y)*(1.-smoothstep(10.,12.,y))*(1.-smoothstep(8.,12.,length(p.xz)));
     gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
@@ -563,11 +583,46 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
    void main(){gl_FragColor=vec4(.70,.83,.91,.32*uRain*vFade);}`
  });
  const rainMesh=new T.LineSegments(rainGeometry,rainMaterial);rainMesh.name='Local weather | rain';rainMesh.frustumCulled=false;rainMesh.visible=false;scene.add(rainMesh);
+ // Fixed world-space splash pool: existing rings remain at their impact
+ // sites when the player moves. New impacts sample the walkable surface.
+ const splashCapacity=globalThis.matchMedia?.('(pointer:coarse)')?.matches?12:24;
+ const splashGeometry=new T.RingGeometry(.76,1,12);splashGeometry.rotateX(-Math.PI/2);
+ const splashMaterial=new T.MeshBasicMaterial({color:0x9fc9d0,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide});
+ const splashMesh=new T.InstancedMesh(splashGeometry,splashMaterial,splashCapacity);
+ splashMesh.name='Local weather | ground rain ripples';splashMesh.frustumCulled=false;splashMesh.visible=false;scene.add(splashMesh);
+ const splashObject=new T.Object3D(),splashes=Array.from({length:splashCapacity},()=>({age:1,x:0,y:0,z:0}));
+ let splashCredit=0,splashCursor=0,splashSequence=0,weatherTime=null,rainDrift=0;
+ function stepSplashes(rain,x,z,dt,terrain){
+  for(const s of splashes)s.age=Math.min(1,s.age+dt);
+  const budget=rainSplashBudget(splashCredit,reducedRain?0:rain,dt,splashCapacity===12);
+  splashCredit=budget.credit;
+  if(typeof terrain==='function')for(let j=0;j<budget.count;j++){
+   const i=splashSequence++,angle=i*2.399963,dist=1.1+((i*37)%97)/97*5.2;
+   const px=x+Math.cos(angle)*dist,pz=z+Math.sin(angle)*dist;
+   const h=terrain(px,pz);if(!Number.isFinite(h))continue;
+   Object.assign(splashes[splashCursor],{x:px,y:h+.035,z:pz,age:0});
+   splashCursor=(splashCursor+1)%splashCapacity;
+  }
+  let active=0;
+  for(let i=0;i<splashCapacity;i++){
+   const s=splashes[i],u=s.age/.55,live=u<1&&!reducedRain;
+   if(live)active++;
+   splashObject.position.set(s.x,s.y,s.z);
+   splashObject.scale.setScalar(live?.035+.22*Math.sin(Math.PI*u/2):0);
+   splashObject.updateMatrix();splashMesh.setMatrixAt(i,splashObject.matrix);
+  }
+  splashMesh.instanceMatrix.needsUpdate=true;
+  splashMaterial.opacity=.23*rain;
+  splashMesh.visible=active>0&&rain>.05;
+ }
  const wetMaterials=[...new Set([stone,stone2,basalt,terraceMat,mossFloor])].filter(mat=>Number.isFinite(mat.roughness)).map(mat=>({mat,roughness:mat.roughness,color:mat.color.clone()}));
- function setWeather(frame,x,z,seconds,ground){
+ function setWeather(frame,x,z,seconds,ground,terrain){
   const rain=frame.rain,wet=frame.wetness;
   rainMesh.position.set(x,ground,z);
-  rainUniforms.uTime.value=seconds%720;
+  const dt=weatherTime===null?0:Math.max(0,Math.min(.1,seconds-weatherTime));weatherTime=seconds;
+  rainDrift=(rainDrift+dt*frame.wind*.7)%24;
+  rainUniforms.uTime.value=seconds%1.5;rainUniforms.uDrift.value=rainDrift;
+  stepSplashes(rain,x,z,dt,terrain);
   rainUniforms.uRain.value=rain;rainUniforms.uWind.value=frame.wind;
   rainMesh.visible=!reducedRain&&rain>.01;
   for(const {mat,roughness,color} of wetMaterials){
@@ -575,12 +630,13 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
   }
  }
  function disposeWeather(){
-  scene.remove(rainMesh);rainGeometry.dispose();rainMaterial.dispose();
+  scene.remove(rainMesh,splashMesh);rainGeometry.dispose();rainMaterial.dispose();splashMesh.dispose();splashGeometry.dispose();splashMaterial.dispose();
   for(const {mat,roughness,color} of wetMaterials){mat.roughness=roughness;mat.color.copy(color);}
  }
  function setEnvironment(frame){
   atmosphere.daylight.value=frame.daylight;atmosphere.twilight.value=frame.twilight;atmosphere.mist.value=frame.mist;
   atmosphere.sun.value.set(-26,frame.lightHeight,-22).normalize();
+  atmosphere.stormGlow.value=frame.stormGlow??0;
   windStrength.value=reducedWind?0:frame.wind;
  }
  function stepVerge(dt){windTime.value=(windTime.value+Math.max(0,Math.min(.1,Number.isFinite(dt)?dt:0)))%3600;}
@@ -588,6 +644,6 @@ export function dressWorld({THREE:T,scene,stone2,stone,basalt,gold,jadeGlow,gpuW
  function disposeVerge(){for(const draw of vergeDraws){scene.remove(draw);draw.dispose?.();}blades.dispose();stemGeometry.dispose();bloomGeometry.dispose();grassMat.dispose();bloomMaterial.dispose();}
  // Physical treasure chest is on the playable route, rather than in the atlas' side vignette.
  for(const o of scene.children)if(/Armour chest \||Chest rivet/.test(o.name)){o.position.x-=12;o.position.z+=9;}
- return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},setEnvironment,setWeather,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
+ return {update(seconds){ripples.offset.set((seconds*.012)%1,(seconds*.004)%1);},setEnvironment,setWeather,disposeWeather,weatherStats:()=>({rain:rainUniforms.uRain.value,visible:rainMesh.visible,drops:rainCount,splashCapacity,splashesVisible:splashMesh.visible}),stepVerge,vergeStats,disposeVerge,stepWater,waterStats:()=>fluid?{...fluid.stats(),awake:waterAwake,lod:waterLOD.stats()}:null,disposeWater(){fluid?.dispose();if(waterMesh){scene.remove(waterMesh);waterGeometry.dispose();waterMaterial.dispose();}}};
 
 }

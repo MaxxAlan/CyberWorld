@@ -1576,3 +1576,23 @@ test('weather audio tracks a bounded level even before browser audio unlock',asy
  const s=createSound();s.setWeather(2);assert.equal(s.stats().rainLevel,1);
  s.setWeather(NaN);assert.equal(s.stats().rainLevel,0);s.dispose();
 });
+
+test('storm glow is bounded and delayed thunder fires only on a clock crossing',async()=>{
+ const {stormFrame}=await import('../assets/art.mjs');
+ assert.equal(stormFrame(85,85.5).glow,0);
+ const flash=stormFrame(86,86.4);assert.ok(flash.glow>0&&flash.glow<=.34);assert.equal(flash.thunder,false);
+ assert.equal(stormFrame(86,86.4,true).glow,0);
+ assert.equal(stormFrame(87.55,87.65).thunder,true);
+ assert.equal(stormFrame(87.65,87.7).thunder,false);
+ assert.equal(stormFrame(0,100).thunder,false);
+ assert.equal(stormFrame(267.55,267.65).thunder,true);
+});
+test('rain splash emission is budgeted and cannot accumulate while dry',async()=>{
+ const {rainSplashBudget}=await import('../assets/art.mjs');
+ assert.deepEqual(rainSplashBudget(.8,0,.1),{count:0,credit:0});
+ let credit=0,total=0;
+ for(let i=0;i<100;i++){const b=rainSplashBudget(credit,1,.01);credit=b.credit;total+=b.count;assert.ok(b.count<=3);}
+ assert.ok(total>=27&&total<=28);
+ assert.ok(rainSplashBudget(.9,1,100).count<=3);
+ assert.ok(rainSplashBudget(.9,1,.1,true).count<=2);
+});

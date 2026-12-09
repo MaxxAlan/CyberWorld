@@ -561,7 +561,7 @@ updateLevel();
 let renderer,scene,camera,controls,raycaster,mouse,hotspots=[];
 try{
  const THREE=await import('three');
- const [{enterMission},{dressWorld,shadowFrame,environmentFrame},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
+ const [{enterMission},{dressWorld,shadowFrame,environmentFrame,stormFrame},{loadAvatar,createWarriorReflection},{GLTFLoader}]=await Promise.all([import('./assets/mission.mjs'),import('./assets/art.mjs'),import('./assets/avatar.mjs'),import('three/addons/loaders/GLTFLoader.js')]);
  const avatarPromise=loadAvatar(THREE,GLTFLoader);
  avatarPromise.catch(()=>{});
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
@@ -1067,20 +1067,22 @@ try{
  try{warriorReflection=createWarriorReflection(THREE,renderer);avatar.setReflection(warriorReflection.texture);}
  catch(error){console.warn('Warrior reflection unavailable',error);}
  addEventListener('pagehide',event=>{if(!event.persisted)warriorReflection?.dispose();});
- const coarseLighting=matchMedia('(pointer:coarse)').matches;
+ const coarseLighting=matchMedia('(pointer:coarse)').matches,reducedStorm=matchMedia('(prefers-reduced-motion: reduce)').matches;
  let shadowState=null,environmentSeconds=0;
  const dayLight=new THREE.Color(0xffe3ba),nightLight=new THREE.Color(0x92b9ef),twilightLight=new THREE.Color(0xffb178);
  const dayFog=new THREE.Color(0x2c4440),nightFog=new THREE.Color(0x182a40),mistFog=new THREE.Color(0x627877);
  const mission=enterMission({avatar,THREE,scene,stage,worldArt,render:(cam,frame)=>{
-  const {x,z,ground,dt}=frame;
+  const {x,z,ground,terrain,dt}=frame;
+  const previousEnvironment=environmentSeconds;
   environmentSeconds+=Math.max(0,Math.min(.1,dt));
-  const environment=environmentFrame(environmentSeconds,z);
-  key.intensity=environment.keyIntensity;ambient.intensity=environment.ambientIntensity;fill.intensity=environment.fillIntensity;
+  const storm=stormFrame(previousEnvironment,environmentSeconds,reducedStorm);
+  const environment={...environmentFrame(environmentSeconds,z),stormGlow:storm.glow,thunder:storm.thunder};
+  key.intensity=environment.keyIntensity;ambient.intensity=environment.ambientIntensity+environment.stormGlow;fill.intensity=environment.fillIntensity;
   key.color.copy(nightLight).lerp(dayLight,environment.daylight).lerp(twilightLight,environment.twilight*.65);
   scene.fog.color.copy(nightFog).lerp(dayFog,environment.daylight).lerp(mistFog,environment.mist*.35);
   scene.fog.density=environment.fogDensity;
   worldArt.setEnvironment(environment);
-  worldArt.setWeather(environment,x,z,environmentSeconds,ground);
+  worldArt.setWeather(environment,x,z,environmentSeconds,ground,terrain);
   if(window.__cwQA)window.__cwQA.environment={...environment,weather:worldArt.weatherStats()};
   shadowState=shadowFrame(shadowState,x,z,dt,coarseLighting);
   if(shadowState.refresh){
