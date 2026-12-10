@@ -1,0 +1,42 @@
+name: WebGPU shader and execution QA
+
+# V2.0 acceptance only: owner must explicitly authorize a manual run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  software-webgpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test report acceptance logic and CPU references
+        run: node --test scripts/test_webgpu_qa.mjs scripts/test_physics_webgpu.mjs
+      - name: Install pinned browser runner
+        run: |
+          python -m pip install playwright==1.65.3
+          python -m playwright install --with-deps chromium
+      - name: Execute WGSL in Chromium software WebGPU
+        run: python scripts/run_webgpu_qa.py --output webgpu-qa.json
+      - name: Record blocked environment if execution did not start
+        if: always()
+        run: |
+          if [ ! -f webgpu-qa.json ]; then
+            printf '%s\n' '{"status":"blocked","reason":"Browser installation or earlier CI step failed; shader execution did not start"}' > webgpu-qa.json
+          fi
+      - name: Upload shader diagnostics and probe results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webgpu-qa
+          path: webgpu-qa.json
+          if-no-files-found: error

@@ -1,0 +1,40 @@
+name: PostgreSQL world acceptance
+# V2.0 acceptance only: owner must explicitly authorize a manual run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  world-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cw_test
+          POSTGRES_PASSWORD: cw_test
+          POSTGRES_DB: cw_acceptance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cw_test -d cw_acceptance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      WORLD_TEST_DATABASE_URL: postgresql://cw_test:cw_test@127.0.0.1:5432/cw_acceptance
+      WORLD_ACCEPTANCE_HOURS: "72"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix server --ignore-scripts --no-audit --no-fund
+      - name: Syntax check backend
+        run: find server -path server/node_modules -prune -o -name '*.mjs' -print0 | xargs -0 -r -n 1 node --check
+      - name: Native Node contract suite
+        run: node --test scripts/world-*.test.mjs
+      - name: PostgreSQL integration and runtime benchmark
+        run: node server/acceptance.mjs

@@ -1,10 +1,8 @@
 name: Public site checks
 
+# V2.0 acceptance only: owner must explicitly authorize a manual run.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   validate:
@@ -17,6 +15,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check runtime module syntax before packaging
+        run: |
+          find assets -type f -name '*.mjs' -print0 | xargs -0 -r -n 1 node --check
       - name: Validate public contract and assemble static output
         run: python scripts/validate_public.py
       - name: Check inline JavaScript syntax
@@ -25,4 +26,21 @@ jobs:
         run: |
           test -f _site/index.html
           test -f _site/.nojekyll
-          test "$(find _site -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(find _site -type f | wc -l)" -eq 38
+          test -f _site/play.html
+          test -f _site/assets/hero.webp
+          node --test scripts/mission.test.mjs scripts/test_physics_worker.mjs scripts/test_physics_webgpu.mjs scripts/world-repository.test.mjs scripts/world-api.test.mjs scripts/world-service.test.mjs scripts/world-simulation.test.mjs scripts/world-scheduler.test.mjs scripts/world-social.test.mjs scripts/world-decision.test.mjs scripts/world-execution.test.mjs scripts/world-interaction.test.mjs scripts/world-economy.test.mjs scripts/world-dynamic-economy.test.mjs scripts/world-survival.test.mjs scripts/world-life.test.mjs scripts/world-family.test.mjs scripts/world-population.test.mjs scripts/world-generations.test.mjs scripts/world-community.test.mjs scripts/world-construction.test.mjs scripts/world-infrastructure.test.mjs scripts/world-governance.test.mjs scripts/world-justice.test.mjs scripts/world-diplomacy.test.mjs scripts/world-trade-network.test.mjs scripts/world-logistics.test.mjs scripts/world-environment.test.mjs scripts/world-disaster.test.mjs scripts/world-healthcare.test.mjs scripts/world-education.test.mjs scripts/world-research.test.mjs scripts/world-knowledge-exchange.test.mjs
+          node scripts/physics_benchmark.mjs
+          python scripts/validate_wardrobe.py
+          python scripts/validate_character_rig.py
+          python -m unittest discover -s scripts -p test_character_rig.py
+      - name: Assemble offline pull request playtest
+        if: github.event_name == 'pull_request'
+        run: python scripts/package_preview.py CyberWorld-Entry-Mission-Review.zip --commit "$(git rev-parse HEAD)"
+      - name: Attach offline playtest ZIP
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CyberWorld-Entry-Mission-Review
+          path: CyberWorld-Entry-Mission-Review.zip
+          if-no-files-found: error

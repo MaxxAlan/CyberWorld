@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CyberWorld — World layout review</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10201f;color:#eee4d1;font:14px system-ui}header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header strong{font-size:17px}select,button,a{padding:10px;background:#213a33;color:inherit;border:1px solid #8a9d85;border-radius:5px;font:inherit}#stage{height:calc(100dvh - 132px);min-height:220px;touch-action:none}canvas{display:block;width:100%;height:100%}p{margin:8px 12px}#status{color:#bcd3bc}
+#pad{position:fixed;bottom:20px;left:16px;display:grid;grid-template-columns:repeat(3,48px);gap:4px;touch-action:none}#pad[hidden]{display:none}#pad button{min-height:48px;touch-action:none}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#stage:focus-visible{outline:2px solid #b9cfa6;outline-offset:-2px}
+#dialogue{position:fixed;right:12px;bottom:16px;width:min(25rem,calc(100% - 24px));background:#102522f5;border:1px solid #8a9d85;border-radius:6px;padding:12px;z-index:3}#dialogue[hidden]{display:none}#topics{display:flex;flex-wrap:wrap;gap:5px}#dialogue p{margin:8px 0}#dialogue button{min-height:44px;margin-top:4px}
+</style></head><body><header><strong id="title">World layout review</strong><select id="maps" aria-label="Map"></select><button id="reset">Reset view</button><button id="walk" aria-pressed="false">Walk review</button><label id="qualityLabel"><span id="qualityTitle">Quality</span> <select id="lod"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><output id="qualityState" aria-label="Effective quality"></output><button id="route" hidden>Show route</button><button id="talk" hidden>E · Talk</button><button id="portal" type="button" hidden>F · Travel</button><button id="caveStrike" type="button" hidden>J · Strike</button><button id="caveDodge" type="button" hidden>Space · Dodge</button><button id="caveLoot" type="button" hidden>G · Collect</button><button id="caveRetry" type="button" hidden>Retry</button><output id="caveStatus"></output><output id="careerStatus"></output><a href="./play.html?mapReview=1">Entry Mission</a><a href="./world-sync.html">Server KG review</a></header><p id="notice">3D walking and cave combat preview · White Gate requires completed Entry</p><main id="stage" tabindex="0"></main><div id="pad" hidden><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div><aside id="dialogue" hidden aria-label="NPC dialogue"><strong id="npcName"></strong><p id="npcLine"></p><div id="topics"></div><div id="merchantTrade" hidden><p id="tradeQuote"></p><button id="tradeBuy" type="button"></button><button id="tradeSell" type="button"></button><p id="tradeResult" role="status"></p></div><button id="dialogueClose">Close</button></aside><p id="status" role="status">Loading renderer…</p><p id="marketStatus" aria-live="polite"></p><p id="cargoStatus"></p><p id="walletStatus"></p><details id="adventureProfile" style="margin:12px"><summary id="profileTitle">Cross-map profile (read only)</summary><p id="profileText" style="white-space:pre-wrap"></p></details><button id="reloadContext" type="button" hidden>Reload preview</button>
+<script type="module">
+import {WORLD_MAPS,villageMerchantDialogue} from './assets/world-map.mjs';
+import {generateWorldLayout} from './assets/world-generation.mjs';
+import {createWorldQuality,createWorldContextGate} from './assets/world-streaming.mjs';
+import {createWorldScene,stageWorldReview,createVillageCargoReview,createCaveEncounterReview} from './assets/world-render.mjs';
+import {worldFindPath,moveWorldActor,worldSurfaceHeight,previewPortalNearby,previewPortalArrival,readPreviewPosition,savePreviewPosition,entryPreviewArrival,createCaveEncounter} from './assets/world-navigation.mjs';
+import {createVillageResidentReview} from './assets/world-residents.mjs';
+import {createVillageSaveSession,createVillageEconomySession,acquireVillageEconomyWriter,adventureProfileText,createAdventureWorldStorage,regionalHistoryText,readAdventureCaveCareer,caveCareerText} from './assets/world-knowledge.mjs';
+import {readEntryAdventureProfile,entryTravelUnlocked} from './assets/rules.mjs';
+const params=new URLSearchParams(location.search),vi=params.get('lang')==='vi';
+document.documentElement.lang=vi?'vi':'en';
+const el=id=>document.getElementById(id),stage=el('stage'),select=el('maps'),status=el('status'),walkButton=el('walk'),routeButton=el('route'),pad=el('pad');
+ if(vi){walkButton.textContent='Đi bộ thử nghiệm';routeButton.textContent='Hiện đường đi';}
+if(vi){el('title').textContent='Xem trước bố cục 3D';el('reset').textContent='Đặt lại góc nhìn';el('notice').textContent='Đi bộ và chiến đấu thử nghiệm trong hang · Cổng Trắng yêu cầu hoàn thành Entry';}
+for(const node of WORLD_MAPS.filter(n=>n.kind!=='entry')){const option=document.createElement('option');option.value=node.id;option.textContent=(vi?(node.kind==='village'?'Làng ':'Hang động '):(node.kind==='village'?'Village ':'Cave '))+node.id.slice(-2);select.append(option);}
+if([...select.options].some(o=>o.value===params.get('map')))select.value=params.get('map');
+const quality=createWorldQuality(matchMedia('(pointer: coarse)').matches?'low':'medium'),contextGate=createWorldContextGate();
+ const reloadContext=el('reloadContext');reloadContext.textContent=vi?'Tải lại bản xem trước':'Reload preview';
+ reloadContext.onclick=()=>{const url=new URL(location.href);url.searchParams.set('map',select.value);location.assign(url.href);};
+if(vi){el('qualityTitle').textContent='Đồ họa';for(const option of el('lod').options)option.textContent={auto:'Tự động',low:'Thấp',medium:'Vừa',high:'Cao'}[option.value];el('qualityState').setAttribute('aria-label','Mức đồ họa hiện tại');}
+let renderer,controls,lease,observer,scene,economyWriter,cleanup=()=>{};
+try{
+ const [T,{OrbitControls}]=await Promise.all([import('three'),import('three/addons/controls/OrbitControls.js')]);
+ renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});renderer.setPixelRatio(quality.pixelRatio(devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;stage.append(renderer.domElement);
+ scene=new T.Scene();scene.background=new T.Color(0x263b39);scene.add(new T.HemisphereLight(0xf4ead5,0x40524a,2.0));const key=new T.DirectionalLight(0xffe1b0,2.2);key.position.set(-36,70,28);scene.add(key);
+ const camera=new T.PerspectiveCamera(48,1,.1,400);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.maxDistance=180;controls.minDistance=12;controls.maxPolarAngle=Math.PI*.47;
+ let walking=false,actor=null,routeLine=null,frame=0,last=null,player=null,blocked=false,residents=null,talking=null,chunkElapsed=1;
+ let residentSave='none',residentSession=null,saveElapsed=0,residentSaveStats=null;
+ const rawStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
+ economyWriter=await acquireVillageEconomyWriter(navigator.locks);
+ const storage=createAdventureWorldStorage(rawStorage,economyWriter.canWrite);
+ let caveCareer=readAdventureCaveCareer(storage);
+ function refreshCareer(){caveCareer=readAdventureCaveCareer(storage);el('careerStatus').textContent=caveCareerText(caveCareer,vi?'vi':'en');}
+ refreshCareer();
+ const entryComplete=entryTravelUnlocked(rawStorage),layoutOptions={entryComplete};
+ const arrivingFromEntry=params.get('from')==='entry'&&entryComplete&&economyWriter.canWrite();
+ let savedPosition=readPreviewPosition(rawStorage,generateWorldLayout);
+ if(arrivingFromEntry)select.value='village-01';else if(!params.has('map')&&savedPosition)select.value=savedPosition.map;
+ const portalButton=el('portal');
+ function persistPosition(layout=lease?.layout,pose=player){
+  if(!economyWriter.canWrite()||!layout||!pose)return false;
+  if(!savePreviewPosition(storage,layout,pose))return false;
+  savedPosition={map:layout.id,...pose};return true;
+ }
+ function updatePortal(){
+  const p=walking&&!talking&&lease&&caveEncounter?.stats().hp!==0?previewPortalNearby(lease.layout,player):null;
+  portalButton.hidden=!p;portalButton.textContent=p?(vi?'F · Đến ':'F · Travel to ')+p.to:'F';
+ }
+ function travel(){
+  if(!walking||talking||!contextGate.ready()||caveEncounter?.stats().hp===0)return;
+  const p=previewPortalNearby(lease.layout,player);if(!p)return;
+  if(p.to==='entry'){
+   if(!entryTravelUnlocked(rawStorage)||!economyWriter.canWrite()||!saveResidents(true)||!economySession.update()||!persistPosition()){status.textContent=vi?'Chưa xác nhận lưu hoặc chưa hoàn thành Entry.':'Save unconfirmed or Entry incomplete.';return;}
+   const url=new URL('./play.html',location.href);url.searchParams.set('combatProfile','1');url.searchParams.set('mapReview','1');location.assign(url.href);return;
+  }
+  const target=generateWorldLayout(p.to,layoutOptions),arrival=previewPortalArrival(lease.layout,player,target);if(!arrival)return;
+  select.value=p.to;
+  try{load(arrival);if(economyWriter.canWrite()){const url=new URL(location.href);url.searchParams.delete('map');url.searchParams.delete('from');history.replaceState(null,'',url.href);}}catch(error){select.value=lease.layout.id;status.textContent=String(error);}
+ }
+ portalButton.onclick=travel;
+ const economySession=createVillageEconomySession(storage,()=>Date.now(),economyWriter.canWrite);
+ const profilePanel=el('adventureProfile'),clearing=document.createElement('section'),assetSelect=document.createElement('select'),amountInput=document.createElement('input'),send=document.createElement('button'),receive=document.createElement('button'),resultText=document.createElement('p');
+ assetSelect.setAttribute('aria-label',vi?'Tài sản chuyển':'Transfer asset');for(const id of ['coins','food','wood','medicine']){const o=document.createElement('option');o.value=id;o.textContent=vi?{coins:'Xu',food:'Thực phẩm',wood:'Gỗ',medicine:'Thuốc'}[id]:id;assetSelect.append(o);}
+ amountInput.type='number';amountInput.min='1';amountInput.max='1000000';amountInput.step='1';amountInput.value='1';amountInput.setAttribute('aria-label',vi?'Số lượng':'Amount');
+ send.type=receive.type='button';send.textContent=vi?'Làng → Entry':'Village → Entry';receive.textContent=vi?'Entry → Làng':'Entry → Village';resultText.setAttribute('role','status');clearing.append(assetSelect,amountInput,send,receive,resultText);profilePanel.append(clearing);
+ let transferBlocked=false;
+ function transfer(from,to){
+  if(transferBlocked||!economyWriter.canWrite()||!contextGate.ready())return;
+  const amount=Number(amountInput.value),asset=assetSelect.value;if(!Number.isSafeInteger(amount)||amount<1)return;
+  if(!window.confirm((vi?'Xác nhận chuyển ':'Confirm transfer ')+amount+' '+asset+' · '+from+' → '+to+'?'))return;
+  const r=economySession.transferRegional(from,to,asset,amount);
+  resultText.textContent=r.ok?(vi?'Đã chuyển: ':'Transferred: ')+r.receipt.id:(vi?'Không thể chuyển: ':'Transfer failed: ')+r.reason;
+  if(['commit-unconfirmed','reload-required'].includes(r.reason)){transferBlocked=true;send.disabled=receive.disabled=true;return;}
+  refreshProfile(true);refreshMarket();
+ }
+ send.onclick=()=>transfer('village','entry');receive.onclick=()=>transfer('entry','village');
+ const writerNotice=()=>economyWriter.canWrite()?'':economyWriter.reason==='busy'?(vi?' · Chỉ xem: tab khác đang giữ quyền ghi kinh tế':' · Read only: another tab holds the economy lock'):(vi?' · Chỉ xem: chưa có quyền ghi an toàn':' · Read only: safe write lock unavailable');
+ el('profileTitle').textContent=vi?'Hồ sơ và thanh toán liên vùng':'Cross-map profile and clearing';
+ let entryProfile=null;
+ function refreshProfile(reload=false){
+  if(!el('adventureProfile').open)return;
+  if(reload||!entryProfile)entryProfile=readEntryAdventureProfile(storage,caveCareer);
+  el('profileText').textContent=adventureProfileText(entryProfile,{player:economySession.player()},vi?'vi':'en')+'\n'+caveCareerText(caveCareer,vi?'vi':'en')+'\n'+regionalHistoryText(storage,vi?'vi':'en');
+  send.disabled=receive.disabled=transferBlocked||!economyWriter.canWrite()||!entryProfile.entryWallet;
+ }
+ el('adventureProfile').addEventListener('toggle',()=>refreshProfile(true));
+ window.addEventListener('storage',()=>{refreshCareer();refreshProfile(true);});
+ let cargoReview=null,cargoOrders=[],cargoElapsed=0,marketElapsed=0,caveEncounter=null,caveReview=null;
+ const strikeButton=el('caveStrike'),dodgeButton=el('caveDodge'),lootButton=el('caveLoot'),retryButton=el('caveRetry');
+ if(vi){strikeButton.textContent='J · Đánh';dodgeButton.textContent='Space · Né';lootButton.textContent='G · Nhặt';retryButton.textContent='Thử lại';}
+ function refreshCave(){
+  caveReview?.update();const s=caveEncounter?.stats(),active=!!s&&walking;
+  strikeButton.hidden=dodgeButton.hidden=lootButton.hidden=!active||s.hp<=0;retryButton.hidden=!active||s.hp>0;
+  strikeButton.disabled=dodgeButton.disabled=lootButton.disabled=!!s&&!s.ready;
+  el('caveStatus').textContent=s?(vi?'HP ':'HP ')+s.hp+' / 100 · '+(vi?'Hạ quái ':'Defeated ')+s.defeated+'/4 · '+(vi?'Chiến lợi phẩm ':'Trophies ')+s.trophies+'/4'+(s.enemies.some(e=>e.phase==='warn')?(vi?' · Né đòn!':' · Dodge!'):s.enemies.some(e=>e.phase==='chase')?(vi?' · Đang bị truy đuổi':' · Pursued'):'')+(!s.ready?' · '+s.status:''):'';
+ }
+ function caveAction(kind){
+  if(!walking||!contextGate.ready()||!caveEncounter)return;
+  if(kind==='strike')caveEncounter.strike(player);else if(kind==='dodge')caveEncounter.evade();else if(kind==='loot')caveEncounter.collect(player);else{caveEncounter.retry();reset();}
+  refreshCave();if(kind==='strike'||kind==='loot'){refreshCareer();refreshProfile(true);}stage.focus({preventScroll:true});draw();
+ }
+ strikeButton.onclick=()=>caveAction('strike');dodgeButton.onclick=()=>caveAction('dodge');lootButton.onclick=()=>caveAction('loot');retryButton.onclick=()=>caveAction('retry');
+ function syncCargo(){cargoReview?.update(cargoOrders,economySession.visualHour());}
+ function refreshMarket(){
+  economySession.update();const market=economySession.stock(lease?.layout.id),quote=economySession.market(lease?.layout.id),e=economySession.stats();
+  const cargo=market?economySession.shipments(lease.layout.id):[];cargoOrders=cargo;syncCargo();
+  const bag=economySession.player();el('walletStatus').textContent=market?(vi?'Ví: ':'Wallet: ')+bag.wallet+' · '+Object.entries(bag.inventory).map(([g,n])=>g+': '+n).join(' · '):'';
+  refreshTrade();refreshProfile();
+  el('cargoStatus').textContent=market?(vi?'Đơn vận chuyển (mô phỏng): ':'Shipment orders (simulation): ')+cargo.length+' · '+cargo.map(o=>o.good+' × '+o.amount+' → '+o.buyer+' ('+Math.max(0,o.arrival-e.hour)+'h)').join(' · '):'';
+  el('marketStatus').textContent=market?(vi?'Kho làng (mô phỏng) · ':'Village stock (simulation) · ')+Object.entries(market).map(([g,n])=>(vi?{food:'Lương thực',wood:'Gỗ',ore:'Quặng',medicine:'Thuốc'}[g]:g)+': '+n+' ('+quote.prices[g]+(vi?' xu':' coins')+')').join(' · ')+(vi?' · Ngân quỹ: ':' · Treasury: ')+quote.balance+(economyWriter.canWrite()?(['saved','primary'].includes(e.status)?'':' · '+(vi?'Chưa xác nhận lưu':'Save unconfirmed')):writerNotice()):'';
+ }
+ function restoreResidents(){residentSave='none';residentSession=null;residentSaveStats=null;saveElapsed=0;if(!residents)return;residentSession=createVillageSaveSession(storage,lease.layout.id,residents,()=>Date.now(),economyWriter.canWrite);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;}
+ function saveResidents(force=false){if(!residentSession)return true;const ok=residentSession.flush(force);residentSaveStats=residentSession.stats();residentSave=residentSaveStats.status;if(!ok&&economyWriter.canWrite())status.textContent=vi?'Không thể lưu dữ liệu làng; dữ liệu cũ được giữ lại.':'Village save failed; existing records retained.';return ok||!economyWriter.canWrite();}
+ const talkButton=el('talk'),dialogue=el('dialogue'),topics=el('topics');talkButton.textContent=vi?'E · Trò chuyện':'E · Talk';el('dialogueClose').textContent=vi?'Đóng':'Close';
+ let activeQuote=null;
+ function refreshTrade(){
+  const merchant=talking?.startsWith('merchant:')&&cargoReview?.nearby(player,talking);
+  activeQuote=merchant?economySession.playerQuote(lease.layout.id,talking):null;
+  const q=activeQuote;el('merchantTrade').hidden=!q;if(!q)return;
+  el('tradeQuote').textContent=(vi?'Kho làng: ':'Village stock: ')+q.available+' '+q.good+' · '+(vi?'Đang sở hữu: ':'Owned: ')+q.owned;
+  el('tradeBuy').textContent=(vi?'Mua 1 · ':'Buy 1 · ')+q.buy;el('tradeSell').textContent=(vi?'Bán 1 · ':'Sell 1 · ')+q.sell;
+  el('tradeBuy').disabled=!economySession.canWrite()||q.available<1||q.wallet<q.buy||q.owned>=40;
+  el('tradeSell').disabled=!economySession.canWrite()||q.owned<1||q.treasury<q.sell||q.space<1;
+ }
+ function trade(direction){
+  const q=activeQuote,id=talking;if(!q||!id||!walking||!contextGate.ready())return;
+  const result=economySession.trade(lease.layout.id,id,direction,1,q[direction],q.depart,()=>{cargoOrders=economySession.shipments(lease.layout.id);syncCargo();return !!cargoReview?.nearby(player,id);});
+  refreshMarket();el('tradeResult').textContent=result.ok?(vi?'Giao dịch thành công.':'Trade complete.'):(vi?'Giao dịch không thành công. Kiểm tra giá, khoảng cách hoặc lưu trữ.':'Trade failed. Check quote, distance or storage.');
+ }
+ el('tradeBuy').onclick=()=>trade('buy');el('tradeSell').onclick=()=>trade('sell');
+ function closeTalk(){talking=null;dialogue.hidden=true;activeQuote=null;el('merchantTrade').hidden=true;el('tradeResult').textContent='';}
+ function nearbyNPC(){return cargoReview?.nearby(player)??residents?.nearby(player)??null;}
+ function showTalk(topic='greet'){
+  const id=talking??nearbyNPC(),merchant=id?.startsWith('merchant:');
+  const line=merchant?(cargoReview?.nearby(player,id)?villageMerchantDialogue(economySession.merchantContext(id),topic,vi?'vi':'en'):null):id&&residents?.talk(player,id,topic,vi?'vi':'en');
+  if(!line){closeTalk();return;}
+  talking=id;if(!merchant)saveResidents();clear();dialogue.hidden=false;
+  for(const b of topics.querySelectorAll('button'))b.hidden=b.dataset.kind!==(merchant?'merchant':'resident');
+  el('npcName').textContent=line.name+' · '+line.role+(merchant?'':' · '+(vi?'Tin cậy ':'Trust ')+line.trust);el('npcLine').textContent=line.line;refreshTrade();
+ }
+ talkButton.onclick=()=>showTalk();el('dialogueClose').onclick=()=>{closeTalk();stage.focus({preventScroll:true});};
+ for(const [topic,label] of Object.entries(vi?{greet:'Chào hỏi',work:'Công việc',home:'Nhà ở',relations:'Quan hệ',memory:'Trí nhớ'}:{greet:'Greet',work:'Work',home:'Home',relations:'Relations',memory:'Memory'})){const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.kind='resident';b.onclick=()=>showTalk(topic);topics.append(b);}
+ for(const [topic,label] of Object.entries(vi?{greet:'Chào hỏi',route:'Tuyến đường',cargo:'Hàng hóa',history:'Lịch sử giao thương'}:{greet:'Greet',route:'Route',cargo:'Cargo',history:'Trade history'})){const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.kind='merchant';b.onclick=()=>showTalk(topic);topics.append(b);}
+ const held=new Set(),touch=new Map(),keys={w:'up',arrowup:'up',a:'left',arrowleft:'left',s:'down',arrowdown:'down',d:'right',arrowright:'right'};
+ const clear=()=>{held.clear();touch.clear();last=null;quality.reset();};
+ const bodyGeometry=new T.CapsuleGeometry(.35,.9,4,8),bodyMaterial=new T.MeshStandardMaterial({color:0xbcd9be,roughness:.65});
+ actor=new T.Mesh(bodyGeometry,bodyMaterial);actor.visible=false;scene.add(actor);
+ function clearRoute(){if(!routeLine)return;scene.remove(routeLine);routeLine.geometry.dispose();routeLine.material.dispose();routeLine=null;}
+ function draw(){if(contextGate.canDraw(document.hidden)&&lease)renderer.render(scene,camera);}
+ function applyQuality(){const level=quality.level(),ratio=quality.pixelRatio(devicePixelRatio);if(renderer.getPixelRatio()!==ratio){renderer.setPixelRatio(ratio);resize(false);}el('qualityState').textContent=vi?{low:'Thấp',medium:'Vừa',high:'Cao'}[level]:level;if(walking&&lease&&player){lease.stream(player,level);chunkElapsed=0;}}
+ function place(){actor.position.set(player.x,player.y+.8,player.z);camera.position.set(player.x,player.y+7,player.z-10);camera.lookAt(player.x,player.y+.8,player.z+3);}
+ function reset(){if(!lease)return;closeTalk();if(walking){player={...lease.layout.spawn,y:worldSurfaceHeight(lease.layout,lease.layout.spawn.x,lease.layout.spawn.z)};clearRoute();lease.stream(player,quality.level());chunkElapsed=0;place();draw();return;}lease.stream();const b=lease.layout.bounds,z=(b.minZ+b.maxZ)/2;controls.target.set(0,0,z);camera.position.set(65,85,z+80);controls.update();draw();}
+ function animate(time){frame=0;if(!walking||!contextGate.canDraw(document.hidden)||!lease)return;const interval=last===null?0:time-last;const dt=Math.min(.1,Math.max(0,interval/1000));last=time;if(interval>0&&quality.sample(interval))applyQuality();
+  const directions=new Set([...held].map(k=>keys[k]).concat([...touch.values()])),dx=Number(directions.has('left'))-Number(directions.has('right')),dz=Number(directions.has('up'))-Number(directions.has('down'));
+  const dead=caveEncounter?.stats().hp===0;player=moveWorldActor(lease.layout,player,talking||dead?0:dx,talking||dead?0:dz,dt);caveEncounter?.step(dt,player);if(caveEncounter)refreshCave();blocked=player.blocked;chunkElapsed+=dt;if(chunkElapsed>=.2){lease.stream(player,quality.level());chunkElapsed=0;}residents?.step(dt,player,quality.level());cargoElapsed+=dt;if(cargoElapsed>=.1){cargoElapsed=0;syncCargo();}marketElapsed+=dt;if(marketElapsed>=1){marketElapsed=0;refreshMarket();}saveElapsed+=dt;if(saveElapsed>=15){saveElapsed=0;saveResidents();persistPosition();}updatePortal();talkButton.hidden=!nearbyNPC();if(talking&&!(talking.startsWith('merchant:')?cargoReview?.nearby(player,talking):residents?.talk(player,talking,'memory',vi?'vi':'en')))closeTalk();place();draw();window.__cwWorldPreview={id:select.value,...lease.stats(),walking:true,player:{...player},blocked,residentSave,residentSaveStats,cargo:cargoReview?.stats()??null,quality:quality.stats(),context:contextGate.stats(),residents:residents?.stats()??null};frame=requestAnimationFrame(animate);
+ }
+ function setWalk(value,arrival=null,skipSave=false){
+  if(!contextGate.ready())return;
+  if(walking&&!value&&!skipSave){saveResidents(true);persistPosition();}walking=!!value;portalButton.hidden=true;closeTalk();talkButton.hidden=true;clear();cancelAnimationFrame(frame);frame=0;clearRoute();controls.enabled=!walking;actor.visible=walking;pad.hidden=!walking;routeButton.hidden=!walking;walkButton.setAttribute('aria-pressed',String(walking));walkButton.textContent=walking?(vi?'Thoát đi bộ':'Exit walk'):(vi?'Đi bộ thử nghiệm':'Walk review');if(walking){const resume=arrival??(savedPosition?.map===lease.layout.id?savedPosition:null);if(resume){player={x:resume.x,z:resume.z,y:resume.y};lease.stream(player,quality.level());chunkElapsed=0;place();draw();}else reset();updatePortal();}else reset();
+  refreshCave();if(walking){stage.focus({preventScroll:true});frame=requestAnimationFrame(animate);}else{residents?.overview();draw();}
+ }
+ function showRoute(){
+  if(!walking||!lease||!player)return;clearRoute();const layout=lease.layout,lastRoom=layout.rooms?.at(-1),goal=lastRoom?{x:lastRoom.x,z:lastRoom.z}:{x:0,z:36};
+  const path=worldFindPath(layout,player,goal);if(!path){status.textContent=vi?'Không tìm thấy đường':'No navigable route';return;}
+  const points=path.points.map(q=>new T.Vector3(q.x,worldSurfaceHeight(layout,q.x,q.z)+.25,q.z));
+  routeLine=new T.Line(new T.BufferGeometry().setFromPoints(points),new T.LineBasicMaterial({color:0xffd787}));scene.add(routeLine);status.textContent=(vi?'Tuyến thử nghiệm · ':'Review path · ')+path.points.length+(vi?' điểm':' points');draw();stage.focus({preventScroll:true});
+ }
+ walkButton.onclick=()=>setWalk(!walking);routeButton.onclick=showRoute;el('lod').onchange=()=>{quality.setMode(el('lod').value);applyQuality();draw();};
+ stage.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(!walking)return;if(k==='escape'){e.preventDefault();if(talking)closeTalk();else setWalk(false);}else if(caveEncounter&&['j',' ','g'].includes(k)&&!e.repeat){e.preventDefault();caveAction(k==='j'?'strike':k===' '?'dodge':'loot');}else if(k==='f'&&!e.repeat){e.preventDefault();travel();}else if(k==='e'&&!e.repeat){e.preventDefault();showTalk();}else if(!talking&&keys[k]){e.preventDefault();held.add(k);}});
+ window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));window.addEventListener('blur',clear);
+ for(const b of pad.querySelectorAll('button')){b.onpointerdown=e=>{if(!walking||talking||e.button!==0)return;e.preventDefault();stage.focus({preventScroll:true});b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.dir);};for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>touch.delete(e.pointerId));}
+ cleanup=()=>{if(contextGate.stats().state==='disposed')return;contextGate.dispose();saveResidents(true);if(walking)persistPosition();walking=false;closeTalk();cancelAnimationFrame(frame);clearRoute();cargoReview?.dispose();cargoReview=null;caveReview?.dispose();caveReview=null;caveEncounter=null;residents?.dispose();residents=null;bodyGeometry.dispose();bodyMaterial.dispose();scene.remove(actor);};
+ function load(arrival=null){
+  if(!saveResidents(true))throw Error(vi?'Chưa lưu được tiến trình làng hiện tại.':'Current village progress could not be saved.');
+  const next=stageWorldReview(select.value,id=>createWorldScene(T,scene,id,layoutOptions),layout=>createVillageResidentReview(T,scene,layout));
+  let nextCargo=null,nextEncounter=null,nextCave=null;
+  try{nextCargo=createVillageCargoReview(T,scene,next.world.layout);nextEncounter=createCaveEncounter(next.world.layout,storage,economyWriter.canWrite);nextCave=createCaveEncounterReview(T,scene,nextEncounter);}catch(error){nextCargo?.dispose();nextCave?.dispose();next.residents?.dispose();next.world.dispose();throw error;}
+  if(arrival&&economyWriter.canWrite()&&!persistPosition(next.world.layout,arrival)){nextCargo?.dispose();nextCave?.dispose();next.residents?.dispose();next.world.dispose();throw Error(vi?'Không lưu được điểm đến.':'Destination save failed.');}
+  if(walking)setWalk(false,null,!!arrival);cargoReview?.dispose();caveReview?.dispose();residents?.dispose();lease?.dispose();
+  lease=next.world;residents=next.residents;cargoReview=nextCargo;caveEncounter=nextEncounter;caveReview=nextCave;refreshCave();cargoElapsed=marketElapsed=0;restoreResidents();refreshMarket();
+  if(arrival)setWalk(true,arrival);else reset();const s=lease.stats();status.textContent=select.value+' · '+lease.layout.biome+' · '+s.draws+' mesh batches · '+s.instances+' instances';window.__cwWorldPreview={id:select.value,...s,residentSave,residentSaveStats,cargo:cargoReview?.stats()??null,quality:quality.stats(),context:contextGate.stats(),residents:residents?.stats()??null};
+ }
+ function resize(redraw=true){if(!contextGate.ready())return;const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(redraw)draw();}
+ controls.addEventListener('change',draw);select.onchange=()=>{if(!contextGate.ready())return;try{load();}catch(e){if(lease)select.value=lease.layout.id;status.textContent=String(e);}};el('reset').onclick=reset;
+ observer=new ResizeObserver(()=>resize());observer.observe(stage);applyQuality();const entryArrival=arrivingFromEntry?entryPreviewArrival(generateWorldLayout('village-01',layoutOptions),entryComplete):null;load(entryArrival);resize();
+ if(params.has('from')){const url=new URL(location.href);url.searchParams.delete('from');if(entryArrival)url.searchParams.delete('map');history.replaceState(null,'',url.href);}
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){saveResidents(true);if(walking)persistPosition();}else if(contextGate.ready())refreshMarket();clear();cancelAnimationFrame(frame);frame=0;if(contextGate.canDraw(document.hidden)&&walking)frame=requestAnimationFrame(animate);else draw();});
+ function lockControls(locked){for(const control of [select,walkButton,routeButton,talkButton,portalButton,strikeButton,dodgeButton,lootButton,retryButton,el('reset'),el('lod'),...pad.querySelectorAll('button')])control.disabled=locked;controls.enabled=!locked&&!walking;}
+ renderer.domElement.addEventListener('webglcontextlost',event=>{
+  event.preventDefault();if(!contextGate.lose())return;
+  saveResidents(true);if(walking)persistPosition();cancelAnimationFrame(frame);frame=0;clear();closeTalk();lockControls(true);reloadContext.hidden=false;
+  status.textContent=vi?'Mất ngữ cảnh WebGL. Đang chờ khôi phục; có thể tải lại.':'WebGL context lost. Waiting for restoration; reload is available.';
+  window.__cwWorldPreview={...window.__cwWorldPreview,context:contextGate.stats()};
+ });
+ renderer.domElement.addEventListener('webglcontextrestored',()=>{
+  if(!contextGate.restore())return;
+  clear();lockControls(false);reloadContext.hidden=true;resize(false);refreshMarket();
+  if(walking&&player){place();chunkElapsed=1;}
+  status.textContent=vi?'Đã khôi phục WebGL.':'WebGL restored.';
+  window.__cwWorldPreview={...window.__cwWorldPreview,context:contextGate.stats()};
+  draw();if(walking&&!document.hidden&&!frame)frame=requestAnimationFrame(animate);
+ });
+ window.addEventListener('pagehide',event=>{try{if(event.persisted){saveResidents(true);if(walking)persistPosition();economySession.update();return;}economySession.update();cleanup();observer.disconnect();controls.dispose();lease?.dispose();renderer.dispose();}finally{economyWriter?.release();}},{once:false});
+ window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
+}catch(e){try{cleanup();}finally{economyWriter?.release();}observer?.disconnect();controls?.dispose();lease?.dispose();renderer?.dispose();status.textContent=(vi?'Không thể mở bản xem trước: ':'Preview unavailable: ')+String(e);}
+</script></body></html>
